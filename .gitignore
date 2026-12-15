@@ -1,0 +1,17 @@
+# Rust
+/target/
+
+# Node
+node_modules/
+/desktop/ui/dist/
+
+# Editors and OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+
+# Android signing material never goes into the repository
+*.jks
+*.keystore
+key.properties
