@@ -1,0 +1,28 @@
+[package]
+name = "bb-inject"
+description = "BeepBridge keystroke injection backends"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+tracing.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+x11rb = { version = "0.14", default-features = false, features = ["xtest"] }
+ashpd = { version = "0.14", default-features = false, features = ["remote_desktop", "screencast", "tokio"] }
+zbus = { version = "6", default-features = false, features = ["tokio", "proxy"] }
+tokio = { workspace = true, features = ["rt", "time"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_StationsAndDesktops",
+    "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }

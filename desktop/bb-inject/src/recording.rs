@@ -1,0 +1,97 @@
+//! An injector that records what it would type. Used by tests and by the "dry run" mode.
+
+use std::sync::{Arc, Mutex};
+
+use crate::{Action, BackendKind, InjectError, Injector, Unavailable};
+
+/// Shared, inspectable state of a [`RecordingInjector`].
+#[derive(Debug, Default)]
+pub struct Recorded {
+    /// One entry per `type_actions` call.
+    pub calls: Vec<Vec<Action>>,
+    pub locked: bool,
+    pub self_focused: bool,
+    pub modifiers_held: bool,
+    pub unavailable: Option<Unavailable>,
+    /// Make the next `type_actions` fail.
+    pub fail_next: bool,
+    /// Panic inside the next `type_actions`, to simulate a crash mid-injection.
+    pub panic_next: bool,
+}
+
+impl Recorded {
+    /// Concatenated text of every call, with keys as `<Name>`.
+    pub fn typed_text(&self) -> String {
+        self.calls
+            .iter()
+            .flatten()
+            .map(|a| match a {
+                Action::Text(t) => t.clone(),
+                Action::Key { key, .. } => format!("<{key:?}>"),
+                Action::Delay(_) => String::new(),
+            })
+            .collect()
+    }
+}
+
+#[derive(Clone, Default)]
+pub struct RecordingInjector {
+    pub state: Arc<Mutex<Recorded>>,
+}
+
+impl RecordingInjector {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn with<R>(&self, f: impl FnOnce(&mut Recorded) -> R) -> R {
+        f(&mut self.state.lock().unwrap())
+    }
+}
+
+impl Injector for RecordingInjector {
+    fn kind(&self) -> BackendKind {
+        BackendKind::Recording
+    }
+
+    fn prepare(&mut self) -> Result<(), Unavailable> {
+        self.ready()
+    }
+
+    fn ready(&mut self) -> Result<(), Unavailable> {
+        self.with(|s| s.unavailable.map_or(Ok(()), Err))
+    }
+
+    fn screen_locked(&mut self) -> bool {
+        self.with(|s| s.locked)
+    }
+
+    fn foreground_is_self(&mut self) -> bool {
+        self.with(|s| s.self_focused)
+    }
+
+    fn modifiers_held(&mut self) -> bool {
+        self.with(|s| s.modifiers_held)
+    }
+
+    fn focused_title(&mut self) -> Option<String> {
+        Some("Recording".into())
+    }
+
+    fn type_actions(&mut self, actions: &[Action], _char_delay_ms: u32) -> Result<(), InjectError> {
+        let (fail, panic) = self.with(|s| {
+            let r = (s.fail_next, s.panic_next);
+            s.fail_next = false;
+            s.panic_next = false;
+            r
+        });
+        if panic {
+            panic!("simulated crash during injection");
+        }
+        if fail {
+            return Err(InjectError("simulated failure".into()));
+        }
+        self.with(|s| s.calls.push(actions.to_vec()));
+        Ok(())
+    }
+}
