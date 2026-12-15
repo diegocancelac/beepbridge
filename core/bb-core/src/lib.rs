@@ -8,3 +8,5 @@ pub mod intro;
 pub mod msg;
 pub mod profile;
 pub mod time;
+pub mod ident;
+pub mod rng;
