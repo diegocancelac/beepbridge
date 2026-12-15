@@ -1,0 +1,12 @@
+# Pairing test vectors (SPEC §5.8). Deterministic RNG seeds: phone 1, PC 2; code 482913.
+# Lines: message lengths, SPAKE2 output K, derived PSK, then BLAKE2s-256 of each handshake
+# message in order (SPAKE2 A, SPAKE2 B, XX 1, XX 2, XX 3).
+# Any change here is a protocol change: read the crate changelogs and update SPEC §5.8.
+lens=[33, 33, 48, 148, 112]
+k=a73da500bd84ce81f2a600b5c6e664a7094c629e859d9a09903332015348f071
+psk=ed1855b768957fb36546b5027f7582e3223bb2bf9743bafd312f1acf295c4c5a
+ca8a79a98d08e8933f9af42b59fe0d6d8835b7dfe202c944d22277eee56de37f
+76db4f235d473bfd8c1229bb37cd9767ae4a9b73eb88677603f67cc9105863d6
+35c2ee927aad5de9a54ee020c2db1a67ee40893823ce5b8b412ba57772aafa9b
+56844de0498d1460bc8c6ded806f7048282512a91e1dfcd28c7cd3c27fe22d26
+b3e692b98b5be4241a5cb21fac9bfa32eca084c074289d1ba05a43c88a2166a9

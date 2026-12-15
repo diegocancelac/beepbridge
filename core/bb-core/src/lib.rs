@@ -11,3 +11,5 @@ pub mod time;
 pub mod ident;
 pub mod rng;
 pub mod pair_uri;
+pub mod noise;
+pub mod pairing;
