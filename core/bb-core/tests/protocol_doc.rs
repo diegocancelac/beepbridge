@@ -265,7 +265,10 @@ fn protocol_doc_is_up_to_date() {
         std::fs::write(path, &fresh).unwrap();
         return;
     }
-    let committed = std::fs::read_to_string(path).unwrap_or_default();
+    // A checkout with CRLF line endings (Windows) holds the same document.
+    let committed = std::fs::read_to_string(path)
+        .unwrap_or_default()
+        .replace("\r\n", "\n");
     assert!(
         committed == fresh,
         "docs/protocol.md is stale: run `BB_UPDATE=1 cargo test -p bb-core --test protocol_doc`"
