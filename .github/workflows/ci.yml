@@ -15,13 +15,44 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   RUST_VERSION: "1.100.1"
+  NODE_VERSION: "24"
 
 jobs:
+  ui:
+    name: Desktop UI (svelte-check, build)
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - run: npm ci
+      - run: npm run check
+      - run: npm run build
+
   rust:
     name: Rust (fmt, clippy, tests)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+      - name: Install Tauri system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: Build the UI embedded by the Tauri shell
+        working-directory: desktop
+        run: npm ci && npm run build
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ env.RUST_VERSION }}
@@ -30,3 +61,39 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
+
+  windows:
+    name: Windows (clippy, tests, .exe)
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - working-directory: desktop
+        run: npm ci
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Build the app
+        working-directory: desktop
+        run: npx tauri build --no-bundle
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
+      - name: Name the executable after the commit
+        id: exe
+        shell: bash
+        run: |
+          name="beepbridge-windows-x64-${GITHUB_SHA::7}"
+          cp target/release/beepbridge.exe "$name.exe"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.exe.outputs.name }}.exe
+          path: ${{ steps.exe.outputs.name }}.exe
+          retention-days: 14
+          if-no-files-found: error
