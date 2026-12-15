@@ -4,3 +4,4 @@
 //! bytes in and get bytes and events out, and inject randomness and time.
 //! See `docs/SPEC.md` §3 and §6.
 pub mod frame;
+pub mod intro;
