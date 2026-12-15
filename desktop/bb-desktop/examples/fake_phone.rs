@@ -100,7 +100,9 @@ async fn main() {
                     unconfirmed: vec![],
                     profiles_rev: 0,
                 });
-                io.write(&t.encrypt(&hello.encode()).unwrap()).await.unwrap();
+                io.write(&t.encrypt(&hello.encode()).unwrap())
+                    .await
+                    .unwrap();
                 match recv(&mut io, &mut t).await {
                     PcMsg::Welcome(w) => println!("paired with {} ({})", w.name, w.id),
                     other => panic!("pairing not confirmed: {other:?}"),
@@ -126,7 +128,9 @@ async fn main() {
             io.write(&Intro::new(Mode::Session).encode()).await.unwrap();
             let (s, m1) = PhoneSession::start(&key, &pc, &rng).unwrap();
             io.write(&m1).await.unwrap();
-            let mut t = s.finish(&io.read_within(T).await.unwrap()).expect("PC key matches");
+            let mut t = s
+                .finish(&io.read_within(T).await.unwrap())
+                .expect("PC key matches");
             let hello = PhoneMsg::Hello(Hello {
                 v: PROTOCOL_VERSION,
                 app: env!("CARGO_PKG_VERSION").into(),
@@ -136,7 +140,9 @@ async fn main() {
                 unconfirmed: vec![],
                 profiles_rev: 0,
             });
-            io.write(&t.encrypt(&hello.encode()).unwrap()).await.unwrap();
+            io.write(&t.encrypt(&hello.encode()).unwrap())
+                .await
+                .unwrap();
             let codes = &args[1..];
             let mut pending = codes.len();
             for code in codes {
