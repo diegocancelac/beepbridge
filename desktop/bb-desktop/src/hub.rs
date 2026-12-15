@@ -1,0 +1,1066 @@
+//! The hub: one task that owns the desktop state (sessions, typing queue, pairing window,
+//! devices, settings) and takes every decision. Connections, the typing thread and the UI
+//! talk to it through channels, so there are no locks around the queue.
+
+use std::collections::{HashMap, VecDeque};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use bb_core::ident::{DeviceId, KEY_LEN, StaticKey};
+use bb_core::ledger::Lookup;
+use bb_core::msg::{
+    Ack, Hello, PROTOCOL_VERSION, PcMsg, PcState, PhoneMsg, Reason, Scan, Status, SyncItem, Typing,
+    Welcome, error_code,
+};
+use bb_core::noise::PeerInfo;
+use bb_core::pair_uri::{self, PairUri};
+use bb_core::profile::ProfileSet;
+use bb_core::rng::SharedRng;
+use bb_core::time::rfc3339_utc;
+use bb_inject::{BackendKind, Injector, Unavailable};
+use serde::Serialize;
+use tokio::net::TcpListener;
+use tokio::sync::{broadcast, mpsc, oneshot};
+
+use crate::conn::{self, ConnCtx, PairTicket};
+use crate::ledger::Ledger;
+use crate::net::{is_private, local_addresses};
+use crate::render;
+use crate::store::{self, Devices, Dirs, Settings};
+use crate::typist::{self, Clock, Job, Outcome, Typist, TypistEvent};
+
+/// Global FIFO limit (SPEC §6.7).
+pub const QUEUE_LIMIT: usize = 200;
+/// Pairing window (SPEC §5.2).
+pub const PAIRING_WINDOW_MS: i64 = 5 * 60 * 1000;
+pub const PAIRING_MAX_FAILURES: u32 = 3;
+const RECENT_LIMIT: usize = 50;
+const PURGE_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Messages for a connection task.
+#[derive(Debug)]
+pub enum ToConn {
+    Send(PcMsg),
+    /// Send this (if any) and close.
+    Close(Option<PcMsg>),
+}
+
+/// Messages from connection tasks.
+pub enum FromConn {
+    PairStart {
+        conn: u64,
+        reply: oneshot::Sender<Option<PairTicket>>,
+    },
+    PairDone {
+        conn: u64,
+        attempted: bool,
+        result: Option<([u8; KEY_LEN], PeerInfo)>,
+        reply: oneshot::Sender<bool>,
+    },
+    IsPaired {
+        public: [u8; KEY_LEN],
+        reply: oneshot::Sender<bool>,
+    },
+    Attach {
+        conn: u64,
+        device: DeviceId,
+        public: [u8; KEY_LEN],
+        tx: mpsc::UnboundedSender<ToConn>,
+    },
+    Msg {
+        conn: u64,
+        device: DeviceId,
+        msg: PhoneMsg,
+    },
+    Detach {
+        conn: u64,
+        device: DeviceId,
+    },
+}
+
+/// Commands from the UI shell.
+pub enum Command {
+    Snapshot(oneshot::Sender<Snapshot>),
+    OpenPairing,
+    ClosePairing,
+    SetPaused(bool),
+    Revoke(DeviceId),
+    RenameDevice(DeviceId, String),
+    UpdateSettings(Box<Settings>),
+    PrepareInjector,
+    Shutdown(oneshot::Sender<()>),
+}
+
+/// Something changed; the UI should refresh its snapshot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Event {
+    Changed,
+    /// A pairing finished with this device name.
+    Paired(String),
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PhoneView {
+    pub id: String,
+    pub name: String,
+    pub platform: String,
+    pub fingerprint: String,
+    pub connected: bool,
+    pub paired_at: i64,
+    pub last_seen: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PairingView {
+    pub code: String,
+    pub code_display: String,
+    pub uri: String,
+    pub qr_svg: String,
+    pub addresses: Vec<String>,
+    pub port: u16,
+    pub name: String,
+    pub expires_at: i64,
+    pub failures: u32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ScanView {
+    pub phone: String,
+    pub device_id: String,
+    pub seq: u64,
+    pub status: Status,
+    pub reason: Option<Reason>,
+    /// The code. Kept in memory only; the UI masks it until clicked.
+    pub code: Option<String>,
+    pub at: i64,
+}
+
+/// Everything the window shows.
+#[derive(Debug, Clone, Serialize)]
+pub struct Snapshot {
+    pub name: String,
+    pub fingerprint: String,
+    pub port: u16,
+    pub addresses: Vec<String>,
+    pub typing: Typing,
+    pub reason: Option<Reason>,
+    pub queue: u32,
+    pub backend: &'static str,
+    pub wayland: bool,
+    pub phones: Vec<PhoneView>,
+    pub pairing: Option<PairingView>,
+    /// `paired:<name>`, `too_many_attempts` or `expired` after the window closed.
+    pub pairing_result: Option<String>,
+    pub recent: Vec<ScanView>,
+    pub uncertain: Vec<ScanView>,
+    pub settings: Settings,
+    pub warnings: Vec<String>,
+}
+
+/// Start-up configuration.
+pub struct Config {
+    pub dirs: Dirs,
+    pub injector: Box<dyn Injector>,
+    pub rng: SharedRng,
+    pub app_version: String,
+    /// Bind address; `None` binds all interfaces on the configured port range.
+    pub bind: Option<SocketAddr>,
+    /// Override the mDNS setting (tests turn it off).
+    pub mdns: Option<bool>,
+    pub clock: Option<Clock>,
+}
+
+/// Handle to a running desktop core.
+#[derive(Clone)]
+pub struct Handle {
+    cmd: mpsc::UnboundedSender<Command>,
+    events: broadcast::Sender<Event>,
+    self_focused: Arc<AtomicBool>,
+    pub local_addr: SocketAddr,
+}
+
+impl Handle {
+    pub fn subscribe(&self) -> broadcast::Receiver<Event> {
+        self.events.subscribe()
+    }
+
+    pub async fn snapshot(&self) -> Option<Snapshot> {
+        let (tx, rx) = oneshot::channel();
+        self.cmd.send(Command::Snapshot(tx)).ok()?;
+        rx.await.ok()
+    }
+
+    pub fn send(&self, c: Command) {
+        let _ = self.cmd.send(c);
+    }
+
+    /// The shell reports whether a BeepBridge window has keyboard focus (SPEC P6).
+    pub fn set_self_focused(&self, focused: bool) {
+        self.self_focused.store(focused, Ordering::SeqCst);
+    }
+
+    pub async fn shutdown(&self) {
+        let (tx, rx) = oneshot::channel();
+        if self.cmd.send(Command::Shutdown(tx)).is_ok() {
+            let _ = rx.await;
+        }
+    }
+}
+
+struct Session {
+    conn: u64,
+    tx: mpsc::UnboundedSender<ToConn>,
+    hello: bool,
+}
+
+struct Queued {
+    device: DeviceId,
+    seq: u64,
+    rendered: render::Rendered,
+    code: String,
+}
+
+struct Pairing {
+    code: String,
+    expires_at: i64,
+    failures: u32,
+    active_conn: Option<u64>,
+    addresses: Vec<IpAddr>,
+}
+
+struct Hub {
+    dirs: Dirs,
+    settings: Settings,
+    devices: Devices,
+    profiles: ProfileSet,
+    key: StaticKey,
+    rng: SharedRng,
+    ledger: Arc<Mutex<Ledger>>,
+    sessions: HashMap<DeviceId, Session>,
+    queue: VecDeque<Queued>,
+    inflight: Option<Queued>,
+    paused: bool,
+    availability: Result<(), Unavailable>,
+    backend: BackendKind,
+    pairing: Option<Pairing>,
+    pairing_result: Option<String>,
+    recent: VecDeque<ScanView>,
+    typist: Typist,
+    port: u16,
+    events: broadcast::Sender<Event>,
+    app_version: String,
+    last_state: Option<PcState>,
+    clock: Clock,
+    mdns: Option<crate::mdns::Advertiser>,
+    mdns_wanted: bool,
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+async fn bind(settings: &Settings, bind: Option<SocketAddr>) -> std::io::Result<TcpListener> {
+    if let Some(addr) = bind {
+        return TcpListener::bind(addr).await;
+    }
+    let mut last = None;
+    for p in settings.port..settings.port.saturating_add(10) {
+        match TcpListener::bind(SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), p)).await {
+            Ok(l) => return Ok(l),
+            Err(e) => last = Some(e),
+        }
+    }
+    Err(last.unwrap_or_else(|| std::io::ErrorKind::AddrInUse.into()))
+}
+
+/// Starts the desktop core: loads state, recovers the ledger, binds the server and spawns the
+/// hub and the typing thread.
+pub async fn start(cfg: Config) -> std::io::Result<Handle> {
+    let clock: Clock = cfg.clock.unwrap_or_else(|| Arc::new(now_ms));
+    cfg.dirs.create()?;
+    let mut settings: Settings = store::read_json(&cfg.dirs.settings())?;
+    settings.clamp();
+    let devices: Devices = store::read_json(&cfg.dirs.devices())?;
+    let key = store::load_or_create_identity(&cfg.dirs.identity(), &cfg.rng)?;
+    let mut ledger = Ledger::open(&cfg.dirs.ledger()).map_err(std::io::Error::other)?;
+    let recovered = ledger
+        .recover_on_start(clock())
+        .map_err(std::io::Error::other)?;
+    if recovered > 0 {
+        tracing::warn!("{recovered} ledger entries recovered after an unclean stop");
+    }
+    if let Err(e) = ledger.purge(clock()) {
+        tracing::error!("ledger purge failed: {e}");
+    }
+    let ledger = Arc::new(Mutex::new(ledger));
+
+    let listener = bind(&settings, cfg.bind).await?;
+    let local_addr = listener.local_addr()?;
+
+    let (ev_tx, _) = broadcast::channel(64);
+    let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+    let (conn_tx, conn_rx) = mpsc::unbounded_channel();
+    let (typ_tx, typ_rx) = mpsc::unbounded_channel();
+    let self_focused = Arc::new(AtomicBool::new(false));
+    let backend = cfg.injector.kind();
+    let typist = Typist::spawn(
+        cfg.injector,
+        ledger.clone(),
+        self_focused.clone(),
+        typ_tx,
+        clock.clone(),
+    );
+    typist.prepare();
+
+    let mdns_wanted = cfg.mdns.unwrap_or(settings.mdns);
+    let mut hub = Hub {
+        dirs: cfg.dirs,
+        settings,
+        devices,
+        profiles: ProfileSet::default(),
+        key: key.clone(),
+        rng: cfg.rng.clone(),
+        ledger,
+        sessions: HashMap::new(),
+        queue: VecDeque::new(),
+        inflight: None,
+        paused: false,
+        availability: Err(Unavailable::PermissionMissing),
+        backend,
+        pairing: None,
+        pairing_result: None,
+        recent: VecDeque::new(),
+        typist,
+        port: local_addr.port(),
+        events: ev_tx.clone(),
+        app_version: cfg.app_version,
+        last_state: None,
+        clock,
+        mdns: None,
+        mdns_wanted,
+    };
+    hub.update_mdns();
+
+    // Accept loop.
+    let allow_public = Arc::new(AtomicBool::new(hub.settings.allow_public));
+    let allow = allow_public.clone();
+    let next_id = Arc::new(AtomicU64::new(1));
+    let conn_hub = conn_tx.clone();
+    let rng = cfg.rng.clone();
+    tokio::spawn(async move {
+        loop {
+            let (stream, peer) = match listener.accept().await {
+                Ok(x) => x,
+                Err(e) => {
+                    tracing::warn!("accept failed: {e}");
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                    continue;
+                }
+            };
+            if !allow.load(Ordering::Relaxed) && !is_private(peer.ip()) {
+                tracing::info!("dropping connection from a non-private address");
+                continue;
+            }
+            let ctx = ConnCtx {
+                id: next_id.fetch_add(1, Ordering::Relaxed),
+                peer,
+                key: key.clone(),
+                rng: rng.clone(),
+                hub: conn_hub.clone(),
+            };
+            tokio::spawn(conn::handle(stream, ctx));
+        }
+    });
+
+    tokio::spawn(async move {
+        hub.run(cmd_rx, conn_rx, typ_rx, allow_public).await;
+    });
+
+    Ok(Handle {
+        cmd: cmd_tx,
+        events: ev_tx,
+        self_focused,
+        local_addr,
+    })
+}
+
+impl Hub {
+    async fn run(
+        &mut self,
+        mut cmd: mpsc::UnboundedReceiver<Command>,
+        mut conns: mpsc::UnboundedReceiver<FromConn>,
+        mut typist: mpsc::UnboundedReceiver<TypistEvent>,
+        allow_public: Arc<AtomicBool>,
+    ) {
+        let mut tick = tokio::time::interval(Duration::from_secs(1));
+        let mut purge = tokio::time::interval(PURGE_EVERY);
+        purge.tick().await;
+        loop {
+            tokio::select! {
+                Some(c) = cmd.recv() => {
+                    if let Command::Shutdown(done) = c {
+                        self.shutdown();
+                        let _ = done.send(());
+                        return;
+                    }
+                    self.on_command(c);
+                    allow_public.store(self.settings.allow_public, Ordering::Relaxed);
+                }
+                Some(m) = conns.recv() => self.on_conn(m),
+                Some(e) = typist.recv() => self.on_typist(e),
+                _ = tick.tick() => self.on_tick(),
+                _ = purge.tick() => {
+                    if let Err(e) = self.ledger.lock().unwrap_or_else(|e| e.into_inner()).purge((self.clock)()) {
+                        tracing::error!("ledger purge failed: {e}");
+                    }
+                }
+                else => return,
+            }
+        }
+    }
+
+    fn changed(&mut self) {
+        let _ = self.events.send(Event::Changed);
+        self.broadcast_state();
+    }
+
+    // ----- state -----------------------------------------------------------------------
+
+    fn state(&self) -> PcState {
+        let (typing, reason) = match (self.availability, self.paused) {
+            (Err(u), _) => (Typing::Unavailable, Some(typist::unavailable_reason(u))),
+            (Ok(()), true) => (Typing::Paused, Some(Reason::Paused)),
+            (Ok(()), false) => (Typing::Armed, None),
+        };
+        PcState {
+            typing,
+            reason,
+            queue: (self.queue.len() + usize::from(self.inflight.is_some())) as u32,
+            target: None,
+            warnings: vec![],
+        }
+    }
+
+    fn broadcast_state(&mut self) {
+        let s = self.state();
+        if self.last_state.as_ref() == Some(&s) {
+            return;
+        }
+        self.last_state = Some(s.clone());
+        for sess in self.sessions.values().filter(|s| s.hello) {
+            let _ = sess.tx.send(ToConn::Send(PcMsg::State(s.clone())));
+        }
+    }
+
+    fn send_to(&self, device: &DeviceId, msg: PcMsg) {
+        if let Some(s) = self.sessions.get(device) {
+            let _ = s.tx.send(ToConn::Send(msg));
+        }
+    }
+
+    fn ack(&self, device: &DeviceId, seq: u64, status: Status, reason: Option<Reason>) {
+        self.send_to(
+            device,
+            PcMsg::Ack(Ack {
+                seq,
+                status,
+                reason,
+                at: Some(rfc3339_utc((self.clock)())),
+            }),
+        );
+    }
+
+    fn phone_name(&self, device: &DeviceId) -> String {
+        self.devices
+            .get(device)
+            .map(|d| d.name.clone())
+            .unwrap_or_else(|| device.fingerprint())
+    }
+
+    fn save_devices(&self) {
+        if let Err(e) = store::write_json(&self.dirs.devices(), &self.devices) {
+            tracing::error!("cannot save devices.json: {e}");
+        }
+    }
+
+    fn update_mdns(&mut self) {
+        if self.mdns_wanted && self.mdns.is_none() {
+            self.mdns = crate::mdns::Advertiser::start(
+                &self.settings.display_name(),
+                self.port,
+                &self.key.device_id().short(),
+            );
+        } else if !self.mdns_wanted {
+            self.mdns = None;
+        }
+    }
+
+    fn shutdown(&mut self) {
+        for s in self.sessions.values() {
+            let _ = s.tx.send(ToConn::Close(None));
+        }
+        self.mdns = None;
+    }
+
+    // ----- UI commands -----------------------------------------------------------------
+
+    fn on_command(&mut self, c: Command) {
+        match c {
+            Command::Snapshot(reply) => {
+                let _ = reply.send(self.snapshot());
+                return;
+            }
+            Command::OpenPairing => {
+                let addresses = local_addresses();
+                self.pairing = Some(Pairing {
+                    code: pair_uri::generate_code(&self.rng),
+                    expires_at: (self.clock)() + PAIRING_WINDOW_MS,
+                    failures: 0,
+                    active_conn: None,
+                    addresses,
+                });
+                self.pairing_result = None;
+            }
+            Command::ClosePairing => {
+                self.pairing = None;
+                self.pairing_result = None;
+            }
+            Command::SetPaused(p) => {
+                self.paused = p;
+                if p {
+                    self.defer_queue(Reason::Paused);
+                } else {
+                    self.pump();
+                }
+            }
+            Command::Revoke(id) => {
+                if self.devices.remove(&id) {
+                    self.save_devices();
+                }
+                self.queue.retain(|q| q.device != id);
+                if let Err(e) = self
+                    .ledger
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .delete_device(&id)
+                {
+                    tracing::error!("cannot delete ledger rows of a revoked device: {e}");
+                }
+                if let Some(s) = self.sessions.remove(&id) {
+                    let _ = s.tx.send(ToConn::Close(Some(PcMsg::Error {
+                        code: error_code::REVOKED.into(),
+                        msg: "this phone was removed on the PC".into(),
+                    })));
+                }
+                self.recent.retain(|r| r.device_id != id.to_hex());
+            }
+            Command::RenameDevice(id, name) => {
+                let name: String = name.chars().filter(|c| !c.is_control()).take(64).collect();
+                if !name.trim().is_empty()
+                    && let Some(d) = self.devices.items.iter_mut().find(|d| d.id == id)
+                {
+                    d.name = name;
+                    self.save_devices();
+                }
+            }
+            Command::UpdateSettings(s) => {
+                let mut s = *s;
+                s.clamp();
+                // The restore token is owned by the injector, never by the UI.
+                s.portal_restore_token = self.settings.portal_restore_token.clone();
+                let mdns_changed = s.mdns != self.settings.mdns
+                    || s.display_name() != self.settings.display_name();
+                self.settings = s;
+                if let Err(e) = store::write_json(&self.dirs.settings(), &self.settings) {
+                    tracing::error!("cannot save settings.json: {e}");
+                }
+                if mdns_changed {
+                    self.mdns = None;
+                    self.mdns_wanted = self.settings.mdns;
+                    self.update_mdns();
+                }
+            }
+            Command::PrepareInjector => self.typist.prepare(),
+            Command::Shutdown(_) => unreachable!("handled in run"),
+        }
+        self.changed();
+    }
+
+    fn snapshot(&self) -> Snapshot {
+        let state = self.state();
+        let phones = self
+            .devices
+            .items
+            .iter()
+            .map(|d| PhoneView {
+                id: d.id.to_hex(),
+                name: d.name.clone(),
+                platform: d.platform.clone(),
+                fingerprint: d.id.fingerprint(),
+                connected: self.sessions.get(&d.id).is_some_and(|s| s.hello),
+                paired_at: d.paired_at,
+                last_seen: d.last_seen,
+            })
+            .collect();
+        let name = self.settings.display_name();
+        let pairing = self.pairing.as_ref().map(|p| {
+            let uri = PairUri {
+                addrs: p.addresses.clone(),
+                port: self.port,
+                code: p.code.clone(),
+                name: name.clone(),
+            }
+            .to_uri();
+            PairingView {
+                code: p.code.clone(),
+                code_display: pair_uri::format_code(&p.code),
+                qr_svg: crate::qr::svg(&uri),
+                uri,
+                addresses: p.addresses.iter().map(|a| a.to_string()).collect(),
+                port: self.port,
+                name: name.clone(),
+                expires_at: p.expires_at,
+                failures: p.failures,
+            }
+        });
+        let uncertain = self
+            .ledger
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .with_status(Status::Uncertain, 20)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|r| ScanView {
+                phone: self.phone_name(&r.device),
+                device_id: r.device.to_hex(),
+                seq: r.seq,
+                status: r.status,
+                reason: r.reason,
+                code: None,
+                at: r.updated_at,
+            })
+            .collect();
+        Snapshot {
+            name,
+            fingerprint: self.key.device_id().fingerprint(),
+            port: self.port,
+            addresses: local_addresses().iter().map(|a| a.to_string()).collect(),
+            typing: state.typing,
+            reason: state.reason,
+            queue: state.queue,
+            backend: self.backend.as_str(),
+            wayland: bb_inject::is_wayland_session(),
+            phones,
+            pairing,
+            pairing_result: self.pairing_result.clone(),
+            recent: self.recent.iter().cloned().collect(),
+            uncertain,
+            settings: self.settings.clone(),
+            warnings: state.warnings,
+        }
+    }
+
+    fn on_tick(&mut self) {
+        if let Some(p) = &self.pairing
+            && p.active_conn.is_none()
+            && (self.clock)() >= p.expires_at
+        {
+            self.pairing = None;
+            self.pairing_result = Some("expired".into());
+            self.changed();
+        }
+    }
+
+    // ----- connections -----------------------------------------------------------------
+
+    fn on_conn(&mut self, m: FromConn) {
+        match m {
+            FromConn::PairStart { conn, reply } => {
+                let now = (self.clock)();
+                let ticket = match &mut self.pairing {
+                    Some(p) if p.active_conn.is_none() && now < p.expires_at => {
+                        p.active_conn = Some(conn);
+                        Some(PairTicket {
+                            code: p.code.clone(),
+                            info: PeerInfo {
+                                name: self.settings.display_name(),
+                                platform: std::env::consts::OS.into(),
+                                app: self.app_version.clone(),
+                            },
+                        })
+                    }
+                    _ => None,
+                };
+                let _ = reply.send(ticket);
+            }
+            FromConn::PairDone {
+                conn,
+                attempted,
+                result,
+                reply,
+            } => {
+                let Some(p) = &mut self.pairing else {
+                    let _ = reply.send(false);
+                    return;
+                };
+                if p.active_conn != Some(conn) {
+                    let _ = reply.send(false);
+                    return;
+                }
+                p.active_conn = None;
+                match result {
+                    Some((public, info)) if (self.clock)() < p.expires_at + 30_000 => {
+                        self.devices.upsert(&public, &info, (self.clock)());
+                        self.save_devices();
+                        self.pairing = None;
+                        self.pairing_result = Some(format!("paired:{}", info.name));
+                        let _ = self.events.send(Event::Paired(info.name.clone()));
+                        let _ = reply.send(true);
+                    }
+                    _ => {
+                        if attempted {
+                            p.failures += 1;
+                        }
+                        if p.failures >= PAIRING_MAX_FAILURES {
+                            self.pairing = None;
+                            self.pairing_result = Some("too_many_attempts".into());
+                        }
+                        let _ = reply.send(false);
+                    }
+                }
+                self.changed();
+            }
+            FromConn::IsPaired { public, reply } => {
+                let _ = reply.send(self.devices.by_key(&public).is_some());
+            }
+            FromConn::Attach {
+                conn,
+                device,
+                public,
+                tx,
+            } => {
+                if self.devices.by_key(&public).is_none() {
+                    let _ = tx.send(ToConn::Close(Some(PcMsg::Error {
+                        code: error_code::NOT_PAIRED.into(),
+                        msg: "this phone is not paired with this PC".into(),
+                    })));
+                    return;
+                }
+                if let Some(old) = self.sessions.insert(
+                    device,
+                    Session {
+                        conn,
+                        tx,
+                        hello: false,
+                    },
+                ) {
+                    let _ = old.tx.send(ToConn::Close(Some(PcMsg::Error {
+                        code: error_code::REPLACED.into(),
+                        msg: "a newer connection from this phone replaced this one".into(),
+                    })));
+                }
+            }
+            FromConn::Detach { conn, device } => {
+                if self.sessions.get(&device).is_some_and(|s| s.conn == conn) {
+                    self.sessions.remove(&device);
+                    self.changed();
+                }
+            }
+            FromConn::Msg { conn, device, msg } => {
+                if !self.sessions.get(&device).is_some_and(|s| s.conn == conn) {
+                    return;
+                }
+                if self.devices.get(&device).is_none() {
+                    return;
+                }
+                match msg {
+                    PhoneMsg::Hello(h) => self.on_hello(device, h),
+                    PhoneMsg::Scan(s) => self.on_scan(device, s),
+                    PhoneMsg::Cancel { seq } => self.on_cancel(device, seq),
+                    PhoneMsg::Rename { name } => {
+                        if let Some(d) = self.devices.items.iter_mut().find(|d| d.id == device) {
+                            d.name = name;
+                            self.save_devices();
+                        }
+                        self.changed();
+                    }
+                    PhoneMsg::Ping { .. } => {}
+                }
+            }
+        }
+    }
+
+    fn on_hello(&mut self, device: DeviceId, h: Hello) {
+        let now = (self.clock)();
+        if let Some(d) = self.devices.items.iter_mut().find(|d| d.id == device) {
+            d.last_seen = Some(now);
+            d.app = h.app.clone();
+            d.platform = h.platform.clone();
+        }
+        self.save_devices();
+        let state = self.state();
+        self.send_to(
+            &device,
+            PcMsg::Welcome(Welcome {
+                v: PROTOCOL_VERSION,
+                app: self.app_version.clone(),
+                name: self.settings.display_name(),
+                id: self.key.device_id().to_hex(),
+                state,
+                profiles_rev: self.profiles.rev,
+            }),
+        );
+        let items = {
+            let l = self.ledger.lock().unwrap_or_else(|e| e.into_inner());
+            h.unconfirmed
+                .iter()
+                .map(|&seq| {
+                    let e = l
+                        .sync_status(&device, seq)
+                        .unwrap_or(bb_core::ledger::Entry {
+                            status: Status::Uncertain,
+                            reason: None,
+                        });
+                    SyncItem {
+                        seq,
+                        status: e.status,
+                        reason: e.reason,
+                        at: None,
+                    }
+                })
+                .collect()
+        };
+        self.send_to(&device, PcMsg::Sync { items });
+        if h.profiles_rev != self.profiles.rev {
+            self.send_to(
+                &device,
+                PcMsg::Profiles {
+                    rev: self.profiles.rev,
+                    items: self.profiles.items.clone(),
+                },
+            );
+        }
+        if let Some(s) = self.sessions.get_mut(&device) {
+            s.hello = true;
+        }
+        self.changed();
+    }
+
+    fn on_scan(&mut self, device: DeviceId, scan: Scan) {
+        let now = (self.clock)();
+        let seq = scan.seq;
+        let lookup = {
+            let l = self.ledger.lock().unwrap_or_else(|e| e.into_inner());
+            l.lookup(&device, seq)
+        };
+        let lookup = match lookup {
+            Ok(l) => l,
+            Err(e) => {
+                // Without the ledger nothing may be typed.
+                tracing::error!("ledger lookup failed: {e}");
+                self.ack(
+                    &device,
+                    seq,
+                    Status::Deferred,
+                    Some(Reason::InjectionUnavailable),
+                );
+                return;
+            }
+        };
+        match lookup {
+            Lookup::Known(e) => {
+                // Retransmission: answer, never queue again.
+                self.ack(&device, seq, e.status, e.reason);
+                return;
+            }
+            Lookup::Purged => {
+                self.ack(&device, seq, Status::Uncertain, Some(Reason::Purged));
+                return;
+            }
+            Lookup::Requeue | Lookup::New => {}
+        }
+        // Record it as received (or move it back from deferred).
+        let recorded = {
+            let mut l = self.ledger.lock().unwrap_or_else(|e| e.into_inner());
+            if lookup == Lookup::New {
+                l.insert_received(&device, seq, now)
+            } else {
+                l.set_status(&device, seq, Status::Received, None, now)
+            }
+        };
+        if let Err(e) = recorded {
+            tracing::error!("cannot record scan {seq}: {e}");
+            self.ack(
+                &device,
+                seq,
+                Status::Deferred,
+                Some(Reason::InjectionUnavailable),
+            );
+            return;
+        }
+        let rendered = match render::render(&self.profiles, &scan) {
+            Ok(r) => r,
+            Err(reason) => {
+                self.finish_without_typing(&device, seq, Status::Rejected, Some(reason));
+                self.push_recent(&device, seq, Status::Rejected, Some(reason), None);
+                self.changed();
+                return;
+            }
+        };
+        let blocked = match (self.availability, self.paused) {
+            (Err(u), _) => Some(typist::unavailable_reason(u)),
+            (Ok(()), true) => Some(Reason::Paused),
+            _ if self.queue.len() >= QUEUE_LIMIT => Some(Reason::QueueFull),
+            _ => None,
+        };
+        if let Some(reason) = blocked {
+            self.finish_without_typing(&device, seq, Status::Deferred, Some(reason));
+            self.changed();
+            return;
+        }
+        self.queue.push_back(Queued {
+            device,
+            seq,
+            rendered,
+            code: scan.code,
+        });
+        self.ack(&device, seq, Status::Received, None);
+        self.pump();
+        self.changed();
+    }
+
+    /// Moves a `received` entry to a status that does not involve typing, and acks it.
+    fn finish_without_typing(
+        &mut self,
+        device: &DeviceId,
+        seq: u64,
+        status: Status,
+        reason: Option<Reason>,
+    ) {
+        let r = self
+            .ledger
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .set_status(device, seq, status, reason, (self.clock)());
+        if let Err(e) = r {
+            tracing::error!("cannot record {status:?} for {seq}: {e}");
+        }
+        self.ack(device, seq, status, reason);
+    }
+
+    fn on_cancel(&mut self, device: DeviceId, seq: u64) {
+        let pos = self
+            .queue
+            .iter()
+            .position(|q| q.device == device && q.seq == seq);
+        if let Some(pos) = pos {
+            self.queue.remove(pos);
+            self.finish_without_typing(&device, seq, Status::Cancelled, None);
+            self.changed();
+            return;
+        }
+        let entry = self
+            .ledger
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&device, seq);
+        match entry {
+            Ok(Some(e)) if e.status == Status::Deferred => {
+                self.finish_without_typing(&device, seq, Status::Cancelled, None);
+            }
+            Ok(Some(e)) => self.ack(&device, seq, e.status, e.reason),
+            _ => {}
+        }
+    }
+
+    /// Hands every queued scan back as `deferred` (SPEC §6.6 rule 7).
+    fn defer_queue(&mut self, reason: Reason) {
+        let queued: Vec<Queued> = self.queue.drain(..).collect();
+        for q in queued {
+            self.finish_without_typing(&q.device, q.seq, Status::Deferred, Some(reason));
+        }
+    }
+
+    fn pump(&mut self) {
+        if self.inflight.is_some() || self.paused || self.availability.is_err() {
+            return;
+        }
+        let Some(q) = self.queue.pop_front() else {
+            return;
+        };
+        self.typist.type_scan(Job {
+            device: q.device,
+            seq: q.seq,
+            rendered: q.rendered.clone(),
+            char_delay_ms: self.settings.char_delay_ms,
+            scan_delay_ms: self.settings.scan_delay_ms,
+        });
+        self.inflight = Some(q);
+    }
+
+    fn push_recent(
+        &mut self,
+        device: &DeviceId,
+        seq: u64,
+        status: Status,
+        reason: Option<Reason>,
+        code: Option<String>,
+    ) {
+        self.recent.push_front(ScanView {
+            phone: self.phone_name(device),
+            device_id: device.to_hex(),
+            seq,
+            status,
+            reason,
+            code,
+            at: (self.clock)(),
+        });
+        self.recent.truncate(RECENT_LIMIT);
+    }
+
+    // ----- typing thread ---------------------------------------------------------------
+
+    fn on_typist(&mut self, e: TypistEvent) {
+        match e {
+            TypistEvent::Availability(a) => {
+                if a != self.availability {
+                    self.availability = a;
+                    if let Err(u) = a {
+                        self.defer_queue(typist::unavailable_reason(u));
+                    }
+                }
+                self.pump();
+            }
+            TypistEvent::Done {
+                device,
+                seq,
+                outcome,
+                ..
+            } => {
+                let q = self.inflight.take();
+                let code = q
+                    .filter(|q| q.device == device && q.seq == seq)
+                    .map(|q| q.code);
+                match outcome {
+                    Outcome::Refused(reason) => {
+                        // Nothing was injected and `typing` was never written.
+                        self.finish_without_typing(&device, seq, Status::Deferred, Some(reason));
+                        self.defer_queue(reason);
+                    }
+                    _ => {
+                        let (status, reason) = outcome.status();
+                        self.ack(&device, seq, status, reason);
+                        self.push_recent(&device, seq, status, reason, code);
+                    }
+                }
+                self.pump();
+            }
+        }
+        self.changed();
+    }
+}
