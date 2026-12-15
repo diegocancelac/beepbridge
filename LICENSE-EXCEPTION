@@ -1,0 +1,83 @@
+BeepBridge
+Additional permissions under GNU GPL version 3 section 7
+
+Copyright (C) 2026 Diego Cancela
+
+BeepBridge ("the Program") is licensed under the GNU General Public License
+version 3 ("GPLv3"), found in the file LICENSE. As permitted by section 7 of
+the GPLv3, the copyright holders of the Program grant the following additional
+permissions. They are exceptions to the conditions of the GPLv3 and are to be
+treated as though they were included in it.
+
+0. Definitions
+
+"ML Kit" means the Google ML Kit libraries and on-device models, in any
+version, as distributed by Google LLC under its own terms, whether bundled with
+an application or delivered through Google Play services, together with the
+Google-provided client libraries they require in order to run.
+
+"App Store" means an online service, operated by a party other than you,
+through which software is distributed to end users under terms set by that
+operator ("Store Terms"), such as Google Play or the Apple App Store.
+
+"Covered work" has the meaning given in the GPLv3.
+
+1. Linking with ML Kit
+
+If you modify the Program, or any covered work, by linking or combining it
+with ML Kit (or a modified version of ML Kit), containing parts covered by the
+terms of ML Kit's license, the licensors of the Program grant you additional
+permission to convey the resulting work. Corresponding Source for a non-source
+form of such a combination need not include the source code of the parts of
+ML Kit used; it must still include the source code of the covered work.
+
+2. Distribution through App Stores
+
+You may convey a covered work in object code form through an App Store, even
+where the Store Terms or the App Store's technical requirements:
+
+  (a) impose restrictions on recipients' exercise of the rights granted by the
+      GPLv3, such as usage rules, limits on the number of devices, or technical
+      protection measures applied by the App Store; or
+
+  (b) prevent you from providing the Installation Information required by
+      section 6 of the GPLv3,
+
+provided that all of the following conditions are met:
+
+  (i)   the Corresponding Source of the exact version conveyed is available to
+        everyone, at no charge, under the GPLv3 together with these additional
+        permissions, from a publicly accessible network server, for as long as
+        you offer that version through the App Store;
+
+  (ii)  the App Store listing or the application itself (for example, its
+        About screen) states that the software is free software under the GPLv3
+        and says where the Corresponding Source can be obtained;
+
+  (iii) the restrictions come solely from the Store Terms or the App Store's
+        technical requirements, and you do not add any further restriction of
+        your own; and
+
+  (iv)  you do not use this permission to restrict recipients who obtain the
+        covered work from any other source.
+
+This permission does not limit any right that recipients have under the GPLv3
+with respect to copies they obtain outside the App Store.
+
+3. Scope
+
+These permissions apply only to the parts of a covered work whose copyright
+holders have granted them. They do not extend to third-party code licensed
+under the GPL or similar licenses whose authors have not granted equivalent
+permissions.
+
+Contributions to the Program are accepted under the GPLv3 with these same
+additional permissions, so that they apply to the Program as a whole.
+
+4. Removal
+
+As provided in section 7 of the GPLv3, when you convey a copy of the Program
+or a work based on it, you may remove any or all of these additional
+permissions from that copy, or from any part of it. If you modify the Program,
+you may extend these permissions to your version, but you are not obliged to
+do so.

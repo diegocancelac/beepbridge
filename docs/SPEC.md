@@ -1,0 +1,845 @@
+# BeepBridge — Specification
+
+Status: draft v0.2 (no code yet). This document is the source of truth for scope,
+architecture, protocol and security. Changes to decided items go through a PR that
+updates this file first.
+
+## 1. What it is
+
+BeepBridge turns an Android or iOS phone into a wireless barcode and QR scanner for a
+computer. The phone reads the code; the computer types it into whatever application has
+keyboard focus, exactly as a USB scanner in keyboard mode would.
+
+Everything happens on the local network. There are no accounts, no cloud services, no
+telemetry and no ads. The apps never open a connection to anything other than a paired
+peer on the LAN.
+
+Priorities, in order: **reliability** (never type twice, never type in the wrong place,
+never claim something was typed when it was not), then **lightness** (small binaries,
+low idle CPU and memory, few dependencies), then features.
+
+### 1.1 Non-goals
+
+- Internet relay, remote access across networks, accounts or sync between PCs.
+- Reading codes from the PC's own webcam.
+- Acting as a Bluetooth HID keyboard.
+- Inventory management. BeepBridge types and exports CSV; it does not keep a database
+  of products.
+
+### 1.2 Glossary
+
+| Term | Meaning |
+|---|---|
+| PC / desktop | The computer running the desktop app. It types. |
+| Phone | The mobile app. It scans. |
+| Scan | One accepted read: code + format + timestamp + field values. |
+| Profile | Rules that turn a scan into keystrokes (prefix, suffix, key sequences, fields). Defined on the PC. |
+| Field | Extra value attached to a scan, asked on every scan or fixed for the batch. |
+| Batch ("tanda") | A scanning session on the phone. Fixed fields live for one batch. |
+| Backlog | Scans that could not be delivered live and wait for an explicit release (§6.6). |
+| Typed | The PC's input injection API accepted every keystroke of the scan. |
+
+## 2. Decisions
+
+### 2.1 Given (decided by the owner)
+
+- Mobile: Flutter, scanning with `mobile_scanner` (ML Kit on Android, Apple Vision on iOS).
+- Desktop: Tauri 2 with a system tray icon.
+- Pairing by QR or manually (IP, port, short code). Always encrypted. Manual pairing is
+  not less secure than QR.
+- Single mode and burst mode with sound and vibration and no accidental duplicates.
+- A scan counts as sent only when the PC has typed it.
+- Offline queue on the phone.
+- Profiles: prefix, suffix, key and text sequences before and after the code.
+- Fields after scanning: asked on each scan, or fixed for the batch.
+- Scans can be saved as CSV.
+- Several phones at once; the PC types from one queue, one scan at a time.
+- Spanish and English. Sober design, light and dark themes, logo red as accent.
+- Linux input: direct injection on X11, RemoteDesktop portal on Wayland remembering the
+  permission, `uinput` only as a manual alternative.
+- Releases with GitHub Actions: signed APK, unsigned IPA (AltStore), `.deb`, `.dmg`,
+  and for Windows a portable `.exe` and an NSIS installer, both keeping settings in
+  `%APPDATA%`.
+- License GPL-3.0 with additional permissions (section 7) for Google ML Kit and app
+  store distribution: `LICENSE-EXCEPTION`.
+- Later: outgoing webhook, signed iOS builds.
+
+Decided in the review of v0.1:
+
+- Shared Rust core (P1) and Svelte 5 + TypeScript for the desktop UI (P10): accepted.
+- Application ID everywhere: `cc.diegocancela.beepbridge` (§3.3).
+- macOS builds are ad-hoc signed; no Apple Developer ID. Consequences documented in
+  §15.2.
+- The PC writes a CSV scan log with the scans typed from all phones. On by default,
+  can be switched off in Settings. If it cannot be written, the PC warns prominently and
+  keeps typing; pending rows are written when it recovers. CSV export from the phone
+  stays (§10).
+- Backlog countdown: 5 s. The other proposed defaults stand (grace window 10 s, 6-digit
+  code valid 5 min with 3 attempts, port 47120).
+- Phase 1 desktop targets: Linux Wayland, Linux X11 and Windows. macOS moves to
+  phase 2. CI publishes the Windows `.exe` as a downloadable artifact for testing.
+- Linux packaging: `.deb` only; Flatpak later.
+- Copyright holder: Diego Cancela. No DCO sign-off for contributions.
+
+### 2.2 Proposed here (with rationale)
+
+| # | Proposal | Why |
+|---|---|---|
+| P1 | **Shared Rust core** (`core/`) for protocol, pairing and crypto, used natively by the desktop and through `flutter_rust_bridge` by the phone. The core is sans-IO: bytes in, bytes and events out; sockets stay in each app. | Security-critical code (PAKE, Noise, framing, state machines) is written and tested once. No usable SPAKE2 exists in Dart; maintained Rust crates do (`spake2`, `snow`; see §5.8 for their limits). Cost: NDK/iOS cross-compilation and ~1 MB per ABI. |
+| P2 | **Pairing = SPAKE2 with the short code, then Noise.** QR and manual carry exactly the same data (§5.2). | A PAKE makes a 6-digit code safe: an eavesdropper learns nothing to brute-force offline, and an active attacker gets one guess per attempt. Because the QR carries nothing extra, manual pairing is equally secure by construction. Same pattern as magic-wormhole and HomeKit. |
+| P3 | **Profiles live on the PC** and are pushed to phones as a read-only cache (§8). | Key sequences depend on the target application, which is on the PC. One place to edit with a real keyboard, consistent across several phones. Security: the phone can only send text, never arbitrary key combinations (§5.6). |
+| P4 | **Backlog is never typed without an explicit release on the phone**, followed by a visible countdown on the PC (§6.6). | Directly answers "do not type a burst into the wrong window". |
+| P5 | **At-most-once typing** with a persistent per-device ledger; uncertain cases are flagged, never retried automatically (§6.5). | Typing twice into a form is worse than one visible "uncertain" item the user can resend. |
+| P6 | **The PC refuses to type when it is unsafe**: screen locked, BeepBridge itself focused, macOS secure input, injection backend unavailable, physical modifier keys held. Scans are handed back to the phone as deferred. | Typing a barcode into a lock screen password field or into our own window is never what the user wants. |
+| P7 | **mDNS** (`_beepbridge._tcp`) as a hint to find a paired PC after its IP changes. Identity is always the pinned key, never the address. | DHCP changes are the most common cause of "it stopped working". |
+| P8 | **TCP + length-prefixed frames, JSON payloads inside Noise.** | Lightest stack that is easy to debug; payloads are tiny. |
+| P9 | **SQLite** for the phone queue/history and the PC ledger; **JSON files** for settings, profiles and paired devices. | SQLite gives atomic, crash-safe writes for data that must survive a crash; JSON stays human-readable and diffable for configuration. |
+| P10 | **Desktop UI in Svelte 5 + TypeScript**, no component library. Closing the window destroys the webview; the tray, server and injector live in Rust. | Small bundle, no runtime framework overhead, and idle memory stays low (a hidden WebKitGTK view costs tens of MB). |
+| P11 | **Accept connections only from private/link-local addresses** by default. | Avoids exposure if the PC is on a public network with a routable address. |
+| P12 | **Manual code entry** on the phone and an **aim window** in the camera view. | Damaged labels exist; on shelves, several codes are often in frame. |
+| P13 | **CI from phase 1** (lint, tests, builds); release workflow in phase 4 creates a **draft** release from a tag the owner pushes. | Catches cross-platform breakage early; publishing stays a human decision. |
+
+## 3. Architecture
+
+```
+  Phone (Flutter)                                   PC (Tauri 2)
+ ┌───────────────────────────────┐               ┌──────────────────────────────────┐
+ │ UI (screens, l10n, themes)    │               │ Tray (Rust)    Window (Svelte)   │
+ │ Scanner (mobile_scanner)      │               │      │              │ IPC        │
+ │ Dedup / batch / fields        │               │ ┌────┴──────────────┴─────────┐  │
+ │ Queue + history (SQLite)      │               │ │ App core (Rust)             │  │
+ │ CSV export                    │   TCP + Noise │ │  Server: sessions, pairing  │  │
+ │ Connection manager (Dart I/O) │◄─────────────►│ │  Typing queue (global FIFO) │  │
+ │        │ FFI                  │     LAN       │ │  Ledger (SQLite)            │  │
+ │ bb-core (Rust, sans-IO)       │               │ │  Profiles, settings (JSON)  │  │
+ └───────────────────────────────┘               │ │  bb-core (Rust, sans-IO)    │  │
+        ▲ mDNS browse                            │ │  Injector backends          │  │
+        └──────────── _beepbridge._tcp ──────────│ └─────────────────────────────┘  │
+                                                 └──────────────────────────────────┘
+```
+
+- The **PC is the server**: it listens on TCP (default port **47120**, configurable; if
+  busy, the first free port in 47120–47129, reflected in the QR and mDNS).
+- The **phone is the client**: it connects to a paired PC, sends scans, and receives
+  acknowledgements, state and profiles.
+- `bb-core` implements framing, the pairing handshake, the session handshake, message
+  types and their validation. It has no sockets, threads, clocks or storage of its own;
+  callers inject time and persistence. This makes it deterministic and unit-testable.
+- The desktop app core is a plain Rust library (`bb-desktop`) that the Tauri shell
+  wraps, so the server, queue, ledger and injectors are testable without a UI.
+
+### 3.1 Toolchain
+
+Source `~/development/beepbridge-env.sh` for local work. Versions at the time of
+writing: Flutter 3.50 (stable) / Dart 3.14, Rust 1.100, JDK 17, Android NDK
+28.2.13676358 (Flutter's default for this release), `cargo-ndk`, and the Rust targets
+`aarch64-linux-android`, `armv7-linux-androideabi`, `x86_64-linux-android` and
+`i686-linux-android`. iOS targets (`aarch64-apple-ios`, `aarch64-apple-ios-sim`) are
+only usable on macOS and are built in CI. CI pins the same versions.
+
+### 3.2 Platform support
+
+| Platform | Minimum | Notes |
+|---|---|---|
+| Android | 7.0 (API 24) | ML Kit bundled model (works without Google Play services). |
+| iOS | 15 | Apple Vision via `mobile_scanner`. |
+| Windows | 10 (1809+), x64 | Needs WebView2 (present on current Windows 10/11). |
+| macOS | 12, universal (arm64 + x64) | From phase 2. Needs Accessibility permission. Ad-hoc signed (§15.2). |
+| Linux | Debian 12 / Ubuntu 22.04, x64 | X11 or Wayland (GNOME, KDE). Tray needs AppIndicator support. |
+
+### 3.3 Identifiers
+
+`cc.diegocancela.beepbridge` is the Android `applicationId`, the iOS bundle identifier,
+the Tauri `identifier` and the macOS bundle identifier. The settings directories use the
+display name `BeepBridge` instead (§12). The mDNS service type is `_beepbridge._tcp`.
+
+## 4. Repository layout
+
+```
+/
+├── LICENSE                     GPL-3.0
+├── LICENSE-EXCEPTION           Section 7 additional permissions
+├── README.md
+├── Cargo.toml                  Rust workspace (core + desktop)
+├── docs/
+│   ├── SPEC.md                 This file
+│   ├── protocol.md             Wire format reference, generated from core tests (phase 1)
+│   └── adr/                    Short decision records for changes to this spec
+├── core/
+│   ├── bb-core/                Protocol, pairing, Noise, messages (sans-IO)
+│   └── bb-ffi/                 flutter_rust_bridge API surface for the phone
+├── desktop/
+│   ├── bb-desktop/             Server, queue, ledger, profiles, settings (lib)
+│   ├── bb-inject/              Input injection: windows, macos, x11, portal, uinput
+│   ├── src-tauri/              Tauri shell: tray, window, IPC commands, bundling
+│   └── ui/                     Svelte 5 + TypeScript window
+├── mobile/                     Flutter app (lib/, android/, ios/, l10n ARB files)
+├── assets/
+│   ├── icon/                   Master icon and generated sizes
+│   └── sounds/                 Beep and error sounds (own recordings, CC0 or ours)
+└── .github/workflows/
+    ├── ci.yml                  Lint, test, build on PRs
+    └── release.yml             Build and attach artifacts to a draft release
+```
+
+## 5. Security model
+
+### 5.1 Assets and threats
+
+Keystroke injection into the focused window is powerful: whoever can make the PC type
+can, with the wrong window focused, run commands. The design therefore treats "can send
+a scan" as a high privilege.
+
+| Threat | Mitigation |
+|---|---|
+| Passive attacker on the LAN reads scans | All traffic is encrypted with Noise (ChaCha20-Poly1305). |
+| Active attacker on the LAN injects or replays scans | Only paired keys can open a session (Noise IK with pinned static keys). Noise nonces prevent replay within a session; fresh ephemeral keys per session prevent cross-session replay. Scan IDs prevent duplicate typing (§6.5). |
+| Attacker tries to pair during the pairing window | Pairing must be opened on the PC by a person at the PC. SPAKE2 allows one guess per attempt; code valid 5 min, single use, invalidated after 3 failed attempts in total. Success probability ≤ 3 × 10⁻⁶. |
+| Offline brute force of a captured pairing exchange | Impossible with a PAKE: the transcript does not let an attacker test code guesses. |
+| Paired phone is lost, stolen or compromised | Revoke it on the PC (device list). It can only send text through PC-defined profiles; no arbitrary keys (§5.6). Per-profile character allowlist limits damage further. |
+| Malicious QR/barcode content (control characters, huge payloads) | Control characters stripped or replaced by default, max length per profile, binary payloads rejected. |
+| Typing into the wrong place | Refuse when the screen is locked, BeepBridge is focused, secure input is on, or modifiers are held (P6). Backlog needs explicit release plus countdown (§6.6). |
+| Exposure on a public network | Accept only private, link-local and loopback source addresses by default (P11). |
+| Local malware on the PC | Out of scope: it can already inject keystrokes itself. The PC identity key is a file readable only by the user. |
+| Protocol downgrade | Protocol version is negotiated inside the encrypted channel; the Noise prologue binds the protocol name and version. |
+
+### 5.2 Pairing
+
+1. On the PC, the user opens **Pair a phone**. The PC generates a **6-digit code**
+   (shown as `482 913`), valid for 5 minutes or until one success or 3 failures.
+   Only one pairing attempt is processed at a time.
+2. The PC shows a QR and, next to it, the same data in plain text:
+   `beepbridge://pair?v=1&a=192.168.1.20,10.0.0.5&p=47120&c=482913&n=Office-PC`
+   (`a`: candidate addresses, `p`: port, `c`: code, `n`: display name).
+   The QR contains nothing that manual entry does not; both paths run the same handshake.
+3. The phone connects and sends `Intro{magic:"BBR1", mode:"pair"}` in clear.
+4. Both sides run **SPAKE2** using the RustCrypto `spake2` crate (§5.8): Ed25519
+   group, asymmetric roles (phone = A, PC = B), identities `beepbridge-phone` /
+   `beepbridge-pc`, password = code. Both derive `K`. This is the crate's SPAKE2
+   construction, **not RFC 9382**; see §5.8.
+5. They run **`Noise_XXpsk3_25519_ChaChaPoly_BLAKE2s`** with
+   `psk = HKDF-SHA256(K, info="beepbridge pair psk v1")`. This exchanges and
+   authenticates both long-term static keys and confirms the code. A wrong code makes
+   the handshake fail; the PC counts it as a failed attempt.
+6. Handshake payloads carry device name, platform and app version. Each side stores the
+   other's static public key. The connection continues as a normal session.
+7. Device ID = first 16 bytes of BLAKE2s(static public key), shown as a short
+   fingerprint in both apps for optional visual comparison.
+
+### 5.3 Sessions
+
+- Every later connection: `Intro{magic:"BBR1", mode:"session"}` then
+  **`Noise_IK_25519_ChaChaPoly_BLAKE2s`**. The phone knows the PC's static key from
+  pairing; the PC learns the phone's static key from message 1 and accepts only keys in
+  its paired list. Prologue: `"beepbridge/1"`.
+- No application data in handshake payloads. The first transport message is `hello`.
+
+### 5.4 Keys and storage
+
+- PC: X25519 static key in `identity.key` in the settings directory, mode 0600 on
+  Unix. Not in the OS keyring: the Linux Secret Service is not reliably available, and
+  a local attacker able to read the file can already inject keystrokes.
+- Phone: static key in Android Keystore-backed / iOS Keychain storage
+  (`flutter_secure_storage`).
+- Revoking a device on the PC deletes its key and closes its session. Forgetting a PC on
+  the phone deletes the PC key locally and asks the PC to revoke it if connected.
+
+### 5.5 Network exposure
+
+- Bind to all interfaces but drop connections from non-private sources (setting to
+  allow, off by default).
+- mDNS advertises `_beepbridge._tcp` with TXT `v=1` and `id=<short PC device ID>`. It
+  reveals that BeepBridge runs on this host; acceptable on a LAN. A setting disables it.
+- First listen triggers the OS firewall prompt on Windows and macOS. The NSIS installer
+  adds a private-profile firewall rule; the portable `.exe` relies on the prompt.
+
+### 5.6 What a phone can make the PC type
+
+The phone sends: code text, format, timestamp, profile ID and field values. The PC
+renders keystrokes from **its own** copy of the profile. Consequently:
+
+- Key presses (Enter, Tab, shortcuts) come only from profiles defined on the PC.
+- Code and field values are typed as **text only**. Control characters (U+0000–U+001F,
+  U+007F–U+009F) are handled per profile: `strip` (default), `space`, or `map` (e.g. GS
+  → configurable text, CR/LF → Enter, HT → Tab). `map` must be chosen on the PC.
+- Per-profile `charset`: `digits`, `alnum`, `ascii-printable`, `unicode` (default:
+  `unicode` without control characters). Violations fail the scan with `rejected`.
+- Per-profile `max_len` (default 512 characters, hard cap 4096).
+
+### 5.7 Privacy
+
+- Diagnostic logs never contain scanned values or field values, only IDs, lengths and
+  statuses. The CSV scan log on the PC (§10.1) and the phone history contain them by
+  design; both stay local.
+- Logs rotate (1 MB × 3 files) and stay local.
+- No analytics, crash reporting or update checks. The About screen links to releases.
+
+### 5.8 Cryptographic dependencies
+
+| Crate | Version | Role | Status |
+|---|---|---|---|
+| `spake2` (RustCrypto PAKEs) | `=0.4.0`, exact pin | Pairing PAKE | **Not audited** (stated by its maintainers). Implements SPAKE2 after Abdalla–Pointcheval with the transcript hashing used by python-spake2 / magic-wormhole. It is **not** RFC 9382 and does not interoperate with RFC 9382 implementations. 0.5.0-pre.0 exists but is a pre-release; not used. |
+| `snow` | exact pin | Noise handshakes and transport | Pinned exactly; upgrades reviewed like any crypto change. |
+| `x25519-dalek`, `chacha20poly1305`, `blake2`, `hkdf`, `sha2` | via the crates above | Primitives | Locked in `Cargo.lock`. |
+
+Because `spake2` is unaudited, the design limits what a flaw in it could expose:
+
+- The PAKE output is only used as the PSK of `Noise_XXpsk3`. Long-term session security
+  rests on Noise IK with pinned static keys, which never touches `spake2`.
+- Pairing is only possible during a 5-minute window opened by a person at the PC, with
+  at most 3 failed attempts.
+- `bb-core` keeps fixed test vectors for the pairing handshake (fixed RNG), so any
+  change in the crate's output fails CI instead of shipping silently.
+- Upgrading any crate in this table requires reading its changelog and diff and updating
+  this section in the same PR.
+- If an audited, maintained SPAKE2 or CPace implementation appears, switching is a
+  protocol major change (pairing only; existing pairings stay valid).
+
+## 6. Protocol
+
+### 6.1 Transport and framing
+
+- TCP. Each frame: 2-byte big-endian length + payload (≤ 65535 bytes, Noise limit).
+- Before the handshake, frames carry `Intro` and handshake messages. After it, each
+  frame is one Noise transport message containing one UTF-8 JSON object.
+- Every message has `"t"` (type). Unknown types are ignored if the sender's protocol
+  minor version is higher, otherwise they close the session with `error`.
+
+### 6.2 Messages
+
+Phone → PC:
+
+| Type | Fields | Meaning |
+|---|---|---|
+| `hello` | `v` (protocol `[major,minor]`), `app` (version), `name`, `platform`, `next_seq`, `unconfirmed` (list of `seq`), `profiles_rev` | First message after handshake. |
+| `scan` | `seq`, `code`, `fmt`, `at` (RFC 3339 with offset), `profile`, `fields` (map id→string), `release` (optional backlog release ID) | One scan. |
+| `cancel` | `seq` | Withdraw a scan not yet typed. |
+| `rename` | `name` | Phone display name changed. |
+| `ping` | `n` | Keepalive. |
+
+PC → phone:
+
+| Type | Fields | Meaning |
+|---|---|---|
+| `welcome` | `v`, `app`, `name`, `id`, `state`, `profiles_rev` | Reply to `hello`. |
+| `sync` | `items`: list of `{seq, status, reason?, at?}` | Status of every `unconfirmed` seq from `hello`. |
+| `profiles` | `rev`, `items` | Full profile set (sent when the phone's rev differs, and on every change). |
+| `ack` | `seq`, `status`, `reason?`, `at?` | Status change of a scan. |
+| `state` | `typing` (`armed`/`paused`/`unavailable`), `reason?`, `queue`, `target?`, `warnings` | PC state changed. `target` is the focused window title where the OS exposes it. `warnings` lists non-blocking problems (e.g. `scan_log_failing`). |
+| `countdown` | `release`, `seconds`, `target?` | Backlog about to be typed. |
+| `pong` | `n` | Keepalive reply. |
+| `error` | `code`, `msg` | Fatal; the PC closes the connection. |
+
+Scan statuses: `received` (in the PC queue, persisted), `typing`, `typed` (final),
+`deferred` (PC handed it back; phone holds it), `rejected` (final, invalid for the
+profile), `failed` (final, injection error), `uncertain` (final: the PC cannot tell
+whether it was typed, §6.5), `cancelled` (final), `unknown` (only in `sync`: the PC
+never received it).
+
+Reasons: `paused`, `injection_unavailable`, `permission_missing`, `screen_locked`,
+`self_focused`, `secure_input`, `profile_missing`, `missing_field`,
+`charset`, `too_long`, `binary`, `queue_full`, `crashed` and `purged` (both only with
+`uncertain`).
+
+### 6.3 Protocol versioning
+
+`v = [1, 0]`. Same major: compatible; the higher side does not send types the lower
+side does not know. Different major: the PC replies `error{code:"version"}` and both
+apps tell the user which one to update.
+
+### 6.4 Keepalive and reconnection
+
+- `ping` every 5 s when idle; the connection is dead after 15 s without any frame.
+- The phone reconnects while in the foreground: last working address first, then the
+  other addresses from pairing, then mDNS lookup by PC ID. Backoff 0.5, 1, 2, 4, 8 s,
+  then every 10 s, with ±20 % jitter. Returning to the foreground retries immediately.
+- If a `scan` gets no `received` within 3 s, the phone marks the connection suspect
+  and stops sending more scans until the next `received` or a reconnect.
+
+### 6.5 Scan IDs and exactly-once-or-flagged typing
+
+- `seq` is a per-phone, per-PC monotonic integer persisted on the phone before the scan
+  is shown as captured. The PC identifies a scan by `(device_id, seq)`.
+- The PC keeps a **ledger** (SQLite) of every `(device_id, seq)` it has received, with
+  status and timestamps.
+- Before typing a scan, the PC writes `typing` and syncs to disk; after the injector
+  returns, it writes `typed` (or `failed`) and, if the scan log is on, tries to append
+  its row (§10.1). Then it sends the `ack`.
+- A `scan` whose `(device_id, seq)` is already in the ledger is never queued again; the
+  PC re-sends its current status. Retransmissions are therefore harmless.
+- On start, any ledger entry left in `typing` becomes `uncertain/crashed`. It is
+  reported, not retried.
+- `hello.unconfirmed` lists every seq the phone sent without a final status. The PC
+  answers with `sync`. `unknown` items go back to the phone queue and follow the backlog
+  rule (§6.6).
+- `cancel` succeeds only for items not yet `typing`; otherwise the PC answers with the
+  real status.
+
+**Purging the ledger.** Entries with a final status older than 30 days are purged daily.
+In the same transaction, the PC updates a per-device **watermark**
+`purged_through = max(purged_through, highest seq purged for that device)`, stored in
+the ledger and never decreased or deleted while the device stays paired. A scan is then
+looked up as follows:
+
+1. If `(device_id, seq)` is in the ledger, answer with its status (never retype).
+2. Else, if `seq ≤ purged_through`, **never type it**: answer `uncertain/purged`.
+3. Else it is new and is queued.
+
+Entries that are not final are never purged, so step 1 always finds them first. Revoking
+a device deletes its ledger rows and watermark together; a re-paired phone has a new key
+and therefore a new device ID and seq space.
+
+**Resending.** "Resend" on an `uncertain` scan creates a **new** scan with a new `seq`
+(linked to the original in the phone history); it never reuses the old `seq`. "Mark as
+typed" only changes the phone's record.
+
+The phone excludes its database and keys from OS backups, so a restore cannot bring back
+old `seq` counters under a key the PC still knows.
+
+Result: a scan is typed at most once. A crash in the window between injecting and
+recording, or a retransmission older than the ledger's memory, is surfaced as
+`uncertain` instead of silently retyped or silently lost.
+
+### 6.6 Queue and reconnection rule (no surprise typing)
+
+The phone is the only place where undelivered scans wait. The PC queue only holds scans
+it can type now, which bounds how stale anything it types can be.
+
+1. **Live**: while connected and the PC is `armed`, scans are sent immediately and
+   typed in order.
+2. **Brief drop**: on reconnect, if every pending scan is younger than the **grace
+   window** (default 10 s, setting 0–60 s), they are resent automatically. This covers
+   Wi-Fi roaming hiccups during a burst.
+3. **Backlog**: otherwise the pending scans become backlog. Nothing is typed. The phone
+   shows a banner: "12 pending scans for Office-PC — Review / Send / Discard".
+4. While a backlog exists, **new scans join the end of the backlog** instead of being
+   typed live, so the order on the PC always matches the scanning order.
+5. **Release**: "Send" on the phone (all or a selection) sends the items with a common
+   `release` ID. The PC answers `countdown{seconds:5}`, shows a notification
+   "Typing 12 scans in 5 s into: *window title*" with a Cancel action (also on the
+   phone), and only then types them, one after another, with the profile's inter-scan
+   delay. The countdown is 5 s by default (setting 3–15 s).
+6. During a release the PC watches the focused window where the OS allows it (Windows,
+   macOS, X11). If focus changes, it stops, hands the rest back as `deferred`, and the
+   phone shows them as backlog again.
+7. If the PC becomes `paused` or `unavailable`, any queued scans are handed back as
+   `deferred` with the reason. When the PC is armed again, rule 2 or 3 applies by age.
+
+Wayland gives no focused-window information; there, the countdown is the only guard.
+
+### 6.7 Several phones
+
+- Each phone has its own session and its own seq space.
+- The PC has one global FIFO. A scan's full keystroke sequence is typed atomically:
+  scans from different phones never interleave.
+- Per-phone order is preserved. Queue limit: 200 scans (then `deferred/queue_full`).
+- The desktop window shows which phone sent each typed scan.
+
+## 7. Input injection (PC)
+
+A scan is rendered into a list of actions (`text`, `key` with modifiers, `delay`) and
+handed to one backend. Before each scan, the PC checks the safety conditions of P6 and
+waits up to 2 s for physical modifier keys to be released.
+
+| OS | Backend | Notes |
+|---|---|---|
+| Windows | `SendInput`, `KEYEVENTF_UNICODE` for text, virtual keys for special keys | Layout-independent. Cannot type into elevated windows (UIPI) unless BeepBridge runs elevated; documented, not worked around. Lock detection via WTS session notifications. |
+| macOS | `CGEventPost` with `CGEventKeyboardSetUnicodeString` | Needs Accessibility permission (first-run guide). Secure input detected with `IsSecureEventInputEnabled`. |
+| Linux X11 | XTest via `x11rb` | Characters missing from the keymap are typed by temporarily remapping a spare keycode (as `xdotool` does). Not used in a Wayland session, where it would only reach XWayland windows. |
+| Linux Wayland | xdg-desktop-portal **RemoteDesktop** via `ashpd`: keyboard device, `persist_mode = 2`, `restore_token` stored in settings | First use shows the system dialog; later starts reuse the token without a prompt. If the portal lacks persistence (older portals), the dialog appears once per app start; the UI says so. Text is sent with `NotifyKeyboardKeysym` using Unicode keysyms. |
+| Linux (manual) | `uinput` virtual keyboard | Opt-in in Settings with instructions (udev rule / `input` group). Layout-dependent: limited to characters the configured layout can produce; the UI states this. For wlroots compositors without RemoteDesktop. |
+
+Common settings: delay between characters (default 0 ms, up to 50 ms for remote
+desktops and slow web apps), delay between scans (default 0 ms).
+
+"Typed" means the OS accepted all injected events. BeepBridge cannot know whether the
+target application processed them; this limit is stated in the docs.
+
+Lock detection on Linux uses the logind `LockedHint` property of the session.
+
+## 8. Profiles
+
+Stored on the PC in `profiles.json`; pushed to phones with a global revision number.
+Phones cache them read-only for offline scanning and pick the **active profile per
+PC**.
+
+```json
+{
+  "rev": 7,
+  "items": [{
+    "id": "3f0c…",
+    "name": "Inventory",
+    "before": [{"text": "LOT-"}, {"field": "lot"}, {"key": "Tab"}],
+    "after":  [{"key": "Tab"}, {"field": "qty"}, {"key": "Enter"}],
+    "fields": [
+      {"id": "lot", "label": "Lot", "type": "text", "mode": "batch", "required": true},
+      {"id": "qty", "label": "Quantity", "type": "number", "mode": "each", "default": "1"}
+    ],
+    "code": {"control": "strip", "charset": "unicode", "max_len": 512, "trim": true},
+    "char_delay_ms": 0,
+    "scan_delay_ms": 0
+  }]
+}
+```
+
+- Tokens: `{"text": "…"}`, `{"key": "Enter", "mods": ["ctrl"]}`, `{"field": "id"}`,
+  `{"delay_ms": 200}`. Prefix and suffix are simply text tokens in `before` / `after`.
+- Keys: Enter, Tab, Escape, Backspace, Delete, Insert, Home, End, PageUp, PageDown,
+  arrows, F1–F24, Space; modifiers ctrl, alt, shift, meta.
+- Field types: `text`, `number`, `choice` (list of options). Modes: `each` (asked after
+  every scan) and `batch` (asked at batch start, fixed until changed or the batch ends).
+- A field not referenced by any token is still recorded and exported to CSV.
+- The PC always renders with its current profile. If the scan lacks a field that the
+  profile now requires, the scan is `rejected/missing_field` rather than typed
+  incomplete. If the profile no longer exists: `rejected/profile_missing`.
+- Built-in profile "Default": code followed by Enter. Cannot be deleted.
+- Import/export of `profiles.json` from the desktop window.
+
+## 9. Phone behaviour
+
+### 9.1 Scanning
+
+- Modes: **single** (one scan, show result, camera pauses) and **burst** (continuous).
+- **Aim window**: only codes whose bounding box centre is inside the central rectangle
+  are accepted; if several qualify, the one closest to the centre wins.
+- **Duplicate guard** (setting): `after-leaving-frame` (default: the same value is
+  accepted again only after it has been out of frame for ≥ 1 s), `never-in-batch`, or
+  `cooldown` (N seconds).
+- Enabled formats are configurable (default: QR, EAN-13, EAN-8, UPC-A, UPC-E, Code 128,
+  Code 39, ITF, DataMatrix). Fewer formats mean fewer misreads.
+- Binary-only codes (no text value) are rejected with a message.
+- Feedback (§9.2) tells apart a scan that was typed, one left pending, and one that
+  failed.
+- The screen stays on while the scanner is open (setting).
+- Manual entry: type a code when a label is unreadable; it goes through the same
+  pipeline.
+
+### 9.2 Scan states on the phone
+
+`captured` → `sending` → `in PC queue` → **`typed`** (only now shown as sent)
+Other ends: `pending` (offline/deferred/backlog), `rejected`, `failed`, `uncertain`,
+`discarded`. Each row shows an icon, the code, time and reason when relevant.
+
+Feedback is given per outcome, never only at capture, so the user can tell by ear and
+by eye whether a scan reached the PC:
+
+| Outcome | When | Sound | Vibration | Visible notice |
+|---|---|---|---|---|
+| Captured | Code accepted by the scanner | none | short tick | aim frame flashes |
+| **Sent** | `typed` ack received | short high beep | none | row turns to the "typed" icon |
+| **Pending** | Stored as pending at capture (offline, PC paused/unavailable, backlog exists), or a sent scan comes back `deferred`/`unknown`, or no `received` within 3 s | distinct two-tone falling chime | two short pulses | amber snackbar "Saved as pending — not typed" with the reason and pending count; amber badge on the scanner |
+| Failed | `rejected`, `failed` or `uncertain` | low double buzz | long pulse | red snackbar with the reason, persistent until dismissed |
+
+- The pending and failed sounds are never the same as the sent sound, and the visible
+  notice is shown even with sound and vibration off.
+- Sound and vibration switches are global: it is not possible to silence pending or
+  failed feedback while keeping the sent beep.
+- In burst mode, consecutive pending notices merge into one ("5 pending"); each scan
+  still plays its sound.
+- When a backlog release finishes, one summary notice ("12 typed") with one sent beep,
+  not twelve.
+- Sounds are bundled short WAV files with distinct pitch and rhythm (not only volume);
+  haptics use Flutter's built-in `HapticFeedback`.
+
+### 9.3 Background
+
+No foreground service. The connection lives while the app is in the foreground.
+Scanning only happens in the foreground anyway, and the backlog rule makes delivery after
+returning safe.
+
+### 9.4 Local storage
+
+SQLite: scans (all states, with fields, PC, profile, batch), batches, `seq` counters.
+JSON/shared preferences: settings, paired PCs (name, addresses, port, public key, active
+profile), cached profiles. Secure storage: the phone's private key. All of it is
+excluded from OS backups (§6.5).
+
+## 10. CSV
+
+### 10.1 Scan log on the PC
+
+The PC records every scan it types, from all phones, in CSV files. The log is **on by
+default** and can be switched off in Settings.
+
+- Folder: `Documents/BeepBridge/` in the user's documents directory (Windows
+  `%USERPROFILE%\Documents`, macOS `~/Documents`, Linux `$XDG_DOCUMENTS_DIR`, falling
+  back to `~/Documents`). The folder can be changed in Settings.
+- While the log is off, no row data is kept anywhere on the PC for it; switching it back
+  on logs from the next typed scan. Scans typed while it was off are never logged.
+- One file per day and profile: `YYYY-MM-DD_<profile-slug>.csv`. The header is fixed
+  when the file is created; if the profile's field list or the formula-guard setting
+  changes that day, a new file `YYYY-MM-DD_<profile-slug>_2.csv` (then `_3`, …) is
+  started, so a header never lies about its rows.
+- Columns: `typed_at`, `scanned_at`, `status`, `phone`, `device_id`, `seq`, `code`,
+  `format`, `profile`, then one column per field of the profile (label as header).
+- `status` is `typed`, or `uncertain` for scans whose typing was interrupted by a crash
+  (they may have been typed).
+- Durability: when the PC writes `typing` to the ledger, the row's data is stored with
+  it as a **pending log row**. After `typed` is recorded, the PC tries to append the row
+  to the CSV and fsync it; on success the row data is removed from the ledger. The
+  `ack` is sent after this attempt, whether it succeeded or not: logging never delays
+  or blocks typing. On start, every pending row is appended (with `uncertain` if its
+  entry was left in `typing`). A crash therefore never loses a log row nor writes one
+  twice: rows carry `device_id` + `seq`, and an append that finds the same key among
+  the file's last rows is skipped.
+- If today's file is locked by another program (typically Excel on Windows), the PC
+  continues in the next suffixed file (`_2`, `_3`, …) with the same header.
+- **If no file can be written** (folder removed, disk full, no permission), the PC
+  **keeps typing** and warns prominently until the log recovers:
+  - the tray icon switches to the attention state and its menu's first line reads
+    "Scan log not saved: N rows pending";
+  - one system notification when the failure starts (not one per scan), repeated only
+    if it is still failing after 15 minutes;
+  - a persistent red banner at the top of every window section, with the reason, the
+    pending row count, "Retry now", "Choose another folder" and "Open folder";
+  - `state.warnings` includes `scan_log_failing`, so every connected phone shows a
+    persistent banner "PC is not saving the scan log".
+- Pending rows stay in the ledger, in typing order, and are retried every 5 s and
+  whenever the folder setting changes. When writing works again they are appended in
+  order, the warnings clear, and one notification says "Scan log recovered: N rows
+  written". Ledger entries with pending rows are never purged.
+- Switching the log off while rows are pending asks for confirmation ("N pending rows
+  will not be written") and, if confirmed, deletes them.
+- BeepBridge never deletes or rotates these files; they belong to the user.
+- The Status screen has "Open scan log folder".
+
+### 10.2 Export from the phone
+
+- Exported from the phone, per batch or for a date range, via the system share sheet.
+- Includes every state (typed, pending, failed, discarded), unlike the PC log.
+- Columns: `scanned_at` (RFC 3339 local with offset), `code`, `format`, `pc`,
+  `profile`, `status`, `batch`, then one column per field label (union across profiles).
+- History retention: until the user clears it (setting: keep 30/90 days/forever).
+
+### 10.3 Common format rules
+
+- RFC 4180 quoting, UTF-8 with BOM (Excel compatibility). Separator setting on each
+  app: comma (default in English) or semicolon (default in Spanish, matching Excel's
+  locale).
+- Timestamps in RFC 3339, local time with offset.
+- Formula-injection guard (default on): values starting with `=`, `+`, `-`, `@`, tab or
+  CR get a leading `'`. Can be switched off for purely numeric workflows. On the PC a
+  change starts a new file, so one file never mixes both styles.
+
+## 11. Screens
+
+### 11.1 Phone
+
+1. **Welcome** (first run): what it does, camera permission rationale, language follows
+   the system.
+2. **PCs**: paired PCs with live status; "Add PC". Shown first when none is paired.
+3. **Add PC**: scan the pairing QR, or "Enter manually" (address, port, 6-digit code).
+   Shows the fingerprint after success.
+4. **Scanner** (main): camera with aim window; top bar with PC name and connection
+   state, active profile, single/burst toggle, torch; batch field chips (tap to edit);
+   persistent banner for PC warnings (e.g. scan log failing);
+   pending badge and backlog banner; last scans list with state icons; manual entry
+   button.
+5. **Field prompt**: bottom sheet after a scan for `each` fields; numeric keypad for
+   numbers; remembers the last value as a suggestion. Batch start sheet for `batch`
+   fields.
+6. **Pending**: backlog with age and reason; Send all / Send selected / Discard;
+   for `uncertain`: "Resend" (new scan, new `seq`) or "Mark as typed".
+7. **History**: batches and scans; filter; export CSV; clear.
+8. **PC detail**: rename locally, choose profile, fingerprint, forget.
+9. **Settings**: language, theme (system/light/dark), sound, vibration, keep screen on,
+   duplicate guard, formats, grace window, CSV separator and formula guard, retention,
+   about and licenses.
+
+### 11.2 Desktop
+
+Tray icon reflects state: idle (no phones), connected, typing, paused, attention needed
+(missing permission, uncertain scans, scan log not writable). Tray menu: status line,
+Pause/Resume typing,
+Pair a phone…, Open BeepBridge, Quit. Closing the window keeps the app in the tray.
+
+Window sections:
+
+1. **Status**: connected phones, typing state and reason, queue length, recent typed
+   scans (phone, profile, time, status; code values masked by default, reveal on click),
+   uncertain scans, scan log state and "Open scan log folder".
+2. **Phones**: pair (QR + manual data + countdown), paired devices with fingerprint,
+   last seen, rename, revoke.
+3. **Profiles**: list; editor with token builder (text, key, field, delay), fields,
+   code rules; live preview of the rendered sequence; "Test in 5 s" types a sample code.
+4. **Settings**: language, theme, port, mDNS, accept non-private networks, start at
+   login, typing delays, backlog countdown (default 5 s), scan log on/off (default on)
+   and folder, CSV
+   separator and formula guard, Linux backend (auto/X11/portal/uinput) and "reset
+   Wayland permission", diagnostic log folder, about and licenses.
+5. **First-run checks**: Wayland permission, tray availability (GNOME without
+   AppIndicator: explain and keep the window as the fallback UI), scan log folder
+   writable; from phase 2, macOS Accessibility (with the ad-hoc signing note, §15.2).
+
+Single instance (second launch focuses the window). Autostart via the Tauri autostart
+plugin, off by default.
+
+### 11.3 Visual design
+
+- Accent: logo red `#B02C1F`; amber `#FBAF37` only for warnings/attention.
+- Neutral greys for surfaces; red is used for primary actions and the active state, not
+  for large backgrounds. Error states use a distinct darker red plus an icon, never color
+  alone.
+- Light and dark themes following the system, with manual override. WCAG AA contrast.
+- One typeface per platform (system font). Material 3 on the phone with a custom color
+  scheme; on iOS, Material widgets are acceptable (sober, consistent with Android).
+
+## 12. Settings locations
+
+| OS | Directory |
+|---|---|
+| Windows (installer and portable) | `%APPDATA%\BeepBridge\` |
+| macOS | `~/Library/Application Support/BeepBridge/` |
+| Linux | `$XDG_CONFIG_HOME/beepbridge/` (config), `$XDG_DATA_HOME/beepbridge/` (ledger, logs) |
+
+Files: `settings.json`, `profiles.json`, `devices.json`, `identity.key`, `ledger.db`,
+`logs/` (diagnostic logs). JSON files are written atomically (temp file + fsync +
+rename).
+
+The CSV scan log is not settings and lives in the user's documents folder (§10.1).
+
+## 13. Internationalisation
+
+- Spanish and English from phase 1. Language follows the system; manual override.
+- Phone: Flutter `gen-l10n` with ARB files. Desktop: one JSON dictionary per language,
+  shared keys for messages that come from the Rust side (reasons, states).
+- No string is shown to the user without a translation key.
+
+## 14. Performance targets
+
+| Metric | Target |
+|---|---|
+| Scan accepted → typed on PC (same LAN, idle queue) | < 300 ms p95 |
+| Phone cold start → camera ready (mid-range Android) | < 1.5 s |
+| Desktop idle with window closed | < 25 MB RSS, ~0 % CPU |
+| Desktop installer / `.deb` | < 12 MB |
+| Android APK per ABI | < 25 MB |
+
+## 15. Releases (phase 4)
+
+Owner pushes a tag `vX.Y.Z`; `release.yml` builds everything and attaches it to a
+**draft** GitHub release with `SHA256SUMS`. The owner reviews and publishes.
+
+| Artifact | Build | Signing |
+|---|---|---|
+| Android APK (arm64-v8a, armeabi-v7a, universal) | `flutter build apk --split-per-abi` + universal | Release keystore from GitHub secrets |
+| iOS IPA | `flutter build ios --release --no-codesign`, packaged as `Payload/Runner.app` zip | Unsigned (AltStore re-signs) |
+| Linux `.deb` | Tauri bundler | — |
+| macOS `.dmg` (universal) | Tauri bundler, `signingIdentity: "-"` | Ad-hoc, not notarized (§15.2) |
+| Windows NSIS installer | Tauri bundler, current-user install, adds firewall rule | Unsigned |
+| Windows portable `.exe` | Tauri binary, same `%APPDATA%` settings | Unsigned |
+
+One version number for all apps (SemVer). The protocol version is independent.
+Linux ships only as `.deb`; Flatpak comes later (it fits the portal model well).
+
+### 15.1 Unsigned Windows builds
+
+SmartScreen shows "Windows protected your PC" on first run of both the installer and
+the portable `.exe`; the user chooses "More info" → "Run anyway". The README and the
+release notes say so, together with the `SHA256SUMS` to verify the download.
+
+### 15.2 Ad-hoc signed macOS builds
+
+There is no Apple Developer ID. The app is ad-hoc signed and not notarized. Effects,
+documented in the README, the release notes and the first-run check:
+
+- **First launch**: Gatekeeper refuses to open it ("cannot be verified"). Recent macOS
+  versions no longer offer right-click → Open for this; the user opens System Settings
+  → Privacy & Security → "Open Anyway", or runs
+  `xattr -dr com.apple.quarantine /Applications/BeepBridge.app`.
+- **Accessibility permission after every update**: macOS ties the permission to the code
+  signature, and an ad-hoc signature changes with every build. After each update the old
+  entry may still look enabled but no longer works. The user must remove BeepBridge from
+  System Settings → Privacy & Security → Accessibility and add it again. The app checks
+  `AXIsProcessTrusted()` on start and, if false, shows these exact steps instead of
+  failing silently; the phone sees `unavailable/permission_missing`.
+- **Local network prompt**: macOS may ask for local network access (mDNS, LAN
+  connections); refusing it breaks discovery and connections, and the first-run check
+  says so.
+- No auto-update is planned, so these steps happen only when the user installs a new
+  version by hand.
+
+## 16. Phases
+
+Each phase ends with a usable build and updated docs.
+
+### Phase 1 — Pair, scan, type, confirm
+
+- `bb-core`: framing, SPAKE2 + Noise XXpsk3 pairing, Noise IK sessions, messages,
+  ledger semantics; test vectors.
+- Desktop targets: **Linux Wayland (portal), Linux X11 and Windows**. Server, pairing
+  UI (QR + manual), paired devices, ledger with purge watermark, injectors for those
+  three, tray with pause, Default profile only.
+- Phone: pairing (QR + manual), single-mode scanning, send, state list up to `typed`,
+  reconnection, mDNS, and per-outcome feedback (sent / pending / failed sounds and
+  notices, §9.2), since scans can already end up pending after a dropped connection.
+- Safety refusals (P6). Spanish and English, light and dark.
+- CI (`ci.yml`, on every push to a branch and every PR): `cargo fmt --check`,
+  `clippy -D warnings` and tests for the Rust workspace on Linux; `flutter analyze` and
+  `flutter test`; an Android debug build to prove the NDK cross-compilation; and a
+  Windows job that builds the desktop app with `tauri build --no-bundle` and uploads
+  `beepbridge-windows-x64-<short-sha>.exe` as a workflow artifact (14-day retention,
+  unsigned test build) so it can be downloaded and tried.
+- Done when: pairing works both ways on the three desktop targets; killing the PC or
+  the Wi-Fi mid-scan never types twice and never shows "typed" for an untyped scan.
+
+### Phase 2 — Burst, queue, profiles, several phones, macOS
+
+- Burst mode, aim window, duplicate guard.
+- Offline queue, grace window, backlog with release and 5 s countdown, focus watch.
+- Profiles editor on the PC, sync to phones, active profile per PC.
+- Several phones with the global FIFO. `uinput` manual backend.
+- **macOS**: injector, Accessibility first-run check with the ad-hoc signing steps
+  (§15.2), secure input detection, and a macOS CI job.
+
+### Phase 3 — Fields and CSV
+
+- Field definitions, `each`/`batch` modes, batch lifecycle on the phone.
+- CSV scan log on the PC, on by default (§10.1), with the failure warnings and
+  recovery of pending rows.
+- History screen on the phone, CSV export, retention.
+
+### Phase 4 — Releases
+
+- `release.yml`, signing secrets, packaging, NSIS firewall rule, README install guides
+  (AltStore, SmartScreen, Gatekeeper and Accessibility after updates, Wayland
+  permission, AppIndicator).
+
+### Later
+
+- Flatpak for Linux.
+
+- Outgoing webhook per profile (POST JSON to a LAN URL in addition to or instead of
+  typing).
+- Signed iOS builds (App Store or TestFlight), enabled by the license exception.
+
+## 17. Testing
+
+- `bb-core`: unit tests, handshake test vectors, property tests for framing and message
+  parsing, fuzzing of the decoder.
+- `bb-desktop`: integration tests with a fake phone client and a recording injector:
+  duplicates, crash between `typing` and `typed`, reconnect with `unconfirmed`, backlog
+  release, multi-phone ordering, purge watermark (a retransmitted `seq` at or below
+  `purged_through` is never typed), scan log recovery after a crash at each step
+  (no lost and no duplicated row), locked log file rollover, unwritable folder (typing
+  continues, warnings raised, pending rows written in order on recovery), log switched
+  off (no row data kept).
+- Phone: feedback mapping (each scan outcome plays the right sound and notice; pending
+  and failed never use the sent sound).
+- Injectors: manual test checklist per OS (no CI display server for all of them).
+- Phone: widget tests for state rendering and dedup logic; integration test against a
+  desktop core running in CI.
+
+## 18. Licensing and dependencies
+
+- `LICENSE` (GPL-3.0) plus `LICENSE-EXCEPTION` (section 7 additional permissions for
+  ML Kit and app store distribution).
+- Contributions are accepted under the same terms (GPL-3.0 with the same additional
+  permissions); stated in `CONTRIBUTING.md`. Without that, the exception would not cover
+  contributed code. No DCO sign-off is required; opening a PR implies acceptance.
+- Copyright holder: Diego Cancela.
+- Third-party dependencies must be under licenses compatible with GPL-3.0 *and* with
+  app store distribution: MIT, BSD, Apache-2.0, ISC, Zlib, MPL-2.0. No third-party
+  GPL/LGPL/AGPL code in the mobile app, since its authors have not granted our exception.
+- Every dependency added must be justified against the lightness goal.
+- F-Droid is not a target while ML Kit is used (proprietary).
