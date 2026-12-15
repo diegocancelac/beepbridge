@@ -1,0 +1,28 @@
+[package]
+name = "bb-desktop"
+description = "BeepBridge desktop core: server, pairing, typing queue, ledger and settings"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+bb-core = { path = "../../core/bb-core" }
+bb-inject = { path = "../bb-inject" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tokio = { workspace = true, features = ["rt", "net", "io-util", "time", "sync", "macros"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
+mdns-sd = { version = "0.23", default-features = false }
+if-addrs = "0.16"
+qrcode = { version = "0.15", default-features = false, features = ["svg"] }
+gethostname = "1"
+dirs = "7"
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
+tempfile = "3"

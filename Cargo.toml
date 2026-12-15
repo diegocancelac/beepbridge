@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "core/bb-core",
     "desktop/bb-inject",
+    "desktop/bb-desktop",
 ]
 
 [workspace.package]
