@@ -90,6 +90,10 @@ pub enum Command {
     RenameDevice(DeviceId, String),
     UpdateSettings(Box<Settings>),
     PrepareInjector,
+    /// Forget the Wayland permission; the next prepare shows the system dialog again.
+    ResetInjectorPermission,
+    /// The injector produced a new Wayland restore token (or cleared it).
+    SetPortalToken(Option<String>),
     Shutdown(oneshot::Sender<()>),
 }
 
@@ -586,6 +590,13 @@ impl Hub {
                 }
             }
             Command::PrepareInjector => self.typist.prepare(),
+            Command::ResetInjectorPermission => self.typist.reset_permission(),
+            Command::SetPortalToken(token) => {
+                self.settings.portal_restore_token = token;
+                if let Err(e) = store::write_json(&self.dirs.settings(), &self.settings) {
+                    tracing::error!("cannot save settings.json: {e}");
+                }
+            }
             Command::Shutdown(_) => unreachable!("handled in run"),
         }
         self.changed();

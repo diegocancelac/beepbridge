@@ -44,13 +44,6 @@ impl PortalInjector {
         }
     }
 
-    /// Forgets the stored permission; the next `prepare` shows the dialog again.
-    pub fn reset_permission(&mut self) {
-        self.close();
-        self.token = None;
-        (self.on_token)(None);
-    }
-
     fn close(&mut self) {
         if let Some(a) = self.active.take() {
             let _ = self.rt.block_on(a.session.close());
@@ -176,6 +169,13 @@ impl Injector for PortalInjector {
 
     fn screen_locked(&mut self) -> bool {
         self.lock.locked(&self.rt)
+    }
+
+    fn reset_permission(&mut self) {
+        self.close();
+        self.refused = Some(Unavailable::PermissionMissing);
+        self.token = None;
+        (self.on_token)(None);
     }
 
     fn type_actions(&mut self, actions: &[Action], char_delay_ms: u32) -> Result<(), InjectError> {

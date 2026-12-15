@@ -102,6 +102,10 @@ pub trait Injector: Send {
         None
     }
 
+    /// Forgets a stored OS permission (the Wayland restore token), so the next
+    /// [`Injector::prepare`] asks again. No-op where there is nothing to forget.
+    fn reset_permission(&mut self) {}
+
     /// Injects the actions in order. `char_delay_ms` is waited between characters.
     fn type_actions(&mut self, actions: &[Action], char_delay_ms: u32) -> Result<(), InjectError>;
 }

@@ -69,6 +69,7 @@ pub enum TypistEvent {
 enum Cmd {
     Type(Box<Job>),
     Prepare,
+    ResetPermission,
     Stop,
 }
 
@@ -103,6 +104,10 @@ impl Typist {
                         Cmd::Prepare => {
                             let r = injector.prepare();
                             let _ = events.send(TypistEvent::Availability(r));
+                        }
+                        Cmd::ResetPermission => {
+                            injector.reset_permission();
+                            let _ = events.send(TypistEvent::Availability(injector.ready()));
                         }
                         Cmd::Type(job) => {
                             let (outcome, target) = run(
@@ -144,6 +149,10 @@ impl Typist {
 
     pub fn prepare(&self) {
         let _ = self.tx.send(Cmd::Prepare);
+    }
+
+    pub fn reset_permission(&self) {
+        let _ = self.tx.send(Cmd::ResetPermission);
     }
 }
 
