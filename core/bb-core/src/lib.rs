@@ -5,3 +5,4 @@
 //! See `docs/SPEC.md` §3 and §6.
 pub mod frame;
 pub mod intro;
+pub mod time;
