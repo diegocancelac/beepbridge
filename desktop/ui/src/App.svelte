@@ -25,6 +25,9 @@
     void refresh();
     void api.appInfo().then((i) => (info = i));
     const unlisten = api.onChanged(() => void refresh());
+    const unlistenNav = api.onNavigate((s) => {
+      if (s === "status" || s === "phones" || s === "settings") section = s;
+    });
     // The pairing countdown and "last seen" need a periodic redraw.
     const timer = setInterval(() => {
       if (snap) snap = { ...snap };
@@ -34,6 +37,7 @@
     return () => {
       clearInterval(timer);
       void unlisten.then((f) => f());
+      void unlistenNav.then((f) => f());
     };
   });
 

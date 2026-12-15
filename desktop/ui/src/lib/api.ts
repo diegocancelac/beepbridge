@@ -97,4 +97,6 @@ export const api = {
   prepareInjector: () => invoke<void>("prepare_injector"),
   resetPortalPermission: () => invoke<void>("reset_portal_permission"),
   onChanged: (f: () => void): Promise<UnlistenFn> => listen("bb://changed", () => f()),
+  onNavigate: (f: (section: string) => void): Promise<UnlistenFn> =>
+    listen<string>("bb://navigate", (e) => f(e.payload)),
 };

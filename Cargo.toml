@@ -4,6 +4,7 @@ members = [
     "core/bb-core",
     "desktop/bb-inject",
     "desktop/bb-desktop",
+    "desktop/src-tauri",
 ]
 
 [workspace.package]
