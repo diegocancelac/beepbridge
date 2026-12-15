@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "core/bb-core",
+    "core/bb-ffi",
     "desktop/bb-inject",
     "desktop/bb-desktop",
     "desktop/src-tauri",
