@@ -25,6 +25,8 @@ pub const MAX_FIELDS: usize = 64;
 pub const MAX_FIELD_CHARS: usize = 4096;
 /// Cap for `hello.unconfirmed` and `sync.items`.
 pub const MAX_UNCONFIRMED: usize = 10_000;
+/// Largest `seq`: 2^53 − 1, exactly representable in every JSON implementation.
+pub const MAX_SEQ: u64 = (1 << 53) - 1;
 /// Cap for short identifiers (profile IDs, field IDs, formats, release IDs, codes).
 pub const MAX_ID_CHARS: usize = 64;
 
@@ -379,8 +381,8 @@ impl PhoneMsg {
                 check_text("hello.app", &h.app, MAX_ID_CHARS)?;
                 check_name("hello.name", &h.name)?;
                 check_text("hello.platform", &h.platform, MAX_ID_CHARS)?;
-                if h.next_seq == 0 {
-                    return invalid("hello.next_seq", "must be at least 1");
+                if h.next_seq == 0 || h.next_seq > MAX_SEQ + 1 {
+                    return invalid("hello.next_seq", "out of range");
                 }
                 if h.unconfirmed.len() > MAX_UNCONFIRMED {
                     return invalid("hello.unconfirmed", "too many items");
@@ -487,8 +489,8 @@ fn invalid<T>(field: &'static str, detail: &str) -> Result<T, MsgError> {
 }
 
 fn check_seq(seq: u64) -> Result<(), MsgError> {
-    if seq == 0 {
-        return invalid("seq", "must be at least 1");
+    if seq == 0 || seq > MAX_SEQ {
+        return invalid("seq", "must be in 1..=2^53-1");
     }
     Ok(())
 }
@@ -593,6 +595,8 @@ mod tests {
     fn scan_validation() {
         assert!(scan(1).validate().is_ok());
         assert!(scan(0).validate().is_err());
+        assert!(scan(MAX_SEQ).validate().is_ok());
+        assert!(scan(MAX_SEQ + 1).validate().is_err());
         let mut s = scan(1);
         s.code = String::new();
         assert!(s.validate().is_err());
@@ -670,7 +674,7 @@ mod tests {
         }
 
         #[test]
-        fn valid_scans_round_trip(seq in 1u64..u64::MAX, code in "[^\u{0}-\u{1f}]{1,100}") {
+        fn valid_scans_round_trip(seq in 1u64..=MAX_SEQ, code in "[^\u{0}-\u{1f}]{1,100}") {
             let mut s = scan(seq);
             s.code = code;
             let m = PhoneMsg::Scan(s);
