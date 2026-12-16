@@ -1,0 +1,795 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
+import 'package:material_ui/material_ui.dart' show GlobalMaterialLocalizations;
+import 'package:intl/intl.dart' as intl;
+
+import 'app_localizations_en.dart';
+import 'app_localizations_es.dart';
+
+// ignore_for_file: type=lint
+
+/// Callers can lookup localized strings with an instance of L
+/// returned by `L.of(context)`.
+///
+/// Applications need to include `L.delegate()` in their app's
+/// `localizationDelegates` list, and the locales they support in the app's
+/// `supportedLocales` list. For example:
+///
+/// ```dart
+/// import 'l10n/app_localizations.dart';
+///
+/// return MaterialApp(
+///   localizationsDelegates: L.localizationsDelegates,
+///   supportedLocales: L.supportedLocales,
+///   home: MyApplicationHome(),
+/// );
+/// ```
+///
+/// ## Update pubspec.yaml
+///
+/// Please make sure to update your pubspec.yaml to include the following
+/// packages:
+///
+/// ```yaml
+/// dependencies:
+///   # Internationalization support.
+///   flutter_localizations:
+///     sdk: flutter
+///   intl: any # Use the pinned version from flutter_localizations
+///
+///   # Rest of dependencies
+/// ```
+///
+/// ## iOS Applications
+///
+/// iOS applications define key application metadata, including supported
+/// locales, in an Info.plist file that is built into the application bundle.
+/// To configure the locales supported by your app, you’ll need to edit this
+/// file.
+///
+/// First, open your project’s ios/Runner.xcworkspace Xcode workspace file.
+/// Then, in the Project Navigator, open the Info.plist file under the Runner
+/// project’s Runner folder.
+///
+/// Next, select the Information Property List item, select Add Item from the
+/// Editor menu, then select Localizations from the pop-up menu.
+///
+/// Select and expand the newly-created Localizations item then, for each
+/// locale your application supports, add a new item and select the locale
+/// you wish to add from the pop-up menu in the Value field. This list should
+/// be consistent with the languages listed in the L.supportedLocales
+/// property.
+abstract class L {
+  L(String locale)
+    : localeName = intl.Intl.canonicalizedLocale(locale.toString());
+
+  final String localeName;
+
+  static L of(BuildContext context) {
+    return Localizations.of<L>(context, L)!;
+  }
+
+  static const LocalizationsDelegate<L> delegate = _LDelegate();
+
+  /// A list of this localizations delegate along with the default localizations
+  /// delegates.
+  ///
+  /// Returns a list of localizations delegates containing this delegate along with
+  /// GlobalMaterialLocalizations.delegates.
+  ///
+  /// Additional delegates can be added by appending to this list in
+  /// MaterialApp. This list does not have to be used at all if a custom list
+  /// of delegates is preferred or required.
+  static const List<LocalizationsDelegate<dynamic>> localizationsDelegates =
+      <LocalizationsDelegate<dynamic>>[
+        delegate,
+        ...GlobalMaterialLocalizations.delegates,
+      ];
+
+  /// A list of this localizations delegate's supported locales.
+  static const List<Locale> supportedLocales = <Locale>[
+    Locale('en'),
+    Locale('es'),
+  ];
+
+  /// No description provided for @appTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'BeepBridge'**
+  String get appTitle;
+
+  /// No description provided for @ok.
+  ///
+  /// In en, this message translates to:
+  /// **'OK'**
+  String get ok;
+
+  /// No description provided for @cancel.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel'**
+  String get cancel;
+
+  /// No description provided for @save.
+  ///
+  /// In en, this message translates to:
+  /// **'Save'**
+  String get save;
+
+  /// No description provided for @close.
+  ///
+  /// In en, this message translates to:
+  /// **'Close'**
+  String get close;
+
+  /// No description provided for @welcomeTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Your phone, a wireless scanner'**
+  String get welcomeTitle;
+
+  /// No description provided for @welcomeBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan barcodes and QR codes with the camera. BeepBridge types them on your PC, as if you had typed them, over your local network only. No accounts, no cloud.'**
+  String get welcomeBody;
+
+  /// No description provided for @welcomeCamera.
+  ///
+  /// In en, this message translates to:
+  /// **'BeepBridge needs the camera to read codes. Images never leave the phone.'**
+  String get welcomeCamera;
+
+  /// No description provided for @welcomeStart.
+  ///
+  /// In en, this message translates to:
+  /// **'Start'**
+  String get welcomeStart;
+
+  /// No description provided for @pcsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'PCs'**
+  String get pcsTitle;
+
+  /// No description provided for @pcsEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No PC paired yet. Open BeepBridge on your PC and choose Pair a phone.'**
+  String get pcsEmpty;
+
+  /// No description provided for @addPc.
+  ///
+  /// In en, this message translates to:
+  /// **'Add PC'**
+  String get addPc;
+
+  /// No description provided for @addPcTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Add PC'**
+  String get addPcTitle;
+
+  /// No description provided for @scanPairQr.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan the QR shown by BeepBridge on your PC.'**
+  String get scanPairQr;
+
+  /// No description provided for @enterManually.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter manually'**
+  String get enterManually;
+
+  /// No description provided for @address.
+  ///
+  /// In en, this message translates to:
+  /// **'Address'**
+  String get address;
+
+  /// No description provided for @port.
+  ///
+  /// In en, this message translates to:
+  /// **'Port'**
+  String get port;
+
+  /// No description provided for @code.
+  ///
+  /// In en, this message translates to:
+  /// **'6-digit code'**
+  String get code;
+
+  /// No description provided for @pair.
+  ///
+  /// In en, this message translates to:
+  /// **'Pair'**
+  String get pair;
+
+  /// No description provided for @pairing.
+  ///
+  /// In en, this message translates to:
+  /// **'Pairing…'**
+  String get pairing;
+
+  /// No description provided for @pairedWith.
+  ///
+  /// In en, this message translates to:
+  /// **'Paired with {name}'**
+  String pairedWith(String name);
+
+  /// No description provided for @fingerprint.
+  ///
+  /// In en, this message translates to:
+  /// **'Fingerprint'**
+  String get fingerprint;
+
+  /// No description provided for @fingerprintHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'It should match the fingerprint shown on the PC.'**
+  String get fingerprintHelp;
+
+  /// No description provided for @pairFailedUnreachable.
+  ///
+  /// In en, this message translates to:
+  /// **'Cannot reach the PC. Check that both are on the same network and that BeepBridge is open on the PC.'**
+  String get pairFailedUnreachable;
+
+  /// No description provided for @pairFailedRefused.
+  ///
+  /// In en, this message translates to:
+  /// **'The PC refused the pairing. Check the code, or start pairing again on the PC.'**
+  String get pairFailedRefused;
+
+  /// No description provided for @pairFailedTimeout.
+  ///
+  /// In en, this message translates to:
+  /// **'The PC did not answer in time.'**
+  String get pairFailedTimeout;
+
+  /// No description provided for @pairFailedProtocol.
+  ///
+  /// In en, this message translates to:
+  /// **'Pairing failed: unexpected reply from the PC.'**
+  String get pairFailedProtocol;
+
+  /// No description provided for @invalidQr.
+  ///
+  /// In en, this message translates to:
+  /// **'This QR is not a BeepBridge pairing code.'**
+  String get invalidQr;
+
+  /// No description provided for @invalidCode.
+  ///
+  /// In en, this message translates to:
+  /// **'The code has 6 digits.'**
+  String get invalidCode;
+
+  /// No description provided for @invalidAddress.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter the PC\'s IP address.'**
+  String get invalidAddress;
+
+  /// No description provided for @invalidPort.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a port between 1 and 65535.'**
+  String get invalidPort;
+
+  /// No description provided for @statusOnline.
+  ///
+  /// In en, this message translates to:
+  /// **'Connected'**
+  String get statusOnline;
+
+  /// No description provided for @statusOffline.
+  ///
+  /// In en, this message translates to:
+  /// **'Not connected'**
+  String get statusOffline;
+
+  /// No description provided for @statusConnecting.
+  ///
+  /// In en, this message translates to:
+  /// **'Connecting…'**
+  String get statusConnecting;
+
+  /// No description provided for @statusUnpaired.
+  ///
+  /// In en, this message translates to:
+  /// **'Not paired any more'**
+  String get statusUnpaired;
+
+  /// No description provided for @statusIdle.
+  ///
+  /// In en, this message translates to:
+  /// **'Idle'**
+  String get statusIdle;
+
+  /// No description provided for @pcPaused.
+  ///
+  /// In en, this message translates to:
+  /// **'Typing is paused on the PC'**
+  String get pcPaused;
+
+  /// No description provided for @pcUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'The PC cannot type: {reason}'**
+  String pcUnavailable(String reason);
+
+  /// No description provided for @manualEntry.
+  ///
+  /// In en, this message translates to:
+  /// **'Type a code'**
+  String get manualEntry;
+
+  /// No description provided for @manualEntryHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Code'**
+  String get manualEntryHint;
+
+  /// No description provided for @send.
+  ///
+  /// In en, this message translates to:
+  /// **'Send'**
+  String get send;
+
+  /// No description provided for @torch.
+  ///
+  /// In en, this message translates to:
+  /// **'Torch'**
+  String get torch;
+
+  /// No description provided for @lastScans.
+  ///
+  /// In en, this message translates to:
+  /// **'Last scans'**
+  String get lastScans;
+
+  /// No description provided for @noScans.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan a code to send it to the PC.'**
+  String get noScans;
+
+  /// No description provided for @warningScanLog.
+  ///
+  /// In en, this message translates to:
+  /// **'The PC cannot write its scan log. Scans are still typed.'**
+  String get warningScanLog;
+
+  /// No description provided for @cameraDenied.
+  ///
+  /// In en, this message translates to:
+  /// **'Camera permission denied. Allow it in the system settings, or type codes by hand.'**
+  String get cameraDenied;
+
+  /// No description provided for @binaryRejected.
+  ///
+  /// In en, this message translates to:
+  /// **'This code has no text and cannot be typed.'**
+  String get binaryRejected;
+
+  /// No description provided for @pendingBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} pending'**
+  String pendingBadge(int count);
+
+  /// No description provided for @backlogBanner.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} scans not sent to {pc}. In this version they can only be discarded; new scans wait behind them.'**
+  String backlogBanner(int count, String pc);
+
+  /// No description provided for @unconfirmedBanner.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} scans sent but not confirmed. Waiting for the PC to say whether they were typed.'**
+  String unconfirmedBanner(int count);
+
+  /// No description provided for @discard.
+  ///
+  /// In en, this message translates to:
+  /// **'Discard'**
+  String get discard;
+
+  /// No description provided for @discardAll.
+  ///
+  /// In en, this message translates to:
+  /// **'Discard unsent'**
+  String get discardAll;
+
+  /// No description provided for @discardConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Discard {count} unsent scans? They were never typed.'**
+  String discardConfirm(int count);
+
+  /// No description provided for @cannotDiscard.
+  ///
+  /// In en, this message translates to:
+  /// **'Sent and not confirmed: the PC may have typed it. It cannot be discarded until the PC says what happened.'**
+  String get cannotDiscard;
+
+  /// No description provided for @pendingNotice.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved as pending — not typed ({reason}). Pending: {count}'**
+  String pendingNotice(String reason, int count);
+
+  /// No description provided for @noReplyNotice.
+  ///
+  /// In en, this message translates to:
+  /// **'No reply from the PC — not confirmed as typed. Pending: {count}'**
+  String noReplyNotice(int count);
+
+  /// No description provided for @failedNotice.
+  ///
+  /// In en, this message translates to:
+  /// **'Not typed: {reason}'**
+  String failedNotice(String reason);
+
+  /// No description provided for @uncertainNotice.
+  ///
+  /// In en, this message translates to:
+  /// **'The PC cannot tell whether it was typed ({reason}). Check the target app.'**
+  String uncertainNotice(String reason);
+
+  /// No description provided for @dismiss.
+  ///
+  /// In en, this message translates to:
+  /// **'Dismiss'**
+  String get dismiss;
+
+  /// No description provided for @stateUnsent.
+  ///
+  /// In en, this message translates to:
+  /// **'Not sent'**
+  String get stateUnsent;
+
+  /// No description provided for @stateSent.
+  ///
+  /// In en, this message translates to:
+  /// **'Sending'**
+  String get stateSent;
+
+  /// No description provided for @stateQueued.
+  ///
+  /// In en, this message translates to:
+  /// **'In PC queue'**
+  String get stateQueued;
+
+  /// No description provided for @stateUnconfirmed.
+  ///
+  /// In en, this message translates to:
+  /// **'Sent, not confirmed'**
+  String get stateUnconfirmed;
+
+  /// No description provided for @stateTyped.
+  ///
+  /// In en, this message translates to:
+  /// **'Typed'**
+  String get stateTyped;
+
+  /// No description provided for @stateRejected.
+  ///
+  /// In en, this message translates to:
+  /// **'Rejected'**
+  String get stateRejected;
+
+  /// No description provided for @stateFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed'**
+  String get stateFailed;
+
+  /// No description provided for @stateUncertain.
+  ///
+  /// In en, this message translates to:
+  /// **'Uncertain'**
+  String get stateUncertain;
+
+  /// No description provided for @stateDiscarded.
+  ///
+  /// In en, this message translates to:
+  /// **'Discarded'**
+  String get stateDiscarded;
+
+  /// No description provided for @pcDetailTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'PC'**
+  String get pcDetailTitle;
+
+  /// No description provided for @localName.
+  ///
+  /// In en, this message translates to:
+  /// **'Name on this phone'**
+  String get localName;
+
+  /// No description provided for @forgetPc.
+  ///
+  /// In en, this message translates to:
+  /// **'Forget this PC'**
+  String get forgetPc;
+
+  /// No description provided for @forgetConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Forget {pc}? Its key and scans are deleted from this phone. To use it again you must pair again; remove this phone on the PC too.'**
+  String forgetConfirm(String pc);
+
+  /// No description provided for @forgetWarning.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} scans were sent and never confirmed. The PC may already have typed them.'**
+  String forgetWarning(int count);
+
+  /// No description provided for @forget.
+  ///
+  /// In en, this message translates to:
+  /// **'Forget'**
+  String get forget;
+
+  /// No description provided for @errorNotPaired.
+  ///
+  /// In en, this message translates to:
+  /// **'This PC no longer accepts this phone. Forget it and pair again.'**
+  String get errorNotPaired;
+
+  /// No description provided for @errorNotThePc.
+  ///
+  /// In en, this message translates to:
+  /// **'The PC at this address is not the paired one.'**
+  String get errorNotThePc;
+
+  /// No description provided for @errorVersion.
+  ///
+  /// In en, this message translates to:
+  /// **'The PC runs an incompatible BeepBridge version. Update both apps.'**
+  String get errorVersion;
+
+  /// No description provided for @settingsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Settings'**
+  String get settingsTitle;
+
+  /// No description provided for @language.
+  ///
+  /// In en, this message translates to:
+  /// **'Language'**
+  String get language;
+
+  /// No description provided for @system.
+  ///
+  /// In en, this message translates to:
+  /// **'System'**
+  String get system;
+
+  /// No description provided for @theme.
+  ///
+  /// In en, this message translates to:
+  /// **'Theme'**
+  String get theme;
+
+  /// No description provided for @themeLight.
+  ///
+  /// In en, this message translates to:
+  /// **'Light'**
+  String get themeLight;
+
+  /// No description provided for @themeDark.
+  ///
+  /// In en, this message translates to:
+  /// **'Dark'**
+  String get themeDark;
+
+  /// No description provided for @sound.
+  ///
+  /// In en, this message translates to:
+  /// **'Sound'**
+  String get sound;
+
+  /// No description provided for @vibration.
+  ///
+  /// In en, this message translates to:
+  /// **'Vibration'**
+  String get vibration;
+
+  /// No description provided for @soundHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'Turning sound or vibration off silences every outcome; notices are still shown.'**
+  String get soundHelp;
+
+  /// No description provided for @keepScreenOn.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep the screen on while scanning'**
+  String get keepScreenOn;
+
+  /// No description provided for @phoneName.
+  ///
+  /// In en, this message translates to:
+  /// **'Phone name shown on the PC'**
+  String get phoneName;
+
+  /// No description provided for @about.
+  ///
+  /// In en, this message translates to:
+  /// **'About'**
+  String get about;
+
+  /// No description provided for @aboutText.
+  ///
+  /// In en, this message translates to:
+  /// **'Free software under the GPL-3.0 with additional permissions. No accounts, no cloud, no telemetry.'**
+  String get aboutText;
+
+  /// No description provided for @licenses.
+  ///
+  /// In en, this message translates to:
+  /// **'Licenses'**
+  String get licenses;
+
+  /// No description provided for @reasonOffline.
+  ///
+  /// In en, this message translates to:
+  /// **'not connected'**
+  String get reasonOffline;
+
+  /// No description provided for @reasonBacklog.
+  ///
+  /// In en, this message translates to:
+  /// **'unsent scans waiting'**
+  String get reasonBacklog;
+
+  /// No description provided for @reasonNoReply.
+  ///
+  /// In en, this message translates to:
+  /// **'no reply from the PC'**
+  String get reasonNoReply;
+
+  /// No description provided for @reasonPaused.
+  ///
+  /// In en, this message translates to:
+  /// **'typing paused'**
+  String get reasonPaused;
+
+  /// No description provided for @reasonInjectionUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'the PC cannot type'**
+  String get reasonInjectionUnavailable;
+
+  /// No description provided for @reasonPermissionMissing.
+  ///
+  /// In en, this message translates to:
+  /// **'permission to type missing on the PC'**
+  String get reasonPermissionMissing;
+
+  /// No description provided for @reasonScreenLocked.
+  ///
+  /// In en, this message translates to:
+  /// **'PC screen locked'**
+  String get reasonScreenLocked;
+
+  /// No description provided for @reasonSelfFocused.
+  ///
+  /// In en, this message translates to:
+  /// **'BeepBridge window has focus on the PC'**
+  String get reasonSelfFocused;
+
+  /// No description provided for @reasonSecureInput.
+  ///
+  /// In en, this message translates to:
+  /// **'secure input on the PC'**
+  String get reasonSecureInput;
+
+  /// No description provided for @reasonModifiersHeld.
+  ///
+  /// In en, this message translates to:
+  /// **'a key was held on the PC'**
+  String get reasonModifiersHeld;
+
+  /// No description provided for @reasonProfileMissing.
+  ///
+  /// In en, this message translates to:
+  /// **'profile not found'**
+  String get reasonProfileMissing;
+
+  /// No description provided for @reasonMissingField.
+  ///
+  /// In en, this message translates to:
+  /// **'required field missing'**
+  String get reasonMissingField;
+
+  /// No description provided for @reasonCharset.
+  ///
+  /// In en, this message translates to:
+  /// **'characters not allowed'**
+  String get reasonCharset;
+
+  /// No description provided for @reasonTooLong.
+  ///
+  /// In en, this message translates to:
+  /// **'code too long'**
+  String get reasonTooLong;
+
+  /// No description provided for @reasonBinary.
+  ///
+  /// In en, this message translates to:
+  /// **'binary or empty code'**
+  String get reasonBinary;
+
+  /// No description provided for @reasonQueueFull.
+  ///
+  /// In en, this message translates to:
+  /// **'PC queue full'**
+  String get reasonQueueFull;
+
+  /// No description provided for @reasonCrashed.
+  ///
+  /// In en, this message translates to:
+  /// **'PC closed unexpectedly'**
+  String get reasonCrashed;
+
+  /// No description provided for @reasonPurged.
+  ///
+  /// In en, this message translates to:
+  /// **'too old to verify'**
+  String get reasonPurged;
+
+  /// No description provided for @reasonUnknown.
+  ///
+  /// In en, this message translates to:
+  /// **'the PC never received it'**
+  String get reasonUnknown;
+
+  /// No description provided for @reasonOther.
+  ///
+  /// In en, this message translates to:
+  /// **'other reason'**
+  String get reasonOther;
+}
+
+class _LDelegate extends LocalizationsDelegate<L> {
+  const _LDelegate();
+
+  @override
+  Future<L> load(Locale locale) {
+    return SynchronousFuture<L>(lookupL(locale));
+  }
+
+  @override
+  bool isSupported(Locale locale) =>
+      <String>['en', 'es'].contains(locale.languageCode);
+
+  @override
+  bool shouldReload(_LDelegate old) => false;
+}
+
+L lookupL(Locale locale) {
+  // Lookup logic when only language code is specified.
+  switch (locale.languageCode) {
+    case 'en':
+      return LEn();
+    case 'es':
+      return LEs();
+  }
+
+  throw FlutterError(
+    'L.delegate failed to load unsupported locale "$locale". This is likely '
+    'an issue with the localizations generation tool. Please file an issue '
+    'on GitHub with a reproducible sample app and the gen-l10n configuration '
+    'that was used.',
+  );
+}

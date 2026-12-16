@@ -1,0 +1,131 @@
+// Application state: storage, identity, paired PCs and the active PC's connection.
+
+import 'dart:io';
+
+import 'package:flutter/widgets.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
+
+import 'connection.dart';
+import 'feedback.dart';
+import 'model.dart';
+import 'rust/api.dart' as ffi;
+import 'scan_book.dart';
+import 'settings.dart';
+import 'store.dart';
+
+/// Version shown to PCs; kept in step with pubspec.yaml and the Cargo workspace.
+const appVersion = '0.1.0';
+
+class AppState extends ChangeNotifier with WidgetsBindingObserver {
+  AppState(this.store, this.settings, this.identity) : player = FeedbackPlayer(settings);
+
+  final Store store;
+  final Settings settings;
+  final ffi.Identity identity;
+  final FeedbackPlayer player;
+
+  List<PcRecord> pcs = [];
+  ScanBook? book;
+  Connection? connection;
+  bool _scannerVisible = false;
+
+  ffi.DeviceInfo get device => ffi.DeviceInfo(
+        name: settings.phoneName,
+        platform: Platform.operatingSystem,
+        app: appVersion,
+      );
+
+  PcRecord? get activePc => book?.pc;
+
+  Future<void> init() async {
+    WidgetsBinding.instance.addObserver(this);
+    pcs = await store.pcs();
+    final active = settings.activePc;
+    if (active != null && pcs.any((p) => p.id == active)) {
+      await activate(active);
+    } else if (pcs.isNotEmpty) {
+      await activate(pcs.first.id);
+    }
+    notifyListeners();
+  }
+
+  Future<void> addPc(PcRecord pc) async {
+    await store.savePc(pc);
+    pcs = await store.pcs();
+    await activate(pc.id);
+  }
+
+  Future<void> activate(String id) async {
+    if (book?.pc.id == id) return;
+    _disposeActive();
+    final pc = pcs.firstWhere((p) => p.id == id);
+    final b = ScanBook(store, pc);
+    await b.load();
+    final c = Connection(book: b, store: store, secret: identity.secret, device: device);
+    book = b;
+    connection = c;
+    await settings.set('active_pc', id);
+    c.start();
+    notifyListeners();
+  }
+
+  Future<void> renamePc(PcRecord pc, String localName) async {
+    pc.localName = localName.trim().isEmpty ? null : localName.trim();
+    await store.updatePcInfo(pc);
+    notifyListeners();
+  }
+
+  /// Forgets a PC: its key and scans are deleted. Sent-unconfirmed scans are lost with it,
+  /// which is why the screen warns first.
+  Future<void> forgetPc(PcRecord pc) async {
+    if (book?.pc.id == pc.id) {
+      _disposeActive();
+      await settings.set('active_pc', null);
+    }
+    await store.forgetPc(pc.id);
+    pcs = await store.pcs();
+    if (book == null && pcs.isNotEmpty) await activate(pcs.first.id);
+    notifyListeners();
+  }
+
+  void _disposeActive() {
+    connection?.dispose();
+    book?.dispose();
+    connection = null;
+    book = null;
+  }
+
+  /// The scanner keeps the screen on while visible (setting).
+  void scannerVisible(bool visible) {
+    _scannerVisible = visible;
+    _applyWakelock();
+  }
+
+  void _applyWakelock() {
+    WakelockPlus.toggle(enable: _scannerVisible && settings.keepScreenOn).catchError((_) {});
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // No foreground service: the connection lives only while the app is visible (§9.3).
+    switch (state) {
+      case AppLifecycleState.resumed:
+        connection?.resume();
+        _applyWakelock();
+      case AppLifecycleState.paused:
+      case AppLifecycleState.detached:
+        connection?.stop();
+      case AppLifecycleState.inactive:
+      case AppLifecycleState.hidden:
+        break;
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _disposeActive();
+    player.dispose();
+    super.dispose();
+  }
+}
