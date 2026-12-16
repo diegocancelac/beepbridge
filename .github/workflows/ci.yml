@@ -16,6 +16,8 @@ env:
   CARGO_TERM_COLOR: always
   RUST_VERSION: "1.100.1"
   NODE_VERSION: "24"
+  FLUTTER_VERSION: "3.50.3"
+  NDK_VERSION: "28.2.13676358"
 
 jobs:
   ui:
@@ -95,5 +97,73 @@ jobs:
         with:
           name: ${{ steps.exe.outputs.name }}.exe
           path: ${{ steps.exe.outputs.name }}.exe
+          retention-days: 14
+          if-no-files-found: error
+
+  mobile:
+    name: Mobile (analyze, tests, APK)
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v4
+      - name: Install the Android NDK
+        run: yes | sdkmanager "ndk;${NDK_VERSION}" > /dev/null
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: aarch64-linux-android, armv7-linux-androideabi
+      - uses: Swatinem/rust-cache@v2
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - name: Check that generated localizations are committed
+        run: flutter gen-l10n && git diff --exit-code -- lib/l10n
+      - run: flutter analyze
+      - name: Build the host FFI library and a headless PC for the end-to-end test
+        working-directory: .
+        run: cargo build --locked -p bb_ffi && cargo build --locked -p bb-desktop --example headless_pc
+      - name: flutter test (unit, widget and end-to-end against the desktop core)
+        env:
+          BB_FFI_LIB: ${{ github.workspace }}/target/debug/libbb_ffi.so
+          BB_HEADLESS_PC: ${{ github.workspace }}/target/debug/examples/headless_pc
+        run: flutter test
+      - name: Use the test signing key when available
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_TEST_KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_TEST_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_TEST_KEY_ALIAS }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "No test key (fork or missing secrets): the APK is signed with a debug key."
+            exit 0
+          fi
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/test.jks"
+          {
+            echo "BB_ANDROID_KEYSTORE=$RUNNER_TEMP/test.jks"
+            echo "BB_ANDROID_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD"
+            echo "BB_ANDROID_KEY_ALIAS=$KEY_ALIAS"
+          } >> "$GITHUB_ENV"
+      - name: Build the APK
+        run: flutter build apk --release --target-platform android-arm,android-arm64
+      - name: Name the APK after the commit
+        id: apk
+        run: |
+          name="beepbridge-android-${GITHUB_SHA::7}"
+          cp build/app/outputs/flutter-apk/app-release.apk "$name.apk"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.apk.outputs.name }}.apk
+          path: mobile/${{ steps.apk.outputs.name }}.apk
           retention-days: 14
           if-no-files-found: error
