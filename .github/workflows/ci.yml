@@ -112,6 +112,12 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+          # Fewer downloads from Maven Central, which rate-limits shared runners.
+          cache: gradle
+          cache-dependency-path: |
+            mobile/android/*.gradle*
+            mobile/android/app/*.gradle*
+            mobile/android/gradle/wrapper/gradle-wrapper.properties
       - uses: android-actions/setup-android@v4
       - name: Install the Android NDK
         run: yes | sdkmanager "ndk;${NDK_VERSION}" > /dev/null
