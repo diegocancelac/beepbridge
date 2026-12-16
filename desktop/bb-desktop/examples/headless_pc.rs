@@ -1,0 +1,70 @@
+//! A desktop core without a window, typing into a recording injector. Used by the phone
+//! app's end-to-end test (mobile/test/e2e_test.dart) and handy for manual protocol work.
+//!
+//! Prints `READY <port>`, then answers one command per line on stdin:
+//! `pair` → `CODE <6 digits>`, `typed` → `TYPED <JSON string>`, `lock` / `unlock`
+//! (screen lock refusal), `quit`.
+
+use std::io::BufRead;
+
+use bb_core::rng::SharedRng;
+use bb_desktop::store::Dirs;
+use bb_desktop::{Command, Config};
+use bb_inject::recording::RecordingInjector;
+
+#[tokio::main(flavor = "multi_thread", worker_threads = 2)]
+async fn main() {
+    let dir = std::env::args()
+        .nth(1)
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::env::temp_dir().join(format!("bb-headless-{}", std::process::id()))
+        });
+    std::fs::create_dir_all(&dir).expect("state folder");
+    let inj = RecordingInjector::new();
+    let handle = bb_desktop::start(Config {
+        dirs: Dirs::in_dir(&dir),
+        injector: Box::new(inj.clone()),
+        rng: SharedRng::os(),
+        app_version: env!("CARGO_PKG_VERSION").into(),
+        bind: Some("127.0.0.1:0".parse().unwrap()),
+        mdns: Some(false),
+        clock: None,
+    })
+    .await
+    .expect("desktop core starts");
+    println!("READY {}", handle.local_addr.port());
+
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lock().lines() {
+            let Ok(line) = line else { break };
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    while let Some(line) = rx.recv().await {
+        match line.trim() {
+            "pair" => {
+                handle.send(Command::OpenPairing);
+                let code = handle
+                    .snapshot()
+                    .await
+                    .and_then(|s| s.pairing)
+                    .map(|p| p.code)
+                    .unwrap_or_default();
+                println!("CODE {code}");
+            }
+            "typed" => {
+                let t = inj.with(|r| r.typed_text());
+                println!("TYPED {}", serde_json::to_string(&t).unwrap());
+            }
+            "lock" => inj.with(|r| r.locked = true),
+            "unlock" => inj.with(|r| r.locked = false),
+            "quit" | "" => break,
+            other => eprintln!("unknown command {other}"),
+        }
+    }
+    handle.shutdown().await;
+}
