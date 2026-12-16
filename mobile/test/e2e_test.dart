@@ -1,0 +1,189 @@
+// End to end: this app's Dart code (sockets, pairing, Connection, ScanBook) and the real
+// Rust core through FFI, against a real desktop core with a recording injector.
+//
+// Needs two binaries built for the host; skipped otherwise:
+//   cargo build -p bb_ffi -p bb-desktop --example headless_pc
+//   BB_FFI_LIB=../target/debug/libbb_ffi.so \
+//   BB_HEADLESS_PC=../target/debug/examples/headless_pc flutter test test/e2e_test.dart
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:beepbridge/src/connection.dart';
+import 'package:beepbridge/src/model.dart';
+import 'package:beepbridge/src/pairing.dart';
+import 'package:beepbridge/src/rust/api.dart' as ffi;
+import 'package:beepbridge/src/rust/frb_generated.dart';
+import 'package:beepbridge/src/scan_book.dart';
+import 'package:beepbridge/src/store.dart';
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+final _lib = Platform.environment['BB_FFI_LIB'];
+final _pcBin = Platform.environment['BB_HEADLESS_PC'];
+
+class HeadlessPc {
+  HeadlessPc._(this._p, this._lines);
+
+  final Process _p;
+  final StreamQueue _lines;
+  late int port;
+
+  static Future<HeadlessPc> start(String dir) async {
+    final p = await Process.start(_pcBin!, [dir]);
+    final lines = StreamQueue(p.stdout.transform(utf8.decoder).transform(const LineSplitter()));
+    final pc = HeadlessPc._(p, lines);
+    final ready = await lines.next(timeout: const Duration(seconds: 20));
+    pc.port = int.parse(ready.split(' ')[1]);
+    return pc;
+  }
+
+  Future<String> ask(String cmd) async {
+    _p.stdin.writeln(cmd);
+    await _p.stdin.flush();
+    final line = await _lines.next(timeout: const Duration(seconds: 5));
+    return line.substring(line.indexOf(' ') + 1);
+  }
+
+  void tell(String cmd) => _p.stdin.writeln(cmd);
+
+  Future<String> typed() async => jsonDecode(await ask('typed')) as String;
+
+  Future<void> stop() async {
+    tell('quit');
+    await _p.exitCode.timeout(const Duration(seconds: 5), onTimeout: () {
+      _p.kill();
+      return -1;
+    });
+  }
+}
+
+/// Minimal line queue (avoids a dependency on package:async).
+class StreamQueue {
+  StreamQueue(Stream<String> s) {
+    s.listen((l) {
+      if (_waiting.isNotEmpty) {
+        _waiting.removeAt(0).complete(l);
+      } else {
+        _buffer.add(l);
+      }
+    });
+  }
+
+  final _buffer = <String>[];
+  final _waiting = <Completer<String>>[];
+
+  Future<String> next({required Duration timeout}) {
+    if (_buffer.isNotEmpty) return Future.value(_buffer.removeAt(0));
+    final c = Completer<String>();
+    _waiting.add(c);
+    return c.future.timeout(timeout);
+  }
+}
+
+Future<void> until(bool Function() ok, {Duration timeout = const Duration(seconds: 10)}) async {
+  final end = DateTime.now().add(timeout);
+  while (!ok()) {
+    if (DateTime.now().isAfter(end)) throw TimeoutException('condition not met');
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+  }
+}
+
+void main() {
+  final skip = (_lib == null || _pcBin == null) ? 'set BB_FFI_LIB and BB_HEADLESS_PC' : null;
+  late Directory dir;
+  late HeadlessPc pc;
+  const device = ffi.DeviceInfo(name: 'Test phone', platform: 'test', app: '0.1.0');
+
+  setUpAll(() async {
+    if (skip != null) return;
+    sqfliteFfiInit();
+    await RustLib.init(externalLibrary: ExternalLibrary.open(_lib!));
+  });
+
+  setUp(() async {
+    if (skip != null) return;
+    dir = await Directory.systemTemp.createTemp('bb-e2e');
+    pc = await HeadlessPc.start(dir.path);
+  });
+
+  tearDown(() async {
+    if (skip != null) return;
+    await pc.stop();
+    await dir.delete(recursive: true);
+  });
+
+  test('pair, scan, typed once; refusals come back as unsent', () async {
+    final me = ffi.generateIdentity();
+    final code = await pc.ask('pair');
+    final paired = await pairWithPc(
+      addresses: ['127.0.0.1'],
+      port: pc.port,
+      code: code,
+      secret: me.secret,
+      device: device,
+    );
+    expect(paired.fingerprint, hasLength(19));
+
+    final store = await Store.open(factory: databaseFactoryFfi, path: inMemoryDatabasePath);
+    await store.savePc(paired);
+    final book = ScanBook(store, paired);
+    await book.load();
+    final conn = Connection(book: book, store: store, secret: me.secret, device: device)..start();
+    await until(() => conn.status == LinkStatus.online);
+
+    final s = await book.capture('8412345678905', 'ean13');
+    expect(s.state, ScanState.sent);
+    await until(() => book.recent.first.state == ScanState.typed);
+    expect(await pc.typed(), '8412345678905<Enter>');
+
+    // A locked screen hands the scan back: unsent, with the reason, and discardable.
+    pc.tell('lock');
+    final locked = await book.capture('LOCKED', 'qr');
+    await until(() => book.recent.any((r) => r.seq == locked.seq && r.state == ScanState.unsent));
+    expect(book.recent.firstWhere((r) => r.seq == locked.seq).reason, 'screen_locked');
+    expect(await book.discard(locked.seq), isTrue);
+    pc.tell('unlock');
+
+    // Reconnect with nothing unconfirmed: still typed exactly once.
+    conn.stop();
+    conn.start();
+    await until(() => conn.status == LinkStatus.online);
+    expect(await pc.typed(), '8412345678905<Enter>');
+
+    conn.dispose();
+    book.dispose();
+    await store.close();
+  }, skip: skip);
+
+  test('a wrong code never pairs', () async {
+    final me = ffi.generateIdentity();
+    final code = await pc.ask('pair');
+    final wrong = code == '000000' ? '111111' : '000000';
+    await expectLater(
+      pairWithPc(addresses: ['127.0.0.1'], port: pc.port, code: wrong, secret: me.secret, device: device),
+      throwsA(isA<PairException>().having((e) => e.failure, 'failure', PairFailure.refused)),
+    );
+  }, skip: skip);
+
+  test('a phone the PC does not know is refused as not paired', () async {
+    final stranger = ffi.generateIdentity();
+    final other = ffi.generateIdentity();
+    // Pair one identity, then connect with another key pinned to the same PC.
+    final code = await pc.ask('pair');
+    final paired = await pairWithPc(
+        addresses: ['127.0.0.1'], port: pc.port, code: code, secret: other.secret, device: device);
+    final store = await Store.open(factory: databaseFactoryFfi, path: inMemoryDatabasePath);
+    await store.savePc(paired);
+    final book = ScanBook(store, paired);
+    await book.load();
+    final conn = Connection(book: book, store: store, secret: stranger.secret, device: device)..start();
+    await until(() => conn.status == LinkStatus.unpaired);
+    expect(conn.lastError, 'not_paired');
+    conn.dispose();
+    book.dispose();
+    await store.close();
+  }, skip: skip);
+}
