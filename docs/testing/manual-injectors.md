@@ -41,6 +41,32 @@ For every backend:
 - [ ] In a Wayland session, X11 is never used (Settings → Linux backend → X11 has no
       effect there).
 
+## Linux, uinput (manual backend, Settings → Linux backend)
+
+Never chosen automatically. It needs `/dev/uinput` for your user without the `input` group
+(which would let the program read everything typed): a udev rule in
+`/etc/udev/rules.d/70-beepbridge.rules` (a number below `73`, or `uaccess` is not applied)
+with `KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"`,
+then `sudo udevadm control --reload`, `sudo modprobe uinput` and
+`sudo udevadm trigger --name-match=uinput`. The Checks card shows the same steps.
+
+- [ ] Without the rule: the card with the steps appears and the phone sees *unavailable /
+      permission missing*.
+- [ ] With the rule: `getfacl /dev/uinput` lists your user, not the `input` group.
+- [ ] `Ñandú €5 a@b.es` is typed exactly with the detected layout; with a wrong layout
+      chosen in Settings the text comes out different, as the notice explains.
+- [ ] A character the layout cannot produce (e.g. `日`) fails the whole scan with nothing
+      typed.
+- [ ] Locked screen and BeepBridge focused behave as on the portal.
+
+## macOS (CGEvent + Accessibility)
+
+Steps and expected results are in `phase-2.md`, block B7. Besides those:
+
+- [ ] Typing `Ñandú €5 日本` into TextEdit is exact, with a Spanish and a US keyboard layout.
+- [ ] Secure Input (a password field) defers the scan as *secure input*.
+- [ ] Screen Recording is never requested.
+
 ## Windows (SendInput)
 
 - [ ] SmartScreen: "More info" → "Run anyway"; firewall prompt: allow on private

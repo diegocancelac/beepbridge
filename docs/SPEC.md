@@ -1,6 +1,6 @@
 # BeepBridge — Specification
 
-Status: v0.3. Phase 1 is released; phase 2 is in progress (§16). This document is the
+Status: v0.4. Phases 1 and 2 are implemented (§16); neither is released yet. This document is the
 source of truth for scope, architecture, protocol and security. Changes to decided items go through a PR that
 updates this file first.
 
@@ -933,6 +933,11 @@ Each phase ends with a usable build and updated docs.
   the Wi-Fi mid-scan never types twice and never shows "typed" for an untyped scan.
 
 ### Phase 2 — Burst, queue, profiles, several phones, macOS
+
+Status: implemented. Protocol 1.1 (additive over 1.0: `cancel{release}`, the reasons
+`focus_changed` and `release_cancelled`) is described in §6 and `docs/protocol.md`; manual
+checks per block and system are in `docs/testing/phase-2.md`. iOS was not tested in this
+phase (phase 4).
 
 - Burst mode, aim window, duplicate guard.
 - Offline queue, grace window, backlog with release and 5 s countdown, focus watch
