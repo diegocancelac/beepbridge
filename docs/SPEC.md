@@ -1,7 +1,7 @@
 # BeepBridge — Specification
 
-Status: draft v0.2 (no code yet). This document is the source of truth for scope,
-architecture, protocol and security. Changes to decided items go through a PR that
+Status: v0.3. Phase 1 is released; phase 2 is in progress (§16). This document is the
+source of truth for scope, architecture, protocol and security. Changes to decided items go through a PR that
 updates this file first.
 
 ## 1. What it is
@@ -164,7 +164,8 @@ display name `BeepBridge` instead (§12). The mDNS service type is `_beepbridge.
 ├── docs/
 │   ├── SPEC.md                 This file
 │   ├── protocol.md             Wire format reference, generated from core tests (phase 1)
-│   └── adr/                    Short decision records for changes to this spec
+│   ├── testing/                Manual test checklists per phase and platform
+│   └── adr/                    Short decision records for changes to this spec (created when one is needed)
 ├── core/
 │   ├── bb-core/                Protocol, pairing, Noise, messages (sans-IO)
 │   └── bb-ffi/                 flutter_rust_bridge API surface for the phone
