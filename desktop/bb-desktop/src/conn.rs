@@ -3,6 +3,7 @@
 //! socket and the Noise transport.
 
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
 
 use bb_core::ident::{DeviceId, KEY_LEN, StaticKey};
@@ -46,9 +47,42 @@ async fn ask<T>(
     rx.await.ok()
 }
 
+/// Whether this connection holds the pairing slot, and whether it already sent a frame.
+/// It lives outside the handshake future so a timeout, which drops that future, still
+/// leaves the hub able to be told the slot is free.
+#[derive(Default)]
+struct PairSlot(AtomicU8);
+
+impl PairSlot {
+    const FREE: u8 = 0;
+    const HELD: u8 = 1;
+    const ATTEMPTED: u8 = 2;
+
+    fn hold(&self) {
+        self.0.store(Self::HELD, Ordering::Relaxed);
+    }
+
+    fn attempt(&self) {
+        self.0.store(Self::ATTEMPTED, Ordering::Relaxed);
+    }
+
+    fn release(&self) {
+        self.0.store(Self::FREE, Ordering::Relaxed);
+    }
+
+    /// `Some(attempted)` while the slot is held.
+    fn held(&self) -> Option<bool> {
+        match self.0.load(Ordering::Relaxed) {
+            Self::FREE => None,
+            state => Some(state == Self::ATTEMPTED),
+        }
+    }
+}
+
 pub async fn handle(stream: TcpStream, ctx: ConnCtx) {
     let mut io = FramedStream::new(stream);
-    let result = tokio::time::timeout(HANDSHAKE_TIMEOUT, handshake(&mut io, &ctx)).await;
+    let slot = PairSlot::default();
+    let result = tokio::time::timeout(HANDSHAKE_TIMEOUT, handshake(&mut io, &ctx, &slot)).await;
     let (transport, device, public) = match result {
         Ok(Some(t)) => t,
         Ok(None) => {
@@ -57,6 +91,17 @@ pub async fn handle(stream: TcpStream, ctx: ConnCtx) {
         }
         Err(_) => {
             tracing::debug!("conn {}: handshake timed out", ctx.id);
+            if let Some(attempted) = slot.held() {
+                // Same as a closed connection: the window must not stay locked, and a
+                // client that sent frames and then stalled still used up an attempt.
+                let _ = ask(&ctx.hub, |reply| FromConn::PairDone {
+                    conn: ctx.id,
+                    attempted,
+                    result: None,
+                    reply,
+                })
+                .await;
+            }
             io.shutdown().await;
             return;
         }
@@ -67,10 +112,11 @@ pub async fn handle(stream: TcpStream, ctx: ConnCtx) {
 async fn handshake(
     io: &mut FramedStream,
     ctx: &ConnCtx,
+    slot: &PairSlot,
 ) -> Option<(Transport, DeviceId, [u8; KEY_LEN])> {
     let intro = Intro::decode(&io.read().await.ok()??).ok()?;
     match intro.mode {
-        Mode::Pair => pair(io, ctx).await,
+        Mode::Pair => pair(io, ctx, slot).await,
         Mode::Session => {
             let msg1 = io.read().await.ok()??;
             let s = PcSession::read_hello(&ctx.key, &msg1, &ctx.rng).ok()?;
@@ -97,12 +143,14 @@ async fn handshake(
 async fn pair(
     io: &mut FramedStream,
     ctx: &ConnCtx,
+    slot: &PairSlot,
 ) -> Option<(Transport, DeviceId, [u8; KEY_LEN])> {
     let ticket: PairTicket = ask(&ctx.hub, |reply| FromConn::PairStart {
         conn: ctx.id,
         reply,
     })
     .await??;
+    slot.hold();
     let mut p = PcPairing::new(&ticket.code, &ctx.key, ticket.info, &ctx.rng);
     let mut attempted = false;
     let outcome = loop {
@@ -111,6 +159,7 @@ async fn pair(
             _ => break None,
         };
         attempted = true;
+        slot.attempt();
         match p.read(&frame) {
             Ok(step) => {
                 if let Some(out) = step.send
@@ -128,6 +177,9 @@ async fn pair(
             }
         }
     };
+    // From here on the PairDone below is what frees the slot; it is sent right away,
+    // before any await point, so a timeout cannot cancel it half way.
+    slot.release();
     match outcome {
         Some(done) => {
             let ok = ask(&ctx.hub, |reply| FromConn::PairDone {

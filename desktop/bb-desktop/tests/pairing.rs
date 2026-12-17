@@ -3,9 +3,12 @@
 mod common;
 
 use bb_core::ident::StaticKey;
+use bb_core::intro::{Intro, Mode};
 use bb_core::msg::{PcMsg, Version};
 use bb_core::rng::SharedRng;
 use bb_desktop::Command;
+use bb_desktop::conn::HANDSHAKE_TIMEOUT;
+use bb_desktop::net::FramedStream;
 use common::*;
 
 fn key(seed: u64) -> StaticKey {
@@ -140,4 +143,32 @@ async fn ping_gets_pong() {
         Some(PcMsg::Pong { n }) => assert_eq!(n, 77),
         other => panic!("{other:?}"),
     }
+}
+
+#[tokio::test]
+async fn a_stalled_pairing_connection_frees_the_window_when_the_handshake_times_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let pc = Pc::start(dir.path()).await;
+    let code = pc.open_pairing().await;
+
+    // A client takes the pairing slot and then goes silent.
+    let mut stalled = FramedStream::new(tokio::net::TcpStream::connect(pc.addr()).await.unwrap());
+    stalled
+        .write(&Intro::new(Mode::Pair).encode())
+        .await
+        .unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(
+        Phone::pair(pc.addr(), &key(50), &code).await.is_err(),
+        "the slot is taken while the stalled client is connected"
+    );
+
+    // Once the handshake times out the slot is free again for the right phone.
+    tokio::time::sleep(HANDSHAKE_TIMEOUT).await;
+    let mut phone = Phone::pair(pc.addr(), &key(51), &code)
+        .await
+        .expect("the window is usable again");
+    phone.hello(1, vec![]).await;
+    let snap = pc.handle.snapshot().await.unwrap();
+    assert!(snap.pairing_result.unwrap().starts_with("paired:"));
 }
