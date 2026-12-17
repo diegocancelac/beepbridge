@@ -10,6 +10,7 @@ pub struct Recorded {
     /// One entry per `type_actions` call.
     pub calls: Vec<Vec<Action>>,
     pub locked: bool,
+    pub secure_input: bool,
     pub self_focused: bool,
     pub modifiers_held: bool,
     pub unavailable: Option<Unavailable>,
@@ -72,6 +73,10 @@ impl Injector for RecordingInjector {
 
     fn screen_locked(&mut self) -> bool {
         self.with(|s| s.locked)
+    }
+
+    fn secure_input(&mut self) -> bool {
+        self.with(|s| s.secure_input)
     }
 
     fn foreground_is_self(&mut self) -> bool {

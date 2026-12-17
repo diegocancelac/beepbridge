@@ -193,6 +193,14 @@ async fn unsafe_conditions_defer_without_typing() {
     );
     pc.inj.with(|s| s.locked = false);
 
+    pc.inj.with(|s| s.secure_input = true);
+    phone.scan(5, "E").await;
+    assert_eq!(
+        phone.final_ack(5).await,
+        (Status::Deferred, Some(Reason::SecureInput))
+    );
+    pc.inj.with(|s| s.secure_input = false);
+
     pc.handle.set_self_focused(true);
     phone.scan(2, "B").await;
     assert_eq!(

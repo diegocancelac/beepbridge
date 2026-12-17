@@ -358,6 +358,8 @@ name = "bb-inject"
 version = "0.1.0"
 dependencies = [
  "ashpd",
+ "core-foundation",
+ "core-graphics",
  "libc",
  "thiserror 2.0.21",
  "tokio",

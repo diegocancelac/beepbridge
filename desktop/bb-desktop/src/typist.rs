@@ -225,6 +225,9 @@ fn preflight(
     if inj.screen_locked() {
         return Err(Reason::ScreenLocked);
     }
+    if inj.secure_input() {
+        return Err(Reason::SecureInput);
+    }
     if self_focused.load(Ordering::SeqCst) || inj.foreground_is_self() {
         return Err(Reason::SelfFocused);
     }

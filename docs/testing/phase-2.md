@@ -181,6 +181,41 @@ Needs the PC app on Linux with a Spanish keyboard layout (or say which one you u
    steps; the phone shows the PC as unavailable.
 7. Lock the screen: scans are deferred (screen locked), as with the portal.
 
+## B7 — macOS
+
+Needs a Mac (macOS 12 or later) and the `beepbridge-macos-universal-<hash>.zip` artifact of
+the PR's CI run (3 days). The CI job already checked the bundle (both architectures,
+ad-hoc signature, Info.plist keys); this is what only a person can check.
+
+1. Unzip it, move `BeepBridge.app` to Applications and open it. Gatekeeper refuses
+   ("cannot be verified"): System Settings → Privacy & Security → *Open Anyway*, or
+   `xattr -dr com.apple.quarantine /Applications/BeepBridge.app`.
+2. macOS asks about local network access: allow it. The window shows the card "Allow
+   BeepBridge to control the keyboard" and the system dialog for Accessibility appears
+   once. Switch BeepBridge on in Privacy & Security → Accessibility and press *Check
+   again*: the card disappears, the state is *armed*.
+3. Pair the Android phone (the Phones section) and scan: TextEdit gets the code and Enter.
+   Test *Test in 5 s* with `Ñandú €5 a@b.es` in TextEdit and in a browser field: exact text.
+4. **Only Accessibility is needed**: System Settings → Privacy & Security → Screen
+   Recording must not list BeepBridge and macOS must never have asked for it, also after
+   using the countdown below.
+5. Release a backlog from the phone (B4 steps) with TextEdit focused: the notice, banner and
+   the phone's countdown show "Untitled" or the document title; during the countdown
+   click Safari: the target changes to its window title (or "Safari" if it has none)
+   within about a second. While it types a long release, click another window: it stops
+   and the rest come back as "the window in focus changed".
+6. Secure input: click a password field (Safari login page) and scan: the scan is deferred
+   (*secure input*); click away and the next scan types. (Terminal's *Secure Keyboard
+   Entry* has the same effect: it is working as intended.)
+7. Lock the screen (Ctrl+Cmd+Q) with the phone connected and scan: deferred (screen locked);
+   hold Shift while scanning: it waits up to 2 s and defers (modifiers held).
+8. Install a newer build over the old one: if typing stops while BeepBridge still looks
+   enabled in Accessibility, remove it with − and add it again as the card says, and it
+   works again. (This is the documented ad-hoc signing behaviour.)
+9. With no Spanish `LANG` in the environment (opened from the Finder) the window follows the
+   system language; the menu bar icon and the tray menu work, including *Cancel scheduled
+   typing* during a countdown.
+
 ## Pending
 
 - **iOS**: not tested in phase 2. Scanner behaviour (aim window corner coordinates) and the

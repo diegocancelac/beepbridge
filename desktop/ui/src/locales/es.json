@@ -231,5 +231,13 @@
   "check.uinput.step_reload": "Recarga las reglas y carga el módulo:",
   "check.uinput.step_boot": "Opcional: cargar el módulo en cada arranque:",
   "check.uinput.group": "No añadas tu usuario al grupo input en su lugar: ese grupo también puede leer todo lo que se teclea en el equipo.",
-  "check.uinput.button": "Comprobar de nuevo"
+  "check.uinput.button": "Comprobar de nuevo",
+  "backend.macos": "macOS (Accesibilidad)",
+  "check.macos.title": "Permite a BeepBridge controlar el teclado",
+  "check.macos.text": "macOS solo deja que una aplicación teclee por ti después de darle el permiso de Accesibilidad.",
+  "check.macos.step_open": "Abre Ajustes del Sistema → Privacidad y seguridad → Accesibilidad.",
+  "check.macos.step_enable": "Activa BeepBridge. Si no está en la lista, añádela con el botón +.",
+  "check.macos.step_update": "Tras instalar una versión nueva de BeepBridge, si deja de teclear aunque ahí siga apareciendo activada, quítala con el botón − y vuelve a añadirla: macOS liga el permiso a la compilación exacta.",
+  "check.macos.network": "Si macOS pregunta si BeepBridge puede encontrar dispositivos en la red local, permítelo: si no, los móviles no podrán conectarse.",
+  "check.macos.button": "Comprobar de nuevo"
 }

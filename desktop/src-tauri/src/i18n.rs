@@ -54,7 +54,25 @@ fn system_language() -> String {
     }
 }
 
-#[cfg(not(windows))]
+/// Apps started from the Finder get no `LANG`: the first preferred language is in the global
+/// defaults (`("es-ES", "en-US")`, with or without quotes).
+#[cfg(target_os = "macos")]
+fn system_language() -> String {
+    std::process::Command::new("defaults")
+        .args(["read", "-g", "AppleLanguages"])
+        .output()
+        .ok()
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .and_then(|s| {
+            s.lines()
+                .map(|l| l.trim().trim_matches(|c| c == '"' || c == ','))
+                .find(|l| !l.is_empty() && *l != "(" && *l != ")")
+                .map(str::to_lowercase)
+        })
+        .unwrap_or_default()
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn system_language() -> String {
     ["LC_ALL", "LC_MESSAGES", "LANG", "LANGUAGE"]
         .iter()

@@ -231,5 +231,13 @@
   "check.uinput.step_reload": "Reload the rules and load the module:",
   "check.uinput.step_boot": "Optional: load the module at every start:",
   "check.uinput.group": "Do not add your user to the input group instead: that group can also read everything typed on this computer.",
-  "check.uinput.button": "Check again"
+  "check.uinput.button": "Check again",
+  "backend.macos": "macOS (Accessibility)",
+  "check.macos.title": "Allow BeepBridge to control the keyboard",
+  "check.macos.text": "macOS only lets an app type for you after you grant it the Accessibility permission.",
+  "check.macos.step_open": "Open System Settings → Privacy & Security → Accessibility.",
+  "check.macos.step_enable": "Switch BeepBridge on. If it is not in the list, add it with the + button.",
+  "check.macos.step_update": "After installing a new version of BeepBridge, if typing stops working although BeepBridge still looks enabled there, remove it with the − button and add it again: macOS ties the permission to the exact build.",
+  "check.macos.network": "If macOS asks whether BeepBridge may find devices on the local network, allow it: phones cannot connect otherwise.",
+  "check.macos.button": "Check again"
 }

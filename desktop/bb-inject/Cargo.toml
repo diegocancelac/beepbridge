@@ -21,6 +21,12 @@ tokio = { workspace = true, features = ["rt", "time"] }
 libc = "0.2"
 xkbcommon = { version = "0.9", default-features = false }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# CGEvent to type, CFString and friends for the Accessibility API. Both are already in the
+# tree through Tauri.
+core-foundation = "0.10"
+core-graphics = "0.25"
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",

@@ -1,8 +1,8 @@
 //! Keystroke injection (SPEC §7).
 //!
 //! A scan is rendered (by `bb-desktop`) into a list of [`Action`]s and handed to one
-//! [`Injector`]. Backends: Windows `SendInput`, X11 XTest, the Wayland RemoteDesktop
-//! portal and, only when the user picks it, a `uinput` virtual keyboard. X11 injection is
+//! [`Injector`]. Backends: Windows `SendInput`, macOS `CGEventPost`, X11 XTest, the Wayland
+//! RemoteDesktop portal and, only when the user picks it, a `uinput` virtual keyboard. X11 injection is
 //! never used inside a Wayland session.
 //!
 //! The safety checks of SPEC P6 are exposed as separate queries so the caller can refuse to
@@ -11,10 +11,13 @@
 use thiserror::Error;
 
 mod keys;
+mod mackeys;
 pub mod recording;
 
 #[cfg(target_os = "linux")]
 mod linux_lock;
+#[cfg(target_os = "macos")]
+pub mod macos;
 #[cfg(target_os = "linux")]
 pub mod portal;
 #[cfg(target_os = "linux")]
@@ -58,6 +61,7 @@ pub enum BackendKind {
     X11,
     Portal,
     Uinput,
+    Macos,
     Recording,
     None,
 }
@@ -69,6 +73,7 @@ impl BackendKind {
             BackendKind::X11 => "x11",
             BackendKind::Portal => "portal",
             BackendKind::Uinput => "uinput",
+            BackendKind::Macos => "macos",
             BackendKind::Recording => "recording",
             BackendKind::None => "none",
         }
@@ -89,6 +94,12 @@ pub trait Injector: Send {
     /// True if the session is locked. Errors count as unlocked only when the OS offers no way
     /// to know; backends document their source.
     fn screen_locked(&mut self) -> bool {
+        false
+    }
+
+    /// True if the OS has "secure input" on (a password field is focused, macOS): typing
+    /// there would be swallowed or land somewhere unexpected, so the scan is deferred.
+    fn secure_input(&mut self) -> bool {
         false
     }
 
@@ -201,7 +212,12 @@ pub fn create(opts: Options) -> Box<dyn Injector> {
             }
         }
     }
-    #[cfg(not(any(windows, target_os = "linux")))]
+    #[cfg(target_os = "macos")]
+    {
+        let _ = opts;
+        Box::new(macos::MacInjector::new())
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     {
         let _ = opts;
         Box::new(NoInjector)

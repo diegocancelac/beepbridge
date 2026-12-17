@@ -12,6 +12,9 @@
       snap.typing === "unavailable" &&
       (snap.reason === "permission_missing" || snap.reason === "injection_unavailable"),
   );
+  const macPermission = $derived(
+    snap.backend === "macos" && snap.typing === "unavailable" && snap.reason === "permission_missing",
+  );
   const noBackend = $derived(
     snap.backend !== "uinput" && snap.typing === "unavailable" && snap.reason === "injection_unavailable",
   );
@@ -34,6 +37,18 @@ sudo udevadm trigger --name-match=uinput</pre></li>
     </ol>
     <p class="muted">{t("check.uinput.group")}</p>
     <button class="primary" onclick={() => void api.prepareInjector()}>{t("check.uinput.button")}</button>
+  </section>
+{:else if macPermission}
+  <section class="card attention" role="alert">
+    <h2>⚠ {t("check.macos.title")}</h2>
+    <p>{t("check.macos.text")}</p>
+    <ol>
+      <li>{t("check.macos.step_open")}</li>
+      <li>{t("check.macos.step_enable")}</li>
+      <li>{t("check.macos.step_update")}</li>
+    </ol>
+    <p class="muted">{t("check.macos.network")}</p>
+    <button class="primary" onclick={() => void api.prepareInjector()}>{t("check.macos.button")}</button>
   </section>
 {:else if needsPermission}
   <section class="card attention" role="alert">
