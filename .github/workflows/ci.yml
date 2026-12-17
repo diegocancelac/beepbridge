@@ -111,6 +111,8 @@ jobs:
         working-directory: mobile
     steps:
       - name: Free disk space
+        # Runs before the checkout, so the job's default folder (mobile/) does not exist yet.
+        working-directory: ${{ github.workspace }}
         # A build with cold caches (Flutter, Gradle, the NDK and two Rust targets) runs the
         # runner out of disk. These toolchains are preinstalled and unused here.
         run: |
