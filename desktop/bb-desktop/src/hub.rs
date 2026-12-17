@@ -726,6 +726,22 @@ impl Hub {
                 p.active_conn = None;
                 match result {
                     Some((public, info)) if (self.clock)() < p.expires_at + 30_000 => {
+                        // The phone starts a new seq space when it pairs, even with a key
+                        // the PC already knows: forget the old rows, watermark and queue so
+                        // they cannot answer for the new seqs (SPEC §6.5).
+                        let id = DeviceId::of(&public);
+                        let cleared = self
+                            .ledger
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .delete_device(&id);
+                        if let Err(e) = cleared {
+                            tracing::error!("cannot clear the ledger of a re-paired device: {e}");
+                            let _ = reply.send(false);
+                            self.changed();
+                            return;
+                        }
+                        self.queue.retain(|q| q.device != id);
                         self.devices.upsert(&public, &info, (self.clock)());
                         self.save_devices();
                         self.pairing = None;

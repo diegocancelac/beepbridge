@@ -310,3 +310,45 @@ async fn revoked_phone_cannot_connect_and_its_ledger_is_gone() {
     }
     assert_eq!(pc.calls(), 1);
 }
+
+#[tokio::test]
+async fn pairing_again_with_the_same_key_starts_a_fresh_seq_space() {
+    let dir = tempfile::tempdir().unwrap();
+    let pc = Pc::start(dir.path()).await;
+    let mut phone = pc.paired_phone(10).await;
+    phone.scan(1, "A").await;
+    assert_eq!(phone.final_ack(1).await, (Status::Typed, None));
+    assert_eq!(pc.typed(), "A<Enter>");
+
+    // The same phone key pairs again: the phone starts over at seq 1, so the old ledger
+    // rows must not answer for the new seqs.
+    let code = pc.open_pairing().await;
+    let mut again = Phone::pair(pc.addr(), &phone.key, &code).await.unwrap();
+    again.hello(1, vec![]).await;
+    again.scan(1, "B").await;
+    assert_eq!(again.final_ack(1).await, (Status::Typed, None));
+    assert_eq!(pc.typed(), "A<Enter>B<Enter>");
+    assert_eq!(pc.calls(), 2);
+}
+
+#[tokio::test]
+async fn pairing_again_with_the_same_key_clears_the_purge_watermark() {
+    let dir = tempfile::tempdir().unwrap();
+    let pc = Pc::start(dir.path()).await;
+    let mut phone = pc.paired_phone(11).await;
+    for seq in 1..=3 {
+        phone.scan(seq, "A").await;
+        assert_eq!(phone.final_ack(seq).await, (Status::Typed, None));
+    }
+    let (inj, clock) = pc.stop().await;
+    // 31 days later the PC starts and purges: the watermark is now 3.
+    clock.fetch_add(31 * DAY, Ordering::SeqCst);
+    let pc = Pc::start_with(dir.path(), inj, clock).await;
+
+    let code = pc.open_pairing().await;
+    let mut again = Phone::pair(pc.addr(), &phone.key, &code).await.unwrap();
+    again.hello(1, vec![]).await;
+    again.scan(2, "B").await;
+    assert_eq!(again.final_ack(2).await, (Status::Typed, None));
+    assert_eq!(pc.typed(), "A<Enter>A<Enter>A<Enter>B<Enter>");
+}
