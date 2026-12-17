@@ -17,17 +17,28 @@ import 'settings_screen.dart';
 import 'texts.dart';
 import 'theme.dart';
 
-const scanFormats = [
-  BarcodeFormat.qrCode,
-  BarcodeFormat.ean13,
-  BarcodeFormat.ean8,
-  BarcodeFormat.upcA,
-  BarcodeFormat.upcE,
-  BarcodeFormat.code128,
-  BarcodeFormat.code39,
-  BarcodeFormat.itf14,
-  BarcodeFormat.dataMatrix,
-];
+/// Scanner formats by the names the settings and the scan records use.
+const scanFormatByName = {
+  'qr': BarcodeFormat.qrCode,
+  'ean13': BarcodeFormat.ean13,
+  'ean8': BarcodeFormat.ean8,
+  'upca': BarcodeFormat.upcA,
+  'upce': BarcodeFormat.upcE,
+  'code128': BarcodeFormat.code128,
+  'code39': BarcodeFormat.code39,
+  'itf': BarcodeFormat.itf14,
+  'datamatrix': BarcodeFormat.dataMatrix,
+  'code93': BarcodeFormat.code93,
+  'codabar': BarcodeFormat.codabar,
+  'pdf417': BarcodeFormat.pdf417,
+  'aztec': BarcodeFormat.aztec,
+};
+
+List<BarcodeFormat> barcodeFormats(Iterable<String> names) =>
+    [for (final n in names) ?scanFormatByName[n]];
+
+/// Size of the aim window on the preview (logical pixels).
+const aimSize = Size(240, 140);
 
 String formatName(BarcodeFormat f) => switch (f) {
       BarcodeFormat.qrCode => 'qr',
@@ -61,18 +72,22 @@ class _ScannerScreenState extends State<ScannerScreen> {
   ScanBook? _book;
   bool _paused = false;
   bool _flash = false;
+  late bool _burst = app.settings.scanMode == 'burst';
+  late final DuplicateGuard _guard = DuplicateGuard(
+    mode: app.settings.duplicateMode,
+    cooldown: Duration(seconds: app.settings.duplicateCooldownS),
+  );
+  late String _formatsKey = app.settings.formats.join(',');
+  Size _view = Size.zero;
+  DateTime _lastHint = DateTime.fromMillisecondsSinceEpoch(0);
 
   AppState get app => widget.app;
 
   @override
   void initState() {
     super.initState();
-    if (widget.camera) {
-      _camera = MobileScannerController(
-        formats: scanFormats,
-        detectionSpeed: DetectionSpeed.noDuplicates,
-      );
-    }
+    if (widget.camera) _camera = _newCamera();
+    app.settings.addListener(_settingsChanged);
     app.addListener(_bindBook);
     _bindBook();
     app.scannerVisible(true);
@@ -85,12 +100,37 @@ class _ScannerScreenState extends State<ScannerScreen> {
     _book = app.book;
     _feedbackSub = _book?.feedback.listen(_onFeedback);
     _goneSub = _book?.profileGone.listen(_onProfileGone);
+    // `never-in-batch` needs what the batch already holds (the app may have restarted).
+    final book = _book;
+    if (book != null) unawaited(book.batchCodes().then(_guard.primeBatch));
     if (mounted) setState(() {});
+  }
+
+  /// Every frame is reported (`normal`): the duplicate guard decides what is a new scan, so
+  /// burst mode never depends on the camera plugin's own filter.
+  MobileScannerController _newCamera() => MobileScannerController(
+        formats: barcodeFormats(app.settings.formats),
+        detectionSpeed: DetectionSpeed.normal,
+      );
+
+  void _settingsChanged() {
+    final s = app.settings;
+    _guard
+      ..mode = s.duplicateMode
+      ..cooldown = Duration(seconds: s.duplicateCooldownS);
+    final key = s.formats.join(',');
+    if (key != _formatsKey && widget.camera) {
+      // The plugin takes its formats when the controller is made.
+      _formatsKey = key;
+      _camera?.dispose();
+      setState(() => _camera = _newCamera());
+    }
   }
 
   @override
   void dispose() {
     app.removeListener(_bindBook);
+    app.settings.removeListener(_settingsChanged);
     app.scannerVisible(false);
     _feedbackSub?.cancel();
     _goneSub?.cancel();
@@ -156,26 +196,70 @@ class _ScannerScreenState extends State<ScannerScreen> {
     }
   }
 
+  Rect? get _aim => _view.isEmpty
+      ? null
+      : Rect.fromCenter(
+          center: _view.center(Offset.zero),
+          width: aimSize.width < _view.width ? aimSize.width : _view.width,
+          height: aimSize.height < _view.height ? aimSize.height : _view.height,
+        );
+
   Future<void> _onDetect(BarcodeCapture capture) async {
-    if (_paused || _book == null) return;
-    final b = capture.barcodes.firstOrNull;
-    if (b == null) return;
+    final book = _book;
+    if (_paused || book == null) return;
+    // Only codes inside the aim window count; the one closest to its centre wins.
+    final aim = _aim;
+    final inAim = <Barcode>[];
+    final centres = <Offset?>[];
+    for (final b in capture.barcodes) {
+      if (aim != null && !aimAccepts(b.corners, capture.size, _view, aim)) continue;
+      inAim.add(b);
+      centres.add(aim == null ? null : centreOnPreview(b.corners, capture.size, _view));
+    }
+    if (inAim.isEmpty) return;
+    final b = inAim[closestToAim(centres, aim ?? Rect.zero)];
     final value = b.rawValue;
     if (value == null || value.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(L.of(context).binaryRejected)));
+      _hint(L.of(context).binaryRejected);
       return;
     }
-    // Single mode: one scan, show the result, the camera pauses until tapped.
-    setState(() => _paused = true);
-    await _camera?.pause();
-    await _book!.capture(value, formatName(b.format));
+    if (!_guard.allow(value, DateTime.now())) {
+      if (_guard.explainsRefusals) _hint(L.of(context).duplicateIgnored(value));
+      return;
+    }
+    if (!_burst) {
+      // Single mode: one scan, show the result, the camera pauses until tapped.
+      setState(() => _paused = true);
+      await _camera?.pause();
+    }
+    await book.capture(value, formatName(b.format));
+  }
+
+  /// A short notice that is not repeated every frame while the same label stays in view.
+  void _hint(String text) {
+    final now = DateTime.now();
+    if (now.difference(_lastHint) < const Duration(seconds: 3) || !mounted) return;
+    _lastHint = now;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  Future<void> _setBurst(bool burst) async {
+    setState(() => _burst = burst);
+    if (burst && _paused) await _resume();
   }
 
   Future<void> _resume() async {
     if (!_paused) return;
     setState(() => _paused = false);
     await _camera?.start();
+  }
+
+  Future<void> _startBatch(ScanBook book) async {
+    await book.newBatch();
+    _guard.newBatch();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(L.of(context).newBatchStarted(book.batch))));
   }
 
   Future<void> _manualEntry() async {
@@ -241,6 +325,11 @@ class _ScannerScreenState extends State<ScannerScreen> {
                         style: const TextStyle(color: Attention.pendingFg)),
                   ),
                 ),
+              IconButton(
+                tooltip: _burst ? l.modeToSingle : l.modeToBurst,
+                icon: Icon(_burst ? Icons.burst_mode : Icons.looks_one),
+                onPressed: () => _setBurst(!_burst),
+              ),
               if (_camera != null)
                 IconButton(
                   tooltip: l.torch,
@@ -258,6 +347,10 @@ class _ScannerScreenState extends State<ScannerScreen> {
                 icon: const Icon(Icons.settings),
                 onPressed: () => Navigator.push(context,
                     MaterialPageRoute<void>(builder: (_) => SettingsScreen(app: app))),
+              ),
+              PopupMenuButton<String>(
+                onSelected: (_) => _startBatch(book),
+                itemBuilder: (_) => [PopupMenuItem(value: 'batch', child: Text(l.newBatch))],
               ),
             ],
           ),
@@ -286,10 +379,13 @@ class _ScannerScreenState extends State<ScannerScreen> {
   Widget _cameraView(L l) {
     return SizedBox(
       height: 240,
-      child: GestureDetector(
+      child: LayoutBuilder(builder: (context, box) {
+        _view = box.biggest;
+        return GestureDetector(
         onTap: _resume,
         child: Stack(fit: StackFit.expand, children: [
           MobileScanner(
+            key: ObjectKey(_camera),
             controller: _camera,
             onDetect: _onDetect,
             errorBuilder: (context, error) => Container(
@@ -309,8 +405,8 @@ class _ScannerScreenState extends State<ScannerScreen> {
           Center(
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 120),
-              width: 240,
-              height: 140,
+              width: aimSize.width,
+              height: aimSize.height,
               decoration: BoxDecoration(
                 border: Border.all(color: _flash ? amber : Colors.white, width: _flash ? 5 : 2),
                 borderRadius: BorderRadius.circular(12),
@@ -323,8 +419,24 @@ class _ScannerScreenState extends State<ScannerScreen> {
               alignment: Alignment.center,
               child: const Icon(Icons.play_circle, color: Colors.white, size: 56),
             ),
+          // The mode is written out, not only shown by the app bar icon.
+          Positioned(
+            left: 8,
+            top: 8,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(12)),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Icon(_burst ? Icons.burst_mode : Icons.looks_one, size: 14, color: Colors.white),
+                const SizedBox(width: 4),
+                Text(_burst ? l.modeBurst : l.modeSingle,
+                    style: const TextStyle(color: Colors.white, fontSize: 12)),
+              ]),
+            ),
+          ),
         ]),
-      ),
+      );
+      }),
     );
   }
 

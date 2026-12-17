@@ -81,10 +81,16 @@ class ScanBook extends ChangeNotifier {
         hasBacklog: hasBacklog,
       );
 
+  /// Current batch of this PC (1, 2, …). A batch is only a counter in this phase: it groups
+  /// scans for the `never-in-batch` duplicate guard; fields and export come later.
+  int batch = 1;
+
   Future<void> load() async {
     for (final p in pc.profiles) {
       _lastProfileNames[p.id] = p.name;
     }
+    final stored = (await store.readSettings())[Store.batchKey(pc.id)];
+    batch = int.tryParse(stored ?? '') ?? 1;
     open = await store.openScans(pc.id);
     recent = await store.recent(pc.id);
     notifyListeners();
@@ -147,6 +153,16 @@ class ScanBook extends ChangeNotifier {
     }
   }
 
+  /// Starts a new batch: `never-in-batch` scans everything again.
+  Future<void> newBatch() async {
+    batch++;
+    await store.writeSetting(Store.batchKey(pc.id), '$batch');
+    notifyListeners();
+  }
+
+  /// Codes already scanned in the current batch.
+  Future<Set<String>> batchCodes() => store.codesInBatch(pc.id, batch);
+
   /// The PC sent its profiles (`pc.profilesJson` is already updated). If the active one is
   /// gone, new scans go back to "Default" and the user is told once.
   Future<void> profilesUpdated() async {
@@ -185,6 +201,7 @@ class ScanBook extends ChangeNotifier {
       format,
       _clock(),
       profile: profile.id,
+      batch: batch,
     );
     _emit(Outcome.captured, scan: s);
     final reason = pendingReason(view, typingReason: typingReason);

@@ -411,4 +411,58 @@ class LEn extends L {
   String profileGoneNotice(String name) {
     return 'The PC no longer offers the profile “$name”. Using Default.';
   }
+
+  @override
+  String get modeSingle => 'Single';
+
+  @override
+  String get modeBurst => 'Burst';
+
+  @override
+  String get modeToBurst => 'Switch to burst mode (keeps scanning)';
+
+  @override
+  String get modeToSingle => 'Switch to single mode (one scan, then pause)';
+
+  @override
+  String duplicateIgnored(String code) {
+    return 'Already scanned: $code';
+  }
+
+  @override
+  String get newBatch => 'New batch';
+
+  @override
+  String newBatchStarted(int n) {
+    return 'Batch $n started';
+  }
+
+  @override
+  String get scanningSection => 'Scanning';
+
+  @override
+  String get defaultMode => 'Mode when the scanner opens';
+
+  @override
+  String get duplicateGuard => 'Duplicate guard';
+
+  @override
+  String get duplicateGuardLeaving =>
+      'Same code again only after it left the frame';
+
+  @override
+  String get duplicateGuardBatch => 'Each code once per batch';
+
+  @override
+  String get duplicateGuardCooldown => 'Same code again after a pause';
+
+  @override
+  String get duplicateCooldownSeconds => 'Pause (seconds)';
+
+  @override
+  String get formatsTitle => 'Barcode formats';
+
+  @override
+  String get formatsHelp =>
+      'Fewer formats mean fewer misreads. At least one stays on.';
 }

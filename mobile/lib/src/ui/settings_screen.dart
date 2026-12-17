@@ -4,7 +4,26 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/app_localizations.dart';
 import '../app_state.dart';
+import '../rules.dart';
+import '../settings.dart';
 import 'about_screen.dart';
+
+/// Names of the formats as printed on the labels; not translated.
+const formatLabels = {
+  'qr': 'QR',
+  'ean13': 'EAN-13',
+  'ean8': 'EAN-8',
+  'upca': 'UPC-A',
+  'upce': 'UPC-E',
+  'code128': 'Code 128',
+  'code39': 'Code 39',
+  'itf': 'ITF',
+  'datamatrix': 'Data Matrix',
+  'code93': 'Code 93',
+  'codabar': 'Codabar',
+  'pdf417': 'PDF417',
+  'aztec': 'Aztec',
+};
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key, required this.app});
@@ -60,6 +79,69 @@ class SettingsScreen extends StatelessWidget {
             value: s.keepScreenOn,
             onChanged: (v) => s.set('keep_screen_on', v),
           ),
+          const Divider(),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+            child: Text(l.scanningSection, style: Theme.of(context).textTheme.titleSmall),
+          ),
+          ListTile(
+            title: Text(l.defaultMode),
+            trailing: DropdownButton<String>(
+              value: s.scanMode,
+              items: [
+                DropdownMenuItem(value: 'single', child: Text(l.modeSingle)),
+                DropdownMenuItem(value: 'burst', child: Text(l.modeBurst)),
+              ],
+              onChanged: (v) => s.set('scan_mode', v),
+            ),
+          ),
+          ListTile(
+            title: Text(l.duplicateGuard),
+            subtitle: DropdownButton<DuplicateMode>(
+              isExpanded: true,
+              value: s.duplicateMode,
+              items: [
+                DropdownMenuItem(
+                    value: DuplicateMode.afterLeavingFrame, child: Text(l.duplicateGuardLeaving)),
+                DropdownMenuItem(
+                    value: DuplicateMode.neverInBatch, child: Text(l.duplicateGuardBatch)),
+                DropdownMenuItem(
+                    value: DuplicateMode.cooldown, child: Text(l.duplicateGuardCooldown)),
+              ],
+              onChanged: (v) => s.set('duplicate_mode', v),
+            ),
+          ),
+          if (s.duplicateMode == DuplicateMode.cooldown)
+            ListTile(
+              title: Text(l.duplicateCooldownSeconds),
+              trailing: DropdownButton<int>(
+                value: s.duplicateCooldownS,
+                items: [
+                  for (final n in {1, 2, 3, 5, 10, 20, 30, 60, s.duplicateCooldownS}.toList()..sort())
+                    DropdownMenuItem(value: n, child: Text('$n')),
+                ],
+                onChanged: (v) => s.set('duplicate_cooldown_s', v),
+              ),
+            ),
+          ExpansionTile(
+            title: Text(l.formatsTitle),
+            subtitle: Text(l.formatsHelp),
+            children: [
+              for (final f in allFormats)
+                CheckboxListTile(
+                  title: Text(formatLabels[f] ?? f),
+                  value: s.formats.contains(f),
+                  // The last enabled format cannot be switched off.
+                  onChanged: s.formats.contains(f) && s.formats.length == 1
+                      ? null
+                      : (on) => s.set('formats', [
+                            for (final x in allFormats)
+                              if (x == f ? (on ?? false) : s.formats.contains(x)) x,
+                          ]),
+                ),
+            ],
+          ),
+          const Divider(),
           ListTile(
             title: Text(l.phoneName),
             subtitle: Text(s.phoneName),

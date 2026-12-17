@@ -813,6 +813,102 @@ abstract class L {
   /// In en, this message translates to:
   /// **'The PC no longer offers the profile “{name}”. Using Default.'**
   String profileGoneNotice(String name);
+
+  /// No description provided for @modeSingle.
+  ///
+  /// In en, this message translates to:
+  /// **'Single'**
+  String get modeSingle;
+
+  /// No description provided for @modeBurst.
+  ///
+  /// In en, this message translates to:
+  /// **'Burst'**
+  String get modeBurst;
+
+  /// No description provided for @modeToBurst.
+  ///
+  /// In en, this message translates to:
+  /// **'Switch to burst mode (keeps scanning)'**
+  String get modeToBurst;
+
+  /// No description provided for @modeToSingle.
+  ///
+  /// In en, this message translates to:
+  /// **'Switch to single mode (one scan, then pause)'**
+  String get modeToSingle;
+
+  /// No description provided for @duplicateIgnored.
+  ///
+  /// In en, this message translates to:
+  /// **'Already scanned: {code}'**
+  String duplicateIgnored(String code);
+
+  /// No description provided for @newBatch.
+  ///
+  /// In en, this message translates to:
+  /// **'New batch'**
+  String get newBatch;
+
+  /// No description provided for @newBatchStarted.
+  ///
+  /// In en, this message translates to:
+  /// **'Batch {n} started'**
+  String newBatchStarted(int n);
+
+  /// No description provided for @scanningSection.
+  ///
+  /// In en, this message translates to:
+  /// **'Scanning'**
+  String get scanningSection;
+
+  /// No description provided for @defaultMode.
+  ///
+  /// In en, this message translates to:
+  /// **'Mode when the scanner opens'**
+  String get defaultMode;
+
+  /// No description provided for @duplicateGuard.
+  ///
+  /// In en, this message translates to:
+  /// **'Duplicate guard'**
+  String get duplicateGuard;
+
+  /// No description provided for @duplicateGuardLeaving.
+  ///
+  /// In en, this message translates to:
+  /// **'Same code again only after it left the frame'**
+  String get duplicateGuardLeaving;
+
+  /// No description provided for @duplicateGuardBatch.
+  ///
+  /// In en, this message translates to:
+  /// **'Each code once per batch'**
+  String get duplicateGuardBatch;
+
+  /// No description provided for @duplicateGuardCooldown.
+  ///
+  /// In en, this message translates to:
+  /// **'Same code again after a pause'**
+  String get duplicateGuardCooldown;
+
+  /// No description provided for @duplicateCooldownSeconds.
+  ///
+  /// In en, this message translates to:
+  /// **'Pause (seconds)'**
+  String get duplicateCooldownSeconds;
+
+  /// No description provided for @formatsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Barcode formats'**
+  String get formatsTitle;
+
+  /// No description provided for @formatsHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'Fewer formats mean fewer misreads. At least one stays on.'**
+  String get formatsHelp;
 }
 
 class _LDelegate extends LocalizationsDelegate<L> {

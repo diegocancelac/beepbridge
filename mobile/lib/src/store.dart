@@ -13,7 +13,7 @@ class Store {
 
   final Database _db;
 
-  static const _version = 2;
+  static const _version = 3;
 
   static Future<Store> open({DatabaseFactory? factory, String? path}) async {
     final f = factory ?? databaseFactory;
@@ -27,6 +27,9 @@ class Store {
           if (from < 2) {
             await db.execute("ALTER TABLE pcs ADD COLUMN active_profile TEXT NOT NULL DEFAULT 'default'");
             await db.execute("ALTER TABLE scans ADD COLUMN profile TEXT NOT NULL DEFAULT 'default'");
+          }
+          if (from < 3) {
+            await db.execute('ALTER TABLE scans ADD COLUMN batch INTEGER NOT NULL DEFAULT 0');
           }
         },
         onConfigure: (db) async {
@@ -63,6 +66,7 @@ class Store {
               reason TEXT,
               updated_at INTEGER NOT NULL,
               profile TEXT NOT NULL DEFAULT 'default',
+              batch INTEGER NOT NULL DEFAULT 0,
               PRIMARY KEY (pc_id, seq)
             )''');
           await db.execute('CREATE INDEX scans_state ON scans (pc_id, state)');
@@ -159,6 +163,7 @@ class Store {
   Future<void> forgetPc(String id) => _db.transaction((t) async {
         await t.delete('scans', where: 'pc_id = ?', whereArgs: [id]);
         await t.delete('pcs', where: 'id = ?', whereArgs: [id]);
+        await t.delete('kv', where: 'key = ?', whereArgs: [batchKey(id)]);
       });
 
   PcRecord _pcFrom(Map<String, Object?> r) => PcRecord(
@@ -187,6 +192,7 @@ class Store {
     String format,
     DateTime at, {
     String profile = defaultProfileId,
+    int batch = 0,
   }) =>
       _db.transaction((t) async {
         final rows = await t.query('pcs', columns: ['next_seq'], where: 'id = ?', whereArgs: [pcId]);
@@ -200,11 +206,27 @@ class Store {
           capturedAt: at,
           state: ScanState.unsent,
           profile: profile,
+          batch: batch,
         );
         await t.insert('scans', _scanRow(s));
         await t.update('pcs', {'next_seq': seq + 1}, where: 'id = ?', whereArgs: [pcId]);
         return s;
       });
+
+  /// `kv` key of the current batch number of a PC.
+  static String batchKey(String pcId) => 'batch:$pcId';
+
+  /// Codes scanned in [batch] of this PC, for the `never-in-batch` duplicate guard. Scans the
+  /// user discarded do not count: they were never typed.
+  Future<Set<String>> codesInBatch(String pcId, int batch) async {
+    final rows = await _db.query(
+      'scans',
+      columns: ['code'],
+      where: "pc_id = ? AND batch = ? AND state != 'discarded'",
+      whereArgs: [pcId, batch],
+    );
+    return {for (final r in rows) r['code']! as String};
+  }
 
   Future<int> nextSeq(String pcId) async {
     final rows = await _db.query('pcs', columns: ['next_seq'], where: 'id = ?', whereArgs: [pcId]);
@@ -260,6 +282,7 @@ class Store {
         'reason': s.reason,
         'updated_at': s.updatedAt.millisecondsSinceEpoch,
         'profile': s.profile,
+        'batch': s.batch,
       };
 
   ScanRecord _scanFrom(Map<String, Object?> r) => ScanRecord(
@@ -272,5 +295,6 @@ class Store {
         reason: r['reason'] as String?,
         updatedAt: DateTime.fromMillisecondsSinceEpoch(r['updated_at']! as int),
         profile: r['profile']! as String,
+        batch: r['batch']! as int,
       );
 }

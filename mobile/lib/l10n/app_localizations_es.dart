@@ -415,4 +415,58 @@ class LEs extends L {
   String profileGoneNotice(String name) {
     return 'El PC ya no ofrece el perfil «$name». Se usa Default.';
   }
+
+  @override
+  String get modeSingle => 'Individual';
+
+  @override
+  String get modeBurst => 'Ráfaga';
+
+  @override
+  String get modeToBurst => 'Cambiar a ráfaga (sigue escaneando)';
+
+  @override
+  String get modeToSingle => 'Cambiar a individual (un escaneo y pausa)';
+
+  @override
+  String duplicateIgnored(String code) {
+    return 'Ya escaneado: $code';
+  }
+
+  @override
+  String get newBatch => 'Nuevo lote';
+
+  @override
+  String newBatchStarted(int n) {
+    return 'Lote $n iniciado';
+  }
+
+  @override
+  String get scanningSection => 'Escaneo';
+
+  @override
+  String get defaultMode => 'Modo al abrir el escáner';
+
+  @override
+  String get duplicateGuard => 'Guarda de duplicados';
+
+  @override
+  String get duplicateGuardLeaving =>
+      'El mismo código solo tras salir de cuadro';
+
+  @override
+  String get duplicateGuardBatch => 'Cada código una vez por lote';
+
+  @override
+  String get duplicateGuardCooldown => 'El mismo código tras una pausa';
+
+  @override
+  String get duplicateCooldownSeconds => 'Pausa (segundos)';
+
+  @override
+  String get formatsTitle => 'Formatos de código';
+
+  @override
+  String get formatsHelp =>
+      'Menos formatos, menos lecturas erróneas. Siempre queda al menos uno activo.';
 }

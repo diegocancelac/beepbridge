@@ -49,6 +49,7 @@ class ScanRecord {
     this.reason,
     DateTime? updatedAt,
     this.profile = defaultProfileId,
+    this.batch = 0,
   }) : updatedAt = updatedAt ?? capturedAt;
 
   final String pcId;
@@ -59,6 +60,9 @@ class ScanRecord {
 
   /// Profile ID the scan was captured with; the PC types it with that profile.
   final String profile;
+
+  /// Batch number the scan was captured in (0 for scans from before batches).
+  final int batch;
   ScanState state;
 
   /// Protocol reason (`paused`, `screen_locked`…) or a phone-side one (`offline`,
@@ -76,6 +80,7 @@ class ScanRecord {
         reason: reason,
         updatedAt: updatedAt,
         profile: profile,
+        batch: batch,
       );
 }
 
