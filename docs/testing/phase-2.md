@@ -154,6 +154,33 @@ Needs the PC app, the Android app and a second phone: the command-line phone
 5. With the Android app on a countdown, turn its Wi-Fi off and on quickly: the countdown
    disappears from the PC, and the scans return to the phone's list.
 
+## B6 — `uinput` manual backend (Linux)
+
+Needs the PC app on Linux with a Spanish keyboard layout (or say which one you use).
+
+1. Settings → *Linux input method* → *Virtual keyboard (uinput, manual)*. The *Keyboard
+   layout* field shows the system layout (e.g. `es`) as its placeholder; leave it empty.
+   Save and restart BeepBridge.
+2. After the restart the *Status* page shows a card "Allow BeepBridge to use the virtual
+   keyboard" and the state is *cannot type: permission to type not granted*. Follow the
+   card exactly: create `/etc/udev/rules.d/70-beepbridge.rules` with the rule shown, run the
+   three commands, press *Check again*. The card disappears and the state is *armed*.
+   Check `getfacl /dev/uinput`: your user has an ACL (`user:<you>:rw-`), and you did **not**
+   join the `input` group.
+   (If you name the file `99-…` instead, `uaccess` is not applied: that is why it is `70-`.)
+3. Start a text editor under Wayland, and use the Profiles section's *Test in 5 s* with
+   the sample `Ñandú €5 a@b.es`: the editor shows exactly that. Repeat with a plain code
+   from the phone: `8412345678905` followed by Enter.
+4. In Settings set the layout to `us` and restart: the same test types something
+   different (`ñ`, `@`, `€` come out as other keys) — the layout must match the keyboard.
+   Set it back to the right one (or empty).
+5. Scan a code with a character the layout cannot type (e.g. a Chinese character from the
+   phone's manual entry): the scan ends as *failed* on the phone, and **nothing** of it
+   (not even the key presses before it) appears in the editor.
+6. Remove the rule (`sudo rm`, reload, trigger) and restart: the card returns with the
+   steps; the phone shows the PC as unavailable.
+7. Lock the screen: scans are deferred (screen locked), as with the portal.
+
 ## Pending
 
 - **iOS**: not tested in phase 2. Scanner behaviour (aim window corner coordinates) and the

@@ -218,5 +218,18 @@
   "settings.countdown": "Cuenta atrás antes de escribir un pendiente enviado (segundos)",
   "settings.countdown_help": "De 3 a 15 segundos. Da tiempo a hacer clic en la ventana correcta o a cancelar.",
   "reason.focus_changed": "cambió la ventana enfocada",
-  "reason.release_cancelled": "se canceló el envío"
+  "reason.release_cancelled": "se canceló el envío",
+  "backend.uinput": "Teclado virtual (uinput)",
+  "settings.linux_backend.uinput": "Teclado virtual (uinput, manual)",
+  "settings.uinput_help": "Teclea con un teclado virtual. Envía teclas, no caracteres, así que necesita la distribución de teclado de este equipo para saber qué tecla escribe cada carácter. Si la distribución no puede escribir un carácter, el escaneo falla sin teclear nada.",
+  "settings.uinput_layout": "Distribución de teclado",
+  "settings.uinput_variant": "Variante (opcional)",
+  "settings.uinput_detected": "Distribución del sistema: {layout}. Deja la distribución vacía para usarla.",
+  "check.uinput.title": "Permite a BeepBridge usar el teclado virtual",
+  "check.uinput.text": "Teclear con uinput necesita acceso a /dev/uinput, que por defecto solo tiene root. Dáselo al usuario con sesión iniciada con una regla udev:",
+  "check.uinput.step_rule": "Crea este fichero como root. Su nombre empieza por 70 para que se ejecute antes que 73-seat-late.rules; si no, el acceso nunca se concede.",
+  "check.uinput.step_reload": "Recarga las reglas y carga el módulo:",
+  "check.uinput.step_boot": "Opcional: cargar el módulo en cada arranque:",
+  "check.uinput.group": "No añadas tu usuario al grupo input en su lugar: ese grupo también puede leer todo lo que se teclea en el equipo.",
+  "check.uinput.button": "Comprobar de nuevo"
 }

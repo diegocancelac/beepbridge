@@ -218,5 +218,18 @@
   "settings.countdown": "Countdown before a released backlog is typed (seconds)",
   "settings.countdown_help": "From 3 to 15 seconds. It gives you time to click the right window or cancel.",
   "reason.focus_changed": "the window in focus changed",
-  "reason.release_cancelled": "the release was cancelled"
+  "reason.release_cancelled": "the release was cancelled",
+  "backend.uinput": "Virtual keyboard (uinput)",
+  "settings.linux_backend.uinput": "Virtual keyboard (uinput, manual)",
+  "settings.uinput_help": "Types with a virtual keyboard. It sends keys, not characters, so it needs the keyboard layout of this computer to know which key types each character. A character the layout cannot type makes the scan fail without typing anything.",
+  "settings.uinput_layout": "Keyboard layout",
+  "settings.uinput_variant": "Variant (optional)",
+  "settings.uinput_detected": "System layout: {layout}. Leave the layout empty to use it.",
+  "check.uinput.title": "Allow BeepBridge to use the virtual keyboard",
+  "check.uinput.text": "Typing through uinput needs access to /dev/uinput, which only root has by default. Give it to the logged-in user with a udev rule:",
+  "check.uinput.step_rule": "Create this file as root. Its name starts with 70 so that it runs before 73-seat-late.rules; otherwise the access is never granted.",
+  "check.uinput.step_reload": "Reload the rules and load the module:",
+  "check.uinput.step_boot": "Optional: load the module at every start:",
+  "check.uinput.group": "Do not add your user to the input group instead: that group can also read everything typed on this computer.",
+  "check.uinput.button": "Check again"
 }

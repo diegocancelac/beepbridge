@@ -1,8 +1,9 @@
 //! Keystroke injection (SPEC §7).
 //!
 //! A scan is rendered (by `bb-desktop`) into a list of [`Action`]s and handed to one
-//! [`Injector`]. Backends: Windows `SendInput`, X11 XTest and the Wayland RemoteDesktop
-//! portal. X11 injection is never used inside a Wayland session.
+//! [`Injector`]. Backends: Windows `SendInput`, X11 XTest, the Wayland RemoteDesktop
+//! portal and, only when the user picks it, a `uinput` virtual keyboard. X11 injection is
+//! never used inside a Wayland session.
 //!
 //! The safety checks of SPEC P6 are exposed as separate queries so the caller can refuse to
 //! type and hand the scan back before anything is injected.
@@ -16,6 +17,8 @@ pub mod recording;
 mod linux_lock;
 #[cfg(target_os = "linux")]
 pub mod portal;
+#[cfg(target_os = "linux")]
+pub mod uinput;
 #[cfg(windows)]
 pub mod windows;
 #[cfg(target_os = "linux")]
@@ -54,6 +57,7 @@ pub enum BackendKind {
     Windows,
     X11,
     Portal,
+    Uinput,
     Recording,
     None,
 }
@@ -64,6 +68,7 @@ impl BackendKind {
             BackendKind::Windows => "windows",
             BackendKind::X11 => "x11",
             BackendKind::Portal => "portal",
+            BackendKind::Uinput => "uinput",
             BackendKind::Recording => "recording",
             BackendKind::None => "none",
         }
@@ -125,6 +130,8 @@ pub enum Preference {
     Auto,
     X11,
     Portal,
+    /// A virtual keyboard through `/dev/uinput`. Never chosen by `Auto`.
+    Uinput,
 }
 
 /// Options shared by the backends that need them.
@@ -134,6 +141,9 @@ pub struct Options {
     pub portal_restore_token: Option<String>,
     /// Called when the portal hands out a new restore token, to persist it.
     pub on_portal_token: Box<dyn FnMut(Option<String>) + Send>,
+    /// Keyboard layout `uinput` types with (xkb names); the system's when empty.
+    pub uinput_layout: String,
+    pub uinput_variant: String,
 }
 
 impl Default for Options {
@@ -142,6 +152,8 @@ impl Default for Options {
             preference: Preference::Auto,
             portal_restore_token: None,
             on_portal_token: Box::new(|_| {}),
+            uinput_layout: String::new(),
+            uinput_variant: String::new(),
         }
     }
 }
@@ -161,12 +173,18 @@ pub fn create(opts: Options) -> Box<dyn Injector> {
     }
     #[cfg(target_os = "linux")]
     {
+        if opts.preference == Preference::Uinput {
+            return Box::new(uinput::UinputInjector::new(uinput::Layout::new(
+                &opts.uinput_layout,
+                &opts.uinput_variant,
+            )));
+        }
         let wayland = is_wayland_session();
         let use_portal = match opts.preference {
             Preference::Portal => true,
             // Never use X11 inside a Wayland session: it would only reach XWayland windows.
             Preference::X11 => wayland,
-            Preference::Auto => wayland,
+            Preference::Auto | Preference::Uinput => wayland,
         };
         if use_portal {
             Box::new(portal::PortalInjector::new(

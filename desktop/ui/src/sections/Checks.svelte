@@ -7,10 +7,35 @@
   const needsPermission = $derived(
     snap.backend === "portal" && snap.typing === "unavailable" && snap.reason === "permission_missing",
   );
-  const noBackend = $derived(snap.typing === "unavailable" && snap.reason === "injection_unavailable");
+  const uinputProblem = $derived(
+    snap.backend === "uinput" &&
+      snap.typing === "unavailable" &&
+      (snap.reason === "permission_missing" || snap.reason === "injection_unavailable"),
+  );
+  const noBackend = $derived(
+    snap.backend !== "uinput" && snap.typing === "unavailable" && snap.reason === "injection_unavailable",
+  );
+  // Numbered before 73-seat-late.rules: the uaccess tag is applied there.
+  const rule = `KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"`;
 </script>
 
-{#if needsPermission}
+{#if uinputProblem}
+  <section class="card attention" role="alert">
+    <h2>⚠ {t("check.uinput.title")}</h2>
+    <p>{t("check.uinput.text")}</p>
+    <ol>
+      <li>{t("check.uinput.step_rule")}<pre>/etc/udev/rules.d/70-beepbridge.rules
+
+{rule}</pre></li>
+      <li>{t("check.uinput.step_reload")}<pre>sudo udevadm control --reload
+sudo modprobe uinput
+sudo udevadm trigger --name-match=uinput</pre></li>
+      <li>{t("check.uinput.step_boot")}<pre>echo uinput | sudo tee /etc/modules-load.d/uinput.conf</pre></li>
+    </ol>
+    <p class="muted">{t("check.uinput.group")}</p>
+    <button class="primary" onclick={() => void api.prepareInjector()}>{t("check.uinput.button")}</button>
+  </section>
+{:else if needsPermission}
   <section class="card attention" role="alert">
     <h2>⚠ {t("check.wayland.title")}</h2>
     <p>{t("check.wayland.text")}</p>

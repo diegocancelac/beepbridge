@@ -25,7 +25,9 @@ export interface Settings {
   scan_delay_ms: number;
   backlog_countdown_s: number;
   scan_log_enabled: boolean;
-  linux_backend: "auto" | "x11" | "portal";
+  linux_backend: "auto" | "x11" | "portal" | "uinput";
+  uinput_layout: string;
+  uinput_variant: string;
   portal_restore_token: string | null;
 }
 
@@ -170,6 +172,7 @@ export const api = {
   saveSettings: (settings: Settings) => invoke<void>("save_settings", { settings }),
   prepareInjector: () => invoke<void>("prepare_injector"),
   resetPortalPermission: () => invoke<void>("reset_portal_permission"),
+  detectedLayout: () => invoke<string>("detected_layout"),
   cancelReleases: () => invoke<void>("cancel_releases"),
   saveProfile: (profile: Profile) => invoke<string>("save_profile", { profile }),
   deleteProfile: (id: string) => invoke<void>("delete_profile", { id }),

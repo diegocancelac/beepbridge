@@ -101,6 +101,24 @@ pub fn reset_portal_permission(state: State<'_, AppState>) {
     state.handle.send(Command::PrepareInjector);
 }
 
+/// The keyboard layout the system reports, for the `uinput` setting (empty off Linux).
+#[tauri::command]
+pub async fn detected_layout() -> String {
+    // It asks D-Bus on a runtime of its own, so it must not run on this one.
+    tauri::async_runtime::spawn_blocking(|| {
+        #[cfg(target_os = "linux")]
+        {
+            bb_inject::uinput::detect_layout().label()
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            String::new()
+        }
+    })
+    .await
+    .unwrap_or_default()
+}
+
 #[tauri::command]
 pub async fn save_profile(
     state: State<'_, AppState>,

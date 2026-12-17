@@ -139,9 +139,16 @@ async fn revoking_a_phone_during_its_countdown_types_nothing_of_it() {
 
     pc.handle
         .send(Command::Revoke(DeviceId::of(a.key.public())));
-    match a.recv().await {
-        Some(PcMsg::Error { code, .. }) => assert_eq!(code, "revoked"),
-        other => panic!("expected revoked, got {other:?}"),
+    // Whatever the PC says about its scans on the way out, it ends with `revoked`.
+    loop {
+        match a.recv().await {
+            Some(PcMsg::Error { code, .. }) => {
+                assert_eq!(code, "revoked");
+                break;
+            }
+            Some(PcMsg::Ack(x)) => assert_ne!(x.status, Status::Typed, "nothing of it is typed"),
+            other => panic!("expected revoked, got {other:?}"),
+        }
     }
     pc.advance(5_100);
     assert_eq!(b.finals(1).await, vec![(1, Status::Typed)]);
@@ -184,6 +191,15 @@ async fn the_queue_limit_is_shared_by_all_phones() {
     let mut b = pc.paired_phone(2).await;
     for seq in 1..=150u64 {
         a.scan_in(seq, &format!("A{seq}"), "big").await;
+    }
+    // The hub reads each phone's connection on its own, so wait until it has taken them all.
+    let mut taken = 0;
+    while taken < 150 {
+        match a.recv().await {
+            Some(PcMsg::Ack(x)) if x.status == Status::Received => taken += 1,
+            Some(PcMsg::Countdown { .. }) => {}
+            other => panic!("unexpected {other:?}"),
+        }
     }
     for seq in 1..=60u64 {
         b.scan_in(seq, &format!("B{seq}"), "big").await;

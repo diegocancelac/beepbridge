@@ -162,6 +162,8 @@ pub enum LinuxBackend {
     Auto,
     X11,
     Portal,
+    /// A virtual keyboard through `/dev/uinput`; only when chosen, never by `Auto`.
+    Uinput,
 }
 
 /// `settings.json`. Unknown fields are ignored and missing ones take defaults, so files
@@ -184,6 +186,10 @@ pub struct Settings {
     pub backlog_countdown_s: u32,
     pub scan_log_enabled: bool,
     pub linux_backend: LinuxBackend,
+    /// Keyboard layout (xkb name, e.g. `es`) the `uinput` backend types with; empty means
+    /// the system's.
+    pub uinput_layout: String,
+    pub uinput_variant: String,
     pub portal_restore_token: Option<String>,
 }
 
@@ -201,6 +207,8 @@ impl Default for Settings {
             backlog_countdown_s: 5,
             scan_log_enabled: true,
             linux_backend: LinuxBackend::Auto,
+            uinput_layout: String::new(),
+            uinput_variant: String::new(),
             portal_restore_token: None,
         }
     }
@@ -219,6 +227,14 @@ impl Settings {
         }
         if !matches!(self.theme.as_str(), "system" | "light" | "dark") {
             self.theme = "system".into();
+        }
+        // xkb layout and variant names are short ASCII words; anything else is not one.
+        for name in [&mut self.uinput_layout, &mut self.uinput_variant] {
+            *name = name
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+                .take(32)
+                .collect();
         }
         self.pc_name = self
             .pc_name
@@ -334,6 +350,30 @@ mod tests {
         assert!(s.scan_log_enabled);
         write_json(&p, &s).unwrap();
         assert_eq!(read_json::<Settings>(&p).unwrap(), s);
+    }
+
+    #[test]
+    fn the_uinput_backend_and_its_layout_round_trip_and_are_cleaned() {
+        let s: Settings = serde_json::from_str(
+            r#"{"linux_backend":"uinput","uinput_layout":" es/../x ","uinput_variant":"no dead!keys"}"#,
+        )
+        .unwrap();
+        assert_eq!(s.linux_backend, LinuxBackend::Uinput);
+        let mut s = s;
+        s.clamp();
+        assert_eq!(
+            s.uinput_layout, "esx",
+            "only letters, digits, - and _ survive"
+        );
+        assert_eq!(s.uinput_variant, "nodeadkeys");
+        let again: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(again, s);
+        // An old file without the fields means "the system's layout".
+        let old: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(
+            (old.uinput_layout.as_str(), old.linux_backend),
+            ("", LinuxBackend::Auto)
+        );
     }
 
     #[test]

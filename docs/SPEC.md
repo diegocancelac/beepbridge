@@ -507,7 +507,23 @@ waits up to 2 s for physical modifier keys to be released.
 | macOS | `CGEventPost` with `CGEventKeyboardSetUnicodeString` | Needs Accessibility permission (first-run guide). Secure input detected with `IsSecureEventInputEnabled`. |
 | Linux X11 | XTest via `x11rb` | Characters missing from the keymap are typed by temporarily remapping a spare keycode (as `xdotool` does). Not used in a Wayland session, where it would only reach XWayland windows. |
 | Linux Wayland | xdg-desktop-portal **RemoteDesktop** via `ashpd`: keyboard device, `persist_mode = 2`, `restore_token` stored in settings | First use shows the system dialog; later starts reuse the token without a prompt. If the portal lacks persistence (older portals), the dialog appears once per app start; the UI says so. Text is sent with `NotifyKeyboardKeysym` using Unicode keysyms. Wayland exposes neither the focused window nor the physical modifier state to clients, so those two checks are not possible there (BeepBridge's own window focus is still detected through its own window events). |
-| Linux (manual) | `uinput` virtual keyboard | Opt-in in Settings with instructions (udev rule / `input` group). Layout-dependent: limited to characters the configured layout can produce; the UI states this. For wlroots compositors without RemoteDesktop. |
+| Linux (manual) | `uinput` virtual keyboard through `/dev/uinput` (`libc` ioctls) | Opt-in in Settings, never chosen by `Auto`; takes effect after a restart. Works in any session, which is why it exists (wlroots compositors without RemoteDesktop, consoles). It sends keys, not characters: the table character → key (with Shift and/or AltGr) is built at start from the system's own layouts with libxkbcommon, by pressing the modifier keys found in the layout on a real xkb state, so there is no table of ours. Layout: Settings, preselected from `org.freedesktop.locale1` (`X11Layout`, `X11Variant`), then `XKB_DEFAULT_LAYOUT`, then `us`; the user can change it. Dead keys are not used: a character the layout cannot type (or that needs a dead key) makes the scan `failed` **before the first key goes out**, because all of the scan is resolved first. Named keys use fixed evdev codes. Screen lock comes from logind, as for the portal; there is no focus information. |
+
+**Access to `/dev/uinput`.** It is root-only by default. BeepBridge documents (Settings, the
+first-run card and the manual checklist) one way to grant it: a udev rule that tags the
+device `uaccess`, so the logged-in user gets an ACL on it:
+
+```
+# /etc/udev/rules.d/70-beepbridge.rules
+KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"
+```
+
+followed by `udevadm control --reload`, `modprobe uinput` and `udevadm trigger
+--name-match=uinput` (and `uinput` in `/etc/modules-load.d/` to load the module at every
+start). The file name must sort **before `73-seat-late.rules`**, where `uaccess` is acted
+on; `70-` does. BeepBridge never recommends adding the user to the `input` group: that
+group can also read every key typed on the computer, which is exactly what a keyboard
+injector must not hand out.
 
 Common settings: delay between characters (default 0 ms, up to 50 ms for remote
 desktops and slow web apps), delay between scans (default 0 ms).

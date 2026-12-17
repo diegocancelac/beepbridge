@@ -113,7 +113,10 @@ fn main() {
             LinuxBackend::Auto => bb_inject::Preference::Auto,
             LinuxBackend::X11 => bb_inject::Preference::X11,
             LinuxBackend::Portal => bb_inject::Preference::Portal,
+            LinuxBackend::Uinput => bb_inject::Preference::Uinput,
         },
+        uinput_layout: settings.uinput_layout.clone(),
+        uinput_variant: settings.uinput_variant.clone(),
         portal_restore_token: settings.portal_restore_token.clone(),
         on_portal_token: Box::new(move |t| {
             let _ = token_tx.send(t);
@@ -205,6 +208,7 @@ fn main() {
             commands::save_settings,
             commands::prepare_injector,
             commands::reset_portal_permission,
+            commands::detected_layout,
             commands::open_link,
             commands::save_profile,
             commands::delete_profile,
