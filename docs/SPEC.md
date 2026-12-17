@@ -398,8 +398,11 @@ looked up as follows:
 3. Else it is new and is queued.
 
 Entries that are not final are never purged, so step 1 always finds them first. Revoking
-a device deletes its ledger rows and watermark together; a re-paired phone has a new key
-and therefore a new device ID and seq space.
+a device deletes its ledger rows and watermark together. A phone keeps its key when it
+pairs again, so the PC sees the same device ID: completing a pairing also deletes that
+device's ledger rows, watermark and queued scans, so old entries cannot answer for new
+scans. The phone keeps its `seq` counter and marks the scans it had sent without a final
+status as `uncertain`, since the PC can no longer say whether they were typed.
 
 **Resending.** "Resend" on an `uncertain` scan creates a **new** scan with a new `seq`
 (linked to the original in the phone history); it never reuses the old `seq`. "Mark as
