@@ -206,6 +206,13 @@ jobs:
       - name: Check that generated localizations are committed
         run: flutter gen-l10n && git diff --exit-code -- lib/l10n
       - run: flutter analyze
+      - name: Install libxkbcommon
+        # The headless PC links bb-inject, whose uinput backend reads the keyboard layouts
+        # through libxkbcommon (already installed on every desktop; only the headers are new here).
+        working-directory: ${{ github.workspace }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libxkbcommon-dev
       - name: Build the host FFI library and a headless PC for the end-to-end test
         working-directory: .
         run: cargo build --locked -p bb_ffi && cargo build --locked -p bb-desktop --example headless_pc
