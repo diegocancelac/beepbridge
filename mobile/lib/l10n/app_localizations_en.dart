@@ -395,4 +395,20 @@ class LEn extends L {
 
   @override
   String get reasonOther => 'other reason';
+
+  @override
+  String get profileSection => 'Profile';
+
+  @override
+  String get profileHelp =>
+      'What the PC types around each code. Profiles are edited on the PC.';
+
+  @override
+  String get profileNeedsFields =>
+      'Uses fields, which this app version cannot fill in yet';
+
+  @override
+  String profileGoneNotice(String name) {
+    return 'The PC no longer offers the profile “$name”. Using Default.';
+  }
 }

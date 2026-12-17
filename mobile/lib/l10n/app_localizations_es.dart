@@ -399,4 +399,20 @@ class LEs extends L {
 
   @override
   String get reasonOther => 'otro motivo';
+
+  @override
+  String get profileSection => 'Perfil';
+
+  @override
+  String get profileHelp =>
+      'Lo que el PC escribe alrededor de cada código. Los perfiles se editan en el PC.';
+
+  @override
+  String get profileNeedsFields =>
+      'Usa campos, que esta versión de la app aún no puede rellenar';
+
+  @override
+  String profileGoneNotice(String name) {
+    return 'El PC ya no ofrece el perfil «$name». Se usa Default.';
+  }
 }

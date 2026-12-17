@@ -212,5 +212,10 @@
   "reasonCrashed": "PC closed unexpectedly",
   "reasonPurged": "too old to verify",
   "reasonUnknown": "the PC never received it",
-  "reasonOther": "other reason"
+  "reasonOther": "other reason",
+  "profileSection": "Profile",
+  "profileHelp": "What the PC types around each code. Profiles are edited on the PC.",
+  "profileNeedsFields": "Uses fields, which this app version cannot fill in yet",
+  "profileGoneNotice": "The PC no longer offers the profile “{name}”. Using Default.",
+  "@profileGoneNotice": {"placeholders": {"name": {"type": "String"}}}
 }

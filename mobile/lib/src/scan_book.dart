@@ -38,6 +38,7 @@ class ScanBook extends ChangeNotifier {
   final Duration receivedTimeout;
 
   final _feedback = StreamController<FeedbackEvent>.broadcast();
+  final _profileGone = StreamController<String>.broadcast();
   final Map<int, Timer> _waitingReceived = {};
 
   List<ScanRecord> recent = [];
@@ -53,6 +54,13 @@ class ScanBook extends ChangeNotifier {
   ScanWriter? _writer;
 
   Stream<FeedbackEvent> get feedback => _feedback.stream;
+
+  /// Emits the name of the active profile when the PC removed it (or made it unusable) and the
+  /// phone went back to the built-in one.
+  Stream<String> get profileGone => _profileGone.stream;
+
+  /// Profile new scans are captured with (SPEC §8).
+  PhoneProfile get profile => pc.effectiveProfile;
 
   int get unsentCount => open.where((s) => s.state == ScanState.unsent).length;
 
@@ -74,6 +82,9 @@ class ScanBook extends ChangeNotifier {
       );
 
   Future<void> load() async {
+    for (final p in pc.profiles) {
+      _lastProfileNames[p.id] = p.name;
+    }
     open = await store.openScans(pc.id);
     recent = await store.recent(pc.id);
     notifyListeners();
@@ -136,11 +147,45 @@ class ScanBook extends ChangeNotifier {
     }
   }
 
+  /// The PC sent its profiles (`pc.profilesJson` is already updated). If the active one is
+  /// gone, new scans go back to "Default" and the user is told once.
+  Future<void> profilesUpdated() async {
+    final wanted = pc.activeProfile;
+    final usable = pc.profiles.any((p) => p.id == wanted && p.selectable);
+    if (!usable && wanted != defaultProfileId) {
+      final name = _lastProfileNames[wanted] ?? wanted;
+      pc.activeProfile = defaultProfileId;
+      await store.updatePcInfo(pc);
+      if (!_profileGone.isClosed) _profileGone.add(name);
+    }
+    for (final p in pc.profiles) {
+      _lastProfileNames[p.id] = p.name;
+    }
+    notifyListeners();
+  }
+
+  final Map<String, String> _lastProfileNames = {};
+
+  /// Chooses the profile for new scans. Only profiles the PC offers and this app can use.
+  Future<bool> selectProfile(String id) async {
+    if (!pc.profiles.any((p) => p.id == id && p.selectable)) return false;
+    pc.activeProfile = id;
+    await store.updatePcInfo(pc);
+    notifyListeners();
+    return true;
+  }
+
   // User actions -------------------------------------------------------------------------
 
   /// A code was read (or typed by hand). Stored with its `seq` first, then sent or kept.
   Future<ScanRecord> capture(String code, String format) async {
-    final s = await store.capture(pc.id, code, format, _clock());
+    final s = await store.capture(
+      pc.id,
+      code,
+      format,
+      _clock(),
+      profile: profile.id,
+    );
     _emit(Outcome.captured, scan: s);
     final reason = pendingReason(view, typingReason: typingReason);
     final writer = _writer;
@@ -220,6 +265,7 @@ class ScanBook extends ChangeNotifier {
   void dispose() {
     linkLost();
     _feedback.close();
+    _profileGone.close();
     super.dispose();
   }
 }

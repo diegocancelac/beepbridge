@@ -259,6 +259,7 @@ class Connection extends ChangeNotifier {
           ..profilesRev = ev.profilesRev ?? pc.profilesRev
           ..profilesJson = ev.profilesJson;
         await store.updatePcInfo(pc);
+        await book.profilesUpdated();
       case ffi.PcEventKind.error:
         lastError = ev.errorCode;
         if (ev.errorCode == 'not_paired' || ev.errorCode == 'revoked') {
@@ -292,7 +293,7 @@ class Connection extends ChangeNotifier {
         code: s.code,
         format: s.format,
         atMs: s.capturedAt.millisecondsSinceEpoch,
-        profile: 'default',
+        profile: s.profile,
       ));
       return true;
     } on ffi.LinkError {

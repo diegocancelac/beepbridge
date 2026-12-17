@@ -3,7 +3,9 @@
 //!
 //! Prints `READY <port>`, then answers one command per line on stdin:
 //! `pair` → `CODE <6 digits>`, `typed` → `TYPED <JSON string>`, `lock` / `unlock`
-//! (screen lock refusal), `quit`.
+//! (screen lock refusal), `profile <JSON>` (save one profile → `PROFILE <id>` or
+//! `PROFILE_ERROR <code>`), `delete-profile <id>` (→ `DELETED` or `PROFILE_ERROR <code>`),
+//! `quit`.
 
 use std::io::BufRead;
 
@@ -45,6 +47,23 @@ async fn main() {
         }
     });
     while let Some(line) = rx.recv().await {
+        if let Some(json) = line.strip_prefix("profile ") {
+            match serde_json::from_str::<bb_core::profile::Profile>(json) {
+                Ok(p) => match handle.save_profile(p).await {
+                    Ok(id) => println!("PROFILE {id}"),
+                    Err(e) => println!("PROFILE_ERROR {}", e.code()),
+                },
+                Err(_) => println!("PROFILE_ERROR import_format"),
+            }
+            continue;
+        }
+        if let Some(id) = line.strip_prefix("delete-profile ") {
+            match handle.delete_profile(id.trim().to_string()).await {
+                Ok(()) => println!("DELETED"),
+                Err(e) => println!("PROFILE_ERROR {}", e.code()),
+            }
+            continue;
+        }
         match line.trim() {
             "pair" => {
                 handle.send(Command::OpenPairing);

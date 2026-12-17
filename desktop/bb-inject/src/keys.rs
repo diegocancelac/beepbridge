@@ -60,6 +60,28 @@ impl Key {
         })
     }
 
+    /// The profile name of the key (`"Enter"`, `"F5"`…), the inverse of [`Key::parse`].
+    pub fn name(self) -> String {
+        match self {
+            Key::Enter => "Enter".into(),
+            Key::Tab => "Tab".into(),
+            Key::Escape => "Escape".into(),
+            Key::Backspace => "Backspace".into(),
+            Key::Delete => "Delete".into(),
+            Key::Insert => "Insert".into(),
+            Key::Home => "Home".into(),
+            Key::End => "End".into(),
+            Key::PageUp => "PageUp".into(),
+            Key::PageDown => "PageDown".into(),
+            Key::Up => "Up".into(),
+            Key::Down => "Down".into(),
+            Key::Left => "Left".into(),
+            Key::Right => "Right".into(),
+            Key::Space => "Space".into(),
+            Key::F(n) => format!("F{n}"),
+        }
+    }
+
     /// X keysym.
     pub fn keysym(self) -> u32 {
         match self {
@@ -84,6 +106,15 @@ impl Key {
 }
 
 impl Modifier {
+    pub fn name(self) -> &'static str {
+        match self {
+            Modifier::Ctrl => "Ctrl",
+            Modifier::Alt => "Alt",
+            Modifier::Shift => "Shift",
+            Modifier::Meta => "Meta",
+        }
+    }
+
     /// X keysym of the left variant.
     pub fn keysym(self) -> u32 {
         match self {
@@ -135,6 +166,9 @@ mod tests {
         }
         for bad in ["F0", "F25", "F01", "enter", "Hyper", ""] {
             assert!(Key::parse(bad).is_none(), "{bad}");
+        }
+        for name in ["Enter", "PageDown", "Space", "F1", "F24"] {
+            assert_eq!(Key::parse(name).unwrap().name(), name);
         }
         assert_eq!(Key::F(1).keysym(), 0xffbe);
         assert_eq!(Key::F(24).keysym(), 0xffd5);

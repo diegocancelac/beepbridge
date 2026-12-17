@@ -202,6 +202,11 @@ fn main() {
             commands::prepare_injector,
             commands::reset_portal_permission,
             commands::open_link,
+            commands::save_profile,
+            commands::delete_profile,
+            commands::import_profiles,
+            commands::test_profile,
+            commands::preview_profile,
         ])
         .build(tauri::generate_context!());
 

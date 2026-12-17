@@ -509,7 +509,22 @@ PC**.
   profile now requires, the scan is `rejected/missing_field` rather than typed
   incomplete. If the profile no longer exists: `rejected/profile_missing`.
 - Built-in profile "Default": code followed by Enter. Cannot be deleted.
-- Import/export of `profiles.json` from the desktop window.
+- Import/export of `profiles.json` from the desktop window. Import accepts a whole
+  export, a list of profiles or a single profile; items with the same ID are replaced
+  and nothing is imported if any item is invalid. Import never deletes a profile.
+- Limits: name ≤ 64 characters, ≤ 64 tokens per list, text tokens ≤ 256 characters; no
+  control characters in names or text tokens (a key press is a `key` token). An invalid
+  save is refused whole and `rev` does not change. `rev` grows by one for every change
+  that is written. A `profiles.json` that cannot be parsed is kept aside as
+  `profiles.json.corrupt` and the built-in profile is used; invalid or duplicate items
+  are dropped on load (and the revision grows, so phones fetch the repaired set).
+- **Fields (phase 3).** Until the fields UI exists, the desktop editor does not edit
+  `fields`, but it keeps them as they are, and a profile that has fields is shown on the
+  phone as not selectable ("uses fields"). A phone whose active profile disappears or
+  becomes unselectable goes back to "Default" and tells the user once.
+- **Test in 5 s** types a sample code with a saved profile after five seconds, through
+  the same refusals as a real scan (§7). It is not a scan: it writes no ledger entry and
+  appears neither in the recent scans nor in the scan log.
 
 ## 9. Phone behaviour
 
@@ -673,9 +688,10 @@ default** and can be switched off in Settings.
 6. **Pending**: backlog with age and reason; Send all / Send selected / Discard;
    for `uncertain`: "Resend" (new scan, new `seq`) or "Mark as typed". Discard applies
    only to unsent scans; sent-unconfirmed ones show why they cannot be discarded (§9.2).
-   Phase 1: a banner on the scanner with "Discard unsent", and per-scan details.
+   Phase 1 only had a banner on the scanner with "Discard unsent" and per-scan details.
 7. **History**: batches and scans; filter; export CSV; clear.
-8. **PC detail**: rename locally, choose profile, fingerprint, forget (warns with the
+8. **PC detail**: rename locally, choose profile (one active profile per PC; the choice
+   is kept when the PC is paired again), fingerprint, forget (warns with the
    number of sent-unconfirmed scans that may already have been typed).
 9. **Settings**: language, theme (system/light/dark), sound, vibration, keep screen on,
    duplicate guard, formats, grace window, CSV separator and formula guard, retention,
@@ -833,7 +849,8 @@ Each phase ends with a usable build and updated docs.
 
 - Burst mode, aim window, duplicate guard.
 - Offline queue, grace window, backlog with release and 5 s countdown, focus watch.
-- Profiles editor on the PC, sync to phones, active profile per PC.
+- Profiles editor on the PC (text, key and delay tokens, code rules, live preview, test,
+  import/export), sync to phones, active profile per PC. Fields come in phase 3.
 - Several phones with the global FIFO. `uinput` manual backend.
 - **macOS**: injector, Accessibility first-run check with the ad-hoc signing steps
   (§15.2), secure input detection, and a macOS CI job.

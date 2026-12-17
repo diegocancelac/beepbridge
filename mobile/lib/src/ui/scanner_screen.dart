@@ -57,6 +57,7 @@ class ScannerScreen extends StatefulWidget {
 class _ScannerScreenState extends State<ScannerScreen> {
   MobileScannerController? _camera;
   StreamSubscription<FeedbackEvent>? _feedbackSub;
+  StreamSubscription<String>? _goneSub;
   ScanBook? _book;
   bool _paused = false;
   bool _flash = false;
@@ -80,8 +81,10 @@ class _ScannerScreenState extends State<ScannerScreen> {
   void _bindBook() {
     if (identical(_book, app.book)) return;
     _feedbackSub?.cancel();
+    _goneSub?.cancel();
     _book = app.book;
     _feedbackSub = _book?.feedback.listen(_onFeedback);
+    _goneSub = _book?.profileGone.listen(_onProfileGone);
     if (mounted) setState(() {});
   }
 
@@ -90,8 +93,15 @@ class _ScannerScreenState extends State<ScannerScreen> {
     app.removeListener(_bindBook);
     app.scannerVisible(false);
     _feedbackSub?.cancel();
+    _goneSub?.cancel();
     _camera?.dispose();
     super.dispose();
+  }
+
+  void _onProfileGone(String name) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(L.of(context).profileGoneNotice(name))));
   }
 
   void _onFeedback(FeedbackEvent e) {
@@ -212,7 +222,11 @@ class _ScannerScreenState extends State<ScannerScreen> {
                 Row(children: [
                   Icon(linkIcon(conn.status), size: 14),
                   const SizedBox(width: 4),
-                  Text(linkText(l, conn.status), style: Theme.of(context).textTheme.labelSmall),
+                  Flexible(
+                    child: Text('${linkText(l, conn.status)} · ${book.profile.name}',
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.labelSmall),
+                  ),
                 ]),
               ]),
             ),

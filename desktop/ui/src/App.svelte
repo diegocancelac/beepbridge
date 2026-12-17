@@ -5,11 +5,12 @@
   import { applyTheme } from "./lib/theme";
   import Checks from "./sections/Checks.svelte";
   import Phones from "./sections/Phones.svelte";
+  import Profiles from "./sections/Profiles.svelte";
   import About from "./sections/About.svelte";
   import Settings from "./sections/Settings.svelte";
   import Status from "./sections/Status.svelte";
 
-  type Section = "status" | "phones" | "settings" | "about";
+  type Section = "status" | "phones" | "profiles" | "settings" | "about";
 
   let snap = $state<Snapshot | null>(null);
   let info = $state<AppInfo>({ version: "", tray_available: true, site: "", repo: "" });
@@ -27,14 +28,16 @@
     void api.appInfo().then((i) => (info = i));
     const unlisten = api.onChanged(() => void refresh());
     const unlistenNav = api.onNavigate((s) => {
-      if (s === "status" || s === "phones" || s === "settings" || s === "about") section = s;
+      if (s === "status" || s === "phones" || s === "profiles" || s === "settings" || s === "about")
+        section = s;
     });
     // The pairing countdown and "last seen" need a periodic redraw.
     const timer = setInterval(() => {
       if (snap) snap = { ...snap };
     }, 1000);
     const hash = window.location.hash.slice(1);
-    if (hash === "phones" || hash === "settings" || hash === "about") section = hash;
+    if (hash === "phones" || hash === "profiles" || hash === "settings" || hash === "about")
+      section = hash;
     return () => {
       clearInterval(timer);
       void unlisten.then((f) => f());
@@ -42,7 +45,7 @@
     };
   });
 
-  const tabs: Section[] = ["status", "phones", "settings"];
+  const tabs: Section[] = ["status", "phones", "profiles", "settings"];
 </script>
 
 <div class="shell">
@@ -73,6 +76,8 @@
         <Status {snap} />
       {:else if section === "phones"}
         <Phones {snap} />
+      {:else if section === "profiles"}
+        <Profiles {snap} />
       {:else if section === "settings"}
         <Settings {snap} />
       {:else}
@@ -130,6 +135,6 @@
 
   main {
     padding: 1.25rem 1.5rem;
-    max-width: 900px;
+    max-width: 1000px;
   }
 </style>

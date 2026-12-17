@@ -16,7 +16,7 @@ use bb_core::msg::{
 };
 use bb_core::noise::PeerInfo;
 use bb_core::pair_uri::{self, PairUri};
-use bb_core::profile::ProfileSet;
+use bb_core::profile::{Profile, ProfileSet};
 use bb_core::rng::SharedRng;
 use bb_core::time::rfc3339_utc;
 use bb_inject::{BackendKind, Injector, Unavailable};
@@ -27,6 +27,7 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 use crate::conn::{self, ConnCtx, PairTicket};
 use crate::ledger::Ledger;
 use crate::net::{is_private, local_addresses};
+use crate::profiles::{ProfileError, Profiles};
 use crate::render;
 use crate::store::{self, Devices, Dirs, Settings};
 use crate::typist::{self, Clock, Job, Outcome, Typist, TypistEvent};
@@ -92,6 +93,13 @@ pub enum Command {
     PrepareInjector,
     /// Forget the Wayland permission; the next prepare shows the system dialog again.
     ResetInjectorPermission,
+    /// Creates (empty `id`) or replaces a profile; replies with its id.
+    SaveProfile(Box<Profile>, oneshot::Sender<Result<String, ProfileError>>),
+    DeleteProfile(String, oneshot::Sender<Result<(), ProfileError>>),
+    /// Imports a profile, a list of profiles or a profile set from JSON text.
+    ImportProfiles(String, oneshot::Sender<Result<usize, ProfileError>>),
+    /// "Test in 5 s": types `code` rendered with the profile once the delay is over.
+    TestProfile(String, String, oneshot::Sender<Result<(), ProfileError>>),
     /// The injector produced a new Wayland restore token (or cleared it).
     SetPortalToken(Option<String>),
     Shutdown(oneshot::Sender<()>),
@@ -161,6 +169,27 @@ pub struct Snapshot {
     pub uncertain: Vec<ScanView>,
     pub settings: Settings,
     pub warnings: Vec<String>,
+    pub profiles: ProfileSet,
+    pub profile_test: Option<ProfileTestView>,
+}
+
+/// State of the editor's "Test in 5 s".
+#[derive(Debug, Clone, Serialize)]
+pub struct ProfileTestView {
+    /// `waiting`, `typing`, `typed`, `failed` or `refused`.
+    pub state: &'static str,
+    pub reason: Option<Reason>,
+    /// When the test types (or typed), in ms since the epoch.
+    pub due: i64,
+}
+
+/// Seconds between pressing "Test" and the keystrokes, so the user can focus the target.
+pub const PROFILE_TEST_DELAY_MS: i64 = 5_000;
+const PROFILE_TEST_SHOWN_MS: i64 = 15_000;
+
+struct PendingTest {
+    due: i64,
+    rendered: render::Rendered,
 }
 
 /// Start-up configuration.
@@ -205,6 +234,34 @@ impl Handle {
         self.self_focused.store(focused, Ordering::SeqCst);
     }
 
+    async fn ask<T>(
+        &self,
+        make: impl FnOnce(oneshot::Sender<Result<T, ProfileError>>) -> Command,
+    ) -> Result<T, ProfileError> {
+        let (tx, rx) = oneshot::channel();
+        self.cmd
+            .send(make(tx))
+            .map_err(|_| ProfileError::Io("core stopped".into()))?;
+        rx.await
+            .map_err(|_| ProfileError::Io("core stopped".into()))?
+    }
+
+    pub async fn save_profile(&self, p: Profile) -> Result<String, ProfileError> {
+        self.ask(|tx| Command::SaveProfile(Box::new(p), tx)).await
+    }
+
+    pub async fn delete_profile(&self, id: String) -> Result<(), ProfileError> {
+        self.ask(|tx| Command::DeleteProfile(id, tx)).await
+    }
+
+    pub async fn import_profiles(&self, json: String) -> Result<usize, ProfileError> {
+        self.ask(|tx| Command::ImportProfiles(json, tx)).await
+    }
+
+    pub async fn test_profile(&self, id: String, code: String) -> Result<(), ProfileError> {
+        self.ask(|tx| Command::TestProfile(id, code, tx)).await
+    }
+
     pub async fn shutdown(&self) {
         let (tx, rx) = oneshot::channel();
         if self.cmd.send(Command::Shutdown(tx)).is_ok() {
@@ -238,7 +295,9 @@ struct Hub {
     dirs: Dirs,
     settings: Settings,
     devices: Devices,
-    profiles: ProfileSet,
+    profiles: Profiles,
+    pending_test: Option<PendingTest>,
+    profile_test: Option<ProfileTestView>,
     key: StaticKey,
     rng: SharedRng,
     ledger: Arc<Mutex<Ledger>>,
@@ -290,6 +349,7 @@ pub async fn start(cfg: Config) -> std::io::Result<Handle> {
     let mut settings: Settings = store::read_json(&cfg.dirs.settings())?;
     settings.clamp();
     let devices: Devices = store::read_json(&cfg.dirs.devices())?;
+    let profiles = Profiles::load(cfg.dirs.profiles())?;
     let key = store::load_or_create_identity(&cfg.dirs.identity(), &cfg.rng)?;
     let mut ledger = Ledger::open(&cfg.dirs.ledger()).map_err(std::io::Error::other)?;
     let recovered = ledger
@@ -326,7 +386,9 @@ pub async fn start(cfg: Config) -> std::io::Result<Handle> {
         dirs: cfg.dirs,
         settings,
         devices,
-        profiles: ProfileSet::default(),
+        profiles,
+        pending_test: None,
+        profile_test: None,
         key: key.clone(),
         rng: cfg.rng.clone(),
         ledger,
@@ -589,6 +651,30 @@ impl Hub {
                     self.update_mdns();
                 }
             }
+            Command::SaveProfile(p, reply) => {
+                let r = self.profiles.save(*p, &self.rng);
+                if r.is_ok() {
+                    self.push_profiles();
+                }
+                let _ = reply.send(r);
+            }
+            Command::DeleteProfile(id, reply) => {
+                let r = self.profiles.delete(&id);
+                if r.is_ok() {
+                    self.push_profiles();
+                }
+                let _ = reply.send(r);
+            }
+            Command::ImportProfiles(json, reply) => {
+                let r = self.profiles.import(&json, &self.rng);
+                if r.is_ok() {
+                    self.push_profiles();
+                }
+                let _ = reply.send(r);
+            }
+            Command::TestProfile(id, code, reply) => {
+                let _ = reply.send(self.start_profile_test(&id, &code));
+            }
             Command::PrepareInjector => self.typist.prepare(),
             Command::ResetInjectorPermission => self.typist.reset_permission(),
             Command::SetPortalToken(token) => {
@@ -673,10 +759,80 @@ impl Hub {
             uncertain,
             settings: self.settings.clone(),
             warnings: state.warnings,
+            profiles: self.profiles.set().clone(),
+            profile_test: self.profile_test.clone(),
+        }
+    }
+
+    fn profiles_msg(&self) -> PcMsg {
+        PcMsg::Profiles {
+            rev: self.profiles.rev(),
+            items: self.profiles.set().items.clone(),
+        }
+    }
+
+    /// Sends the full profile set to every phone that has said hello (SPEC §6.2).
+    fn push_profiles(&self) {
+        let msg = self.profiles_msg();
+        for sess in self.sessions.values().filter(|s| s.hello) {
+            let _ = sess.tx.send(ToConn::Send(msg.clone()));
+        }
+    }
+
+    fn start_profile_test(&mut self, id: &str, code: &str) -> Result<(), ProfileError> {
+        let profile = self.profiles.set().get(id).ok_or(ProfileError::NotFound)?;
+        let rendered = render::render_sample(profile, code)
+            .map_err(|r| ProfileError::CannotTest(r.as_str().into()))?;
+        if let Some(r) = self.typing_blocked() {
+            return Err(ProfileError::CannotTest(r.as_str().into()));
+        }
+        let due = (self.clock)() + PROFILE_TEST_DELAY_MS;
+        self.pending_test = Some(PendingTest { due, rendered });
+        self.profile_test = Some(ProfileTestView {
+            state: "waiting",
+            reason: None,
+            due,
+        });
+        Ok(())
+    }
+
+    /// Why the PC will not type right now, if it will not (paused or no injector).
+    fn typing_blocked(&self) -> Option<Reason> {
+        match (self.availability, self.paused) {
+            (Err(u), _) => Some(typist::unavailable_reason(u)),
+            (Ok(()), true) => Some(Reason::Paused),
+            _ => None,
         }
     }
 
     fn on_tick(&mut self) {
+        let now = (self.clock)();
+        let test_due = self.pending_test.as_ref().is_some_and(|t| now >= t.due);
+        if test_due && let Some(t) = self.pending_test.take() {
+            if let Some(reason) = self.typing_blocked() {
+                self.profile_test = Some(ProfileTestView {
+                    state: "refused",
+                    reason: Some(reason),
+                    due: now,
+                });
+            } else {
+                self.typist
+                    .type_test(t.rendered, self.settings.char_delay_ms);
+                self.profile_test = Some(ProfileTestView {
+                    state: "typing",
+                    reason: None,
+                    due: t.due,
+                });
+            }
+            self.changed();
+        }
+        if let Some(v) = &self.profile_test
+            && !matches!(v.state, "waiting" | "typing")
+            && now - v.due > PROFILE_TEST_SHOWN_MS
+        {
+            self.profile_test = None;
+            self.changed();
+        }
         if let Some(p) = &self.pairing
             && p.active_conn.is_none()
             && (self.clock)() >= p.expires_at
@@ -839,7 +995,7 @@ impl Hub {
                 name: self.settings.display_name(),
                 id: self.key.device_id().to_hex(),
                 state,
-                profiles_rev: self.profiles.rev,
+                profiles_rev: self.profiles.rev(),
             }),
         );
         let items = {
@@ -863,14 +1019,8 @@ impl Hub {
                 .collect()
         };
         self.send_to(&device, PcMsg::Sync { items });
-        if h.profiles_rev != self.profiles.rev {
-            self.send_to(
-                &device,
-                PcMsg::Profiles {
-                    rev: self.profiles.rev,
-                    items: self.profiles.items.clone(),
-                },
-            );
+        if h.profiles_rev != self.profiles.rev() {
+            self.send_to(&device, self.profiles_msg());
         }
         if let Some(s) = self.sessions.get_mut(&device) {
             s.hello = true;
@@ -930,7 +1080,7 @@ impl Hub {
             );
             return;
         }
-        let rendered = match render::render(&self.profiles, &scan) {
+        let rendered = match render::render(self.profiles.set(), &scan) {
             Ok(r) => r,
             Err(reason) => {
                 self.finish_without_typing(&device, seq, Status::Rejected, Some(reason));
@@ -1062,6 +1212,18 @@ impl Hub {
                     }
                 }
                 self.pump();
+            }
+            TypistEvent::TestDone(outcome) => {
+                let (state, reason) = match outcome {
+                    Outcome::Typed => ("typed", None),
+                    Outcome::Failed | Outcome::Uncertain => ("failed", None),
+                    Outcome::Refused(r) => ("refused", Some(r)),
+                };
+                self.profile_test = Some(ProfileTestView {
+                    state,
+                    reason,
+                    due: (self.clock)(),
+                });
             }
             TypistEvent::Done {
                 device,

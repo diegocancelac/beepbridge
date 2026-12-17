@@ -30,7 +30,8 @@ impl SharedRng {
         Self::new(TestRng::new(seed))
     }
 
-    pub(crate) fn fill(&self, dest: &mut [u8]) {
+    /// Fills `dest` with random bytes.
+    pub fn fill(&self, dest: &mut [u8]) {
         self.0
             .lock()
             .unwrap_or_else(|e| e.into_inner())

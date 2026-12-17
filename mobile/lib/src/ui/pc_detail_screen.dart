@@ -60,6 +60,31 @@ class _PcDetailScreenState extends State<PcDetailScreen> {
     if (mounted) Navigator.pop(context);
   }
 
+  /// The profiles the PC offers; the chosen one is used for new scans on this PC.
+  Widget _profiles(BuildContext context, L l, PcRecord pc) {
+    final book = widget.app.book;
+    return ListenableBuilder(
+      listenable: Listenable.merge([widget.app, ?book]),
+      builder: (context, _) {
+        final active = pc.effectiveProfile.id;
+        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(l.profileSection, style: Theme.of(context).textTheme.titleSmall),
+          Text(l.profileHelp, style: Theme.of(context).textTheme.bodySmall),
+          for (final p in pc.profiles)
+            ListTile(
+              key: ValueKey('profile-${p.id}'),
+              enabled: p.selectable,
+              selected: p.id == active,
+              leading: Icon(p.id == active ? Icons.radio_button_checked : Icons.radio_button_unchecked),
+              title: Text(p.name),
+              subtitle: p.selectable ? null : Text(l.profileNeedsFields),
+              onTap: p.selectable ? () => widget.app.selectProfile(pc, p.id) : null,
+            ),
+        ]);
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final l = L.of(context);
@@ -78,6 +103,8 @@ class _PcDetailScreenState extends State<PcDetailScreen> {
           child: Text(l.save),
         ),
         const SizedBox(height: 16),
+        _profiles(context, l, pc),
+        const Divider(),
         ListTile(
           leading: const Icon(Icons.fingerprint),
           title: Text(l.fingerprint),

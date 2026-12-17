@@ -162,6 +162,52 @@ pub fn render(profiles: &ProfileSet, scan: &Scan) -> Result<Rendered, Reason> {
     })
 }
 
+/// Renders `profile` for a sample code, exactly as a scan of that code would be.
+pub fn render_sample(profile: &Profile, code: &str) -> Result<Rendered, Reason> {
+    let set = ProfileSet {
+        rev: 0,
+        items: vec![profile.clone()],
+    };
+    let scan = Scan {
+        seq: 1,
+        code: code.to_owned(),
+        fmt: "sample".into(),
+        at: "1970-01-01T00:00:00Z".into(),
+        profile: profile.id.clone(),
+        fields: Default::default(),
+        release: None,
+    };
+    render(&set, &scan)
+}
+
+/// One step of a rendered scan, for the live preview in the profile editor.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
+pub enum PreviewStep {
+    Text(String),
+    /// A key with its modifiers, as `Ctrl+Enter`.
+    Key(String),
+    Delay(u32),
+}
+
+/// What `profile` would type for `code`: the same rendering as a real scan, shown as steps.
+/// The sample code is the only scan data involved; nothing is typed or stored.
+pub fn preview(profile: &Profile, code: &str) -> Result<Vec<PreviewStep>, Reason> {
+    let r = render_sample(profile, code)?;
+    Ok(r.actions
+        .into_iter()
+        .map(|a| match a {
+            Action::Text(t) => PreviewStep::Text(t),
+            Action::Key { key, mods } => {
+                let mut name: String = mods.iter().map(|m| format!("{}+", m.name())).collect();
+                name.push_str(&key.name());
+                PreviewStep::Key(name)
+            }
+            Action::Delay(ms) => PreviewStep::Delay(ms),
+        })
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -231,6 +277,39 @@ mod tests {
                 enter()
             ]
         );
+    }
+
+    #[test]
+    fn preview_shows_the_same_steps_a_scan_would_type() {
+        let mut p = Profile::builtin_default();
+        p.before = vec![Token::Text {
+            text: "LOT-".into(),
+        }];
+        p.after = vec![
+            Token::Key {
+                key: "Tab".into(),
+                mods: vec![],
+            },
+            Token::Delay { delay_ms: 200 },
+            Token::Key {
+                key: "Enter".into(),
+                mods: vec![
+                    bb_core::profile::Modifier::Ctrl,
+                    bb_core::profile::Modifier::Shift,
+                ],
+            },
+        ];
+        assert_eq!(
+            preview(&p, " 123 ").unwrap(),
+            vec![
+                PreviewStep::Text("LOT-123".into()),
+                PreviewStep::Key("Tab".into()),
+                PreviewStep::Delay(200),
+                PreviewStep::Key("Ctrl+Shift+Enter".into()),
+            ]
+        );
+        p.code.charset = Charset::Digits;
+        assert_eq!(preview(&p, "12a"), Err(Reason::Charset));
     }
 
     #[test]

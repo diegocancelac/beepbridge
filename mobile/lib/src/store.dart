@@ -13,7 +13,7 @@ class Store {
 
   final Database _db;
 
-  static const _version = 1;
+  static const _version = 2;
 
   static Future<Store> open({DatabaseFactory? factory, String? path}) async {
     final f = factory ?? databaseFactory;
@@ -22,6 +22,13 @@ class Store {
       dbPath,
       options: OpenDatabaseOptions(
         version: _version,
+        onUpgrade: (db, from, to) async {
+          // One `if` per schema version.
+          if (from < 2) {
+            await db.execute("ALTER TABLE pcs ADD COLUMN active_profile TEXT NOT NULL DEFAULT 'default'");
+            await db.execute("ALTER TABLE scans ADD COLUMN profile TEXT NOT NULL DEFAULT 'default'");
+          }
+        },
         onConfigure: (db) async {
           // A scan state must survive a crash right after it is written (SPEC §6.5).
           await db.rawQuery('PRAGMA journal_mode=WAL');
@@ -42,7 +49,8 @@ class Store {
               paired_at INTEGER NOT NULL,
               next_seq INTEGER NOT NULL,
               profiles_rev INTEGER NOT NULL,
-              profiles_json TEXT
+              profiles_json TEXT,
+              active_profile TEXT NOT NULL DEFAULT 'default'
             )''');
           await db.execute('''
             CREATE TABLE scans (
@@ -54,6 +62,7 @@ class Store {
               state TEXT NOT NULL,
               reason TEXT,
               updated_at INTEGER NOT NULL,
+              profile TEXT NOT NULL DEFAULT 'default',
               PRIMARY KEY (pc_id, seq)
             )''');
           await db.execute('CREATE INDEX scans_state ON scans (pc_id, state)');
@@ -90,11 +99,13 @@ class Store {
   /// the PC forgets this phone's ledger when it pairs again, so it can no longer say
   /// whether they were typed (SPEC §6.5).
   Future<void> savePc(PcRecord pc) => _db.transaction((t) async {
-        final known =
-            await t.query('pcs', columns: ['next_seq'], where: 'id = ?', whereArgs: [pc.id]);
+        final known = await t.query('pcs',
+            columns: ['next_seq', 'active_profile'], where: 'id = ?', whereArgs: [pc.id]);
         var nextSeq = pc.nextSeq;
+        var activeProfile = pc.activeProfile;
         if (known.isNotEmpty) {
           nextSeq = known.first['next_seq']! as int;
+          activeProfile = known.first['active_profile']! as String;
           await t.update(
             'scans',
             {
@@ -121,6 +132,7 @@ class Store {
             'next_seq': nextSeq,
             'profiles_rev': pc.profilesRev,
             'profiles_json': pc.profilesJson,
+            'active_profile': activeProfile,
           },
           conflictAlgorithm: ConflictAlgorithm.replace,
         );
@@ -137,6 +149,7 @@ class Store {
           'last_address': pc.lastAddress,
           'profiles_rev': pc.profilesRev,
           'profiles_json': pc.profilesJson,
+          'active_profile': pc.activeProfile,
         },
         where: 'id = ?',
         whereArgs: [pc.id],
@@ -161,6 +174,7 @@ class Store {
         nextSeq: r['next_seq']! as int,
         profilesRev: r['profiles_rev']! as int,
         profilesJson: r['profiles_json'] as String?,
+        activeProfile: r['active_profile']! as String,
       );
 
   // Scans --------------------------------------------------------------------------------
@@ -171,8 +185,9 @@ class Store {
     String pcId,
     String code,
     String format,
-    DateTime at,
-  ) =>
+    DateTime at, {
+    String profile = defaultProfileId,
+  }) =>
       _db.transaction((t) async {
         final rows = await t.query('pcs', columns: ['next_seq'], where: 'id = ?', whereArgs: [pcId]);
         if (rows.isEmpty) throw StateError('unknown PC');
@@ -184,6 +199,7 @@ class Store {
           format: format,
           capturedAt: at,
           state: ScanState.unsent,
+          profile: profile,
         );
         await t.insert('scans', _scanRow(s));
         await t.update('pcs', {'next_seq': seq + 1}, where: 'id = ?', whereArgs: [pcId]);
@@ -243,6 +259,7 @@ class Store {
         'state': s.state.name,
         'reason': s.reason,
         'updated_at': s.updatedAt.millisecondsSinceEpoch,
+        'profile': s.profile,
       };
 
   ScanRecord _scanFrom(Map<String, Object?> r) => ScanRecord(
@@ -254,5 +271,6 @@ class Store {
         state: ScanState.parse(r['state']! as String),
         reason: r['reason'] as String?,
         updatedAt: DateTime.fromMillisecondsSinceEpoch(r['updated_at']! as int),
+        profile: r['profile']! as String,
       );
 }

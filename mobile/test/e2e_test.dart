@@ -158,6 +158,93 @@ void main() {
     await store.close();
   }, skip: skip);
 
+  test('the profile chosen on the phone is the one the PC types with, live edits included', () async {
+    final me = ffi.generateIdentity();
+    final code = await pc.ask('pair');
+    final paired = await pairWithPc(
+      addresses: ['127.0.0.1'],
+      port: pc.port,
+      code: code,
+      secret: me.secret,
+      device: device,
+    );
+    final store = await Store.open(
+      factory: databaseFactoryFfi,
+      path: inMemoryDatabasePath,
+    );
+    await store.savePc(paired);
+    final book = ScanBook(store, paired);
+    await book.load();
+    final conn = Connection(
+      book: book,
+      store: store,
+      secret: me.secret,
+      device: device,
+    )..start();
+    await until(() => conn.status == LinkStatus.online);
+
+    // The PC defines a profile while the phone is connected; the phone gets it without reconnecting.
+    String inv(String prefix) => jsonEncode({
+      'id': 'inv',
+      'name': 'Inventory',
+      'before': [
+        {'text': prefix},
+        {'key': 'Tab'},
+      ],
+      'after': [
+        {'key': 'Enter'},
+      ],
+      'fields': [],
+      'code': {
+        'control': 'strip',
+        'charset': 'unicode',
+        'max_len': 512,
+        'trim': true,
+      },
+      'char_delay_ms': 0,
+      'scan_delay_ms': 0,
+    });
+    expect(await pc.ask('profile ${inv('LOT-')}'), 'inv');
+    await until(() => paired.profiles.any((p) => p.id == 'inv'));
+    expect(await book.selectProfile('inv'), isTrue);
+
+    final s = await book.capture('12345', 'qr');
+    expect(s.profile, 'inv');
+    await until(() => book.recent.first.state == ScanState.typed);
+    expect(await pc.typed(), 'LOT-<Tab>12345<Enter>');
+
+    // An edit on the PC changes the next scan.
+    expect(await pc.ask('profile ${inv('SKU-')}'), 'inv');
+    await until(() => paired.profilesJson!.contains('SKU-'));
+    await book.capture('67890', 'qr');
+    await until(
+      () =>
+          book.recent.first.state == ScanState.typed &&
+          book.recent.first.seq == s.seq + 1,
+    );
+    expect(await pc.typed(), 'LOT-<Tab>12345<Enter>SKU-<Tab>67890<Enter>');
+
+    // Deleting it on the PC: new scans go back to Default and the user is told.
+    final gone = <String>[];
+    final sub = book.profileGone.listen(gone.add);
+    expect(await pc.ask('delete-profile inv'), 'DELETED');
+    await until(() => gone.isNotEmpty);
+    await sub.cancel();
+    expect(gone, ['Inventory']);
+    expect(book.profile.id, 'default');
+    await book.capture('ABC', 'qr');
+    await until(
+      () =>
+          book.recent.first.state == ScanState.typed &&
+          book.recent.first.seq == s.seq + 2,
+    );
+    expect(await pc.typed(), endsWith('ABC<Enter>'));
+
+    conn.dispose();
+    book.dispose();
+    await store.close();
+  }, skip: skip);
+
   test('a wrong code never pairs', () async {
     final me = ffi.generateIdentity();
     final code = await pc.ask('pair');

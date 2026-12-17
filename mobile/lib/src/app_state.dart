@@ -76,6 +76,21 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
+  /// Picks the profile new scans use for [pc]. Returns `false` if it is not usable.
+  Future<bool> selectProfile(PcRecord pc, String id) async {
+    final b = book;
+    if (b != null && b.pc.id == pc.id) {
+      final ok = await b.selectProfile(id);
+      if (ok) notifyListeners();
+      return ok;
+    }
+    if (!pc.profiles.any((p) => p.id == id && p.selectable)) return false;
+    pc.activeProfile = id;
+    await store.updatePcInfo(pc);
+    notifyListeners();
+    return true;
+  }
+
   Future<void> renamePc(PcRecord pc, String localName) async {
     pc.localName = localName.trim().isEmpty ? null : localName.trim();
     await store.updatePcInfo(pc);

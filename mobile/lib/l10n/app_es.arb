@@ -115,5 +115,9 @@
   "reasonCrashed": "el PC se cerró de forma inesperada",
   "reasonPurged": "demasiado antiguo para comprobarlo",
   "reasonUnknown": "el PC nunca lo recibió",
-  "reasonOther": "otro motivo"
+  "reasonOther": "otro motivo",
+  "profileSection": "Perfil",
+  "profileHelp": "Lo que el PC escribe alrededor de cada código. Los perfiles se editan en el PC.",
+  "profileNeedsFields": "Usa campos, que esta versión de la app aún no puede rellenar",
+  "profileGoneNotice": "El PC ya no ofrece el perfil «{name}». Se usa Default."
 }

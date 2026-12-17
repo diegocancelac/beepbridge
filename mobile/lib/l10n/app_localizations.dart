@@ -789,6 +789,30 @@ abstract class L {
   /// In en, this message translates to:
   /// **'other reason'**
   String get reasonOther;
+
+  /// No description provided for @profileSection.
+  ///
+  /// In en, this message translates to:
+  /// **'Profile'**
+  String get profileSection;
+
+  /// No description provided for @profileHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'What the PC types around each code. Profiles are edited on the PC.'**
+  String get profileHelp;
+
+  /// No description provided for @profileNeedsFields.
+  ///
+  /// In en, this message translates to:
+  /// **'Uses fields, which this app version cannot fill in yet'**
+  String get profileNeedsFields;
+
+  /// No description provided for @profileGoneNotice.
+  ///
+  /// In en, this message translates to:
+  /// **'The PC no longer offers the profile “{name}”. Using Default.'**
+  String profileGoneNotice(String name);
 }
 
 class _LDelegate extends LocalizationsDelegate<L> {

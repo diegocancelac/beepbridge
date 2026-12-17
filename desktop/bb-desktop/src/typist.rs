@@ -64,10 +64,14 @@ pub enum TypistEvent {
         target: Option<String>,
     },
     Availability(Result<(), Unavailable>),
+    /// Result of a profile test typed from the editor (no ledger entry involved).
+    TestDone(Outcome),
 }
 
 enum Cmd {
     Type(Box<Job>),
+    /// "Test in 5 s" of the profile editor: same safety checks, no ledger.
+    Test(Box<Rendered>, u32),
     Prepare,
     ResetPermission,
     Stop,
@@ -132,6 +136,16 @@ impl Typist {
                                 }
                             }
                         }
+                        Cmd::Test(rendered, char_delay) => {
+                            let outcome = run_test(
+                                &mut *injector,
+                                &self_focused,
+                                &rendered,
+                                char_delay,
+                                &events,
+                            );
+                            let _ = events.send(TypistEvent::TestDone(outcome));
+                        }
                         Cmd::Stop => break,
                     }
                 }
@@ -145,6 +159,11 @@ impl Typist {
 
     pub fn type_scan(&self, job: Job) {
         let _ = self.tx.send(Cmd::Type(Box::new(job)));
+    }
+
+    /// Types a profile test. Refused like any scan when typing is unsafe.
+    pub fn type_test(&self, rendered: Rendered, char_delay_ms: u32) {
+        let _ = self.tx.send(Cmd::Test(Box::new(rendered), char_delay_ms));
     }
 
     pub fn prepare(&self) {
@@ -165,6 +184,53 @@ impl Drop for Typist {
     }
 }
 
+/// The safety checks of SPEC P6, in order. `Ok` carries the focused window title (not on
+/// Wayland); `Err` is the reason to refuse, and nothing was injected.
+fn preflight(
+    inj: &mut dyn Injector,
+    self_focused: &AtomicBool,
+    events: &UnboundedSender<TypistEvent>,
+) -> Result<Option<String>, Reason> {
+    if let Err(u) = inj.ready() {
+        let _ = events.send(TypistEvent::Availability(Err(u)));
+        return Err(unavailable_reason(u));
+    }
+    if inj.screen_locked() {
+        return Err(Reason::ScreenLocked);
+    }
+    if self_focused.load(Ordering::SeqCst) || inj.foreground_is_self() {
+        return Err(Reason::SelfFocused);
+    }
+    let start = Instant::now();
+    while inj.modifiers_held() {
+        if start.elapsed() >= MODIFIER_WAIT {
+            return Err(Reason::ModifiersHeld);
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    Ok(inj.focused_title())
+}
+
+fn run_test(
+    inj: &mut dyn Injector,
+    self_focused: &AtomicBool,
+    rendered: &Rendered,
+    char_delay_ms: u32,
+    events: &UnboundedSender<TypistEvent>,
+) -> Outcome {
+    if let Err(reason) = preflight(inj, self_focused, events) {
+        return Outcome::Refused(reason);
+    }
+    let char_delay = char_delay_ms.max(rendered.char_delay_ms);
+    match catch_unwind(AssertUnwindSafe(|| {
+        inj.type_actions(&rendered.actions, char_delay)
+    })) {
+        Ok(Ok(())) => Outcome::Typed,
+        Ok(Err(_)) => Outcome::Failed,
+        Err(_) => Outcome::Uncertain,
+    }
+}
+
 fn run(
     inj: &mut dyn Injector,
     ledger: &Mutex<Ledger>,
@@ -173,24 +239,10 @@ fn run(
     clock: &Clock,
     events: &UnboundedSender<TypistEvent>,
 ) -> (Outcome, Option<String>) {
-    if let Err(u) = inj.ready() {
-        let _ = events.send(TypistEvent::Availability(Err(u)));
-        return (Outcome::Refused(unavailable_reason(u)), None);
-    }
-    if inj.screen_locked() {
-        return (Outcome::Refused(Reason::ScreenLocked), None);
-    }
-    if self_focused.load(Ordering::SeqCst) || inj.foreground_is_self() {
-        return (Outcome::Refused(Reason::SelfFocused), None);
-    }
-    let start = Instant::now();
-    while inj.modifiers_held() {
-        if start.elapsed() >= MODIFIER_WAIT {
-            return (Outcome::Refused(Reason::ModifiersHeld), None);
-        }
-        thread::sleep(Duration::from_millis(50));
-    }
-    let target = inj.focused_title();
+    let target = match preflight(inj, self_focused, events) {
+        Ok(t) => t,
+        Err(reason) => return (Outcome::Refused(reason), None),
+    };
 
     // Durable `typing` before the first keystroke. If it cannot be written, do not type.
     {
