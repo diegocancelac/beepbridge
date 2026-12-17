@@ -7,6 +7,7 @@
 
 mod commands;
 mod i18n;
+mod links;
 mod logs;
 mod tray;
 
@@ -176,6 +177,7 @@ fn main() {
             commands::save_settings,
             commands::prepare_injector,
             commands::reset_portal_permission,
+            commands::open_link,
         ])
         .build(tauri::generate_context!());
 

@@ -83,6 +83,8 @@ export interface Snapshot {
 export interface AppInfo {
   version: string;
   tray_available: boolean;
+  site: string;
+  repo: string;
 }
 
 export const api = {
@@ -96,6 +98,7 @@ export const api = {
   saveSettings: (settings: Settings) => invoke<void>("save_settings", { settings }),
   prepareInjector: () => invoke<void>("prepare_injector"),
   resetPortalPermission: () => invoke<void>("reset_portal_permission"),
+  openLink: (target: "site" | "repo") => invoke<void>("open_link", { target }),
   onChanged: (f: () => void): Promise<UnlistenFn> => listen("bb://changed", () => f()),
   onNavigate: (f: (section: string) => void): Promise<UnlistenFn> =>
     listen<string>("bb://navigate", (e) => f(e.payload)),

@@ -3,6 +3,7 @@
   "nav.status": "Status",
   "nav.phones": "Phones",
   "nav.settings": "Settings",
+  "nav.about": "About",
 
   "tray.idle": "No phones connected",
   "tray.connected": "{n} phone(s) connected",
@@ -91,8 +92,6 @@
   "settings.linux_backend_help": "Takes effect after restarting BeepBridge. X11 is never used inside a Wayland session.",
   "settings.reset_wayland": "Reset Wayland permission",
   "settings.saved": "Saved",
-  "settings.about": "About",
-  "settings.about_text": "BeepBridge {version}. Free software under the GPL-3.0 with additional permissions. No accounts, no cloud, no telemetry.",
 
   "check.wayland.title": "Allow BeepBridge to type",
   "check.wayland.text": "On Wayland the system asks once for permission to control the keyboard. Choose Allow and keep \"Remember\" on, so it is not asked again.",
@@ -127,5 +126,17 @@
   "scan.failed": "Failed",
   "scan.uncertain": "Uncertain",
   "scan.cancelled": "Cancelled",
+
+  "about.version": "Version {version}",
+  "about.license": "GPL-3.0",
+  "about.created_by": "Created by",
+  "about.source": "Source code",
+  "about.third_party": "Third-party licenses",
+  "about.third_party_help": "Open-source components included in this app, with their licence texts.",
+  "about.third_party_rust": "Rust libraries",
+  "about.third_party_frontend": "Interface libraries",
+  "about.and_more": "{names} and {n} more",
+  "about.loading": "Loading…",
+  "about.load_failed": "The licence list could not be loaded.",
   "scan.unknown": "Unknown"
 }

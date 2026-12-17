@@ -3,6 +3,7 @@
   "nav.status": "Estado",
   "nav.phones": "Móviles",
   "nav.settings": "Ajustes",
+  "nav.about": "Acerca de",
 
   "tray.idle": "Ningún móvil conectado",
   "tray.connected": "{n} móvil(es) conectado(s)",
@@ -91,8 +92,6 @@
   "settings.linux_backend_help": "Se aplica al reiniciar BeepBridge. X11 nunca se usa dentro de una sesión Wayland.",
   "settings.reset_wayland": "Restablecer el permiso de Wayland",
   "settings.saved": "Guardado",
-  "settings.about": "Acerca de",
-  "settings.about_text": "BeepBridge {version}. Software libre bajo la GPL-3.0 con permisos adicionales. Sin cuentas, sin nube, sin telemetría.",
 
   "check.wayland.title": "Permite que BeepBridge teclee",
   "check.wayland.text": "En Wayland el sistema pide una vez permiso para controlar el teclado. Elige Permitir y deja activado «Recordar» para que no vuelva a preguntar.",
@@ -127,5 +126,17 @@
   "scan.failed": "Falló",
   "scan.uncertain": "Incierto",
   "scan.cancelled": "Cancelado",
+
+  "about.version": "Versión {version}",
+  "about.license": "GPL-3.0",
+  "about.created_by": "Creado por",
+  "about.source": "Código fuente",
+  "about.third_party": "Licencias de terceros",
+  "about.third_party_help": "Componentes de código abierto incluidos en esta aplicación, con el texto de sus licencias.",
+  "about.third_party_rust": "Bibliotecas de Rust",
+  "about.third_party_frontend": "Bibliotecas de la interfaz",
+  "about.and_more": "{names} y {n} más",
+  "about.loading": "Cargando…",
+  "about.load_failed": "No se pudo cargar la lista de licencias.",
   "scan.unknown": "Desconocido"
 }

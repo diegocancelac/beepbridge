@@ -5,13 +5,14 @@
   import { applyTheme } from "./lib/theme";
   import Checks from "./sections/Checks.svelte";
   import Phones from "./sections/Phones.svelte";
+  import About from "./sections/About.svelte";
   import Settings from "./sections/Settings.svelte";
   import Status from "./sections/Status.svelte";
 
-  type Section = "status" | "phones" | "settings";
+  type Section = "status" | "phones" | "settings" | "about";
 
   let snap = $state<Snapshot | null>(null);
-  let info = $state<AppInfo>({ version: "", tray_available: true });
+  let info = $state<AppInfo>({ version: "", tray_available: true, site: "", repo: "" });
   let section = $state<Section>("status");
 
   async function refresh(): Promise<void> {
@@ -26,14 +27,14 @@
     void api.appInfo().then((i) => (info = i));
     const unlisten = api.onChanged(() => void refresh());
     const unlistenNav = api.onNavigate((s) => {
-      if (s === "status" || s === "phones" || s === "settings") section = s;
+      if (s === "status" || s === "phones" || s === "settings" || s === "about") section = s;
     });
     // The pairing countdown and "last seen" need a periodic redraw.
     const timer = setInterval(() => {
       if (snap) snap = { ...snap };
     }, 1000);
     const hash = window.location.hash.slice(1);
-    if (hash === "phones" || hash === "settings") section = hash;
+    if (hash === "phones" || hash === "settings" || hash === "about") section = hash;
     return () => {
       clearInterval(timer);
       void unlisten.then((f) => f());
@@ -56,6 +57,14 @@
         {t(`nav.${tab}`)}
       </button>
     {/each}
+    <button
+      class="about-link"
+      class:active={section === "about"}
+      aria-current={section === "about" ? "page" : undefined}
+      onclick={() => (section = "about")}
+    >
+      {t("nav.about")}
+    </button>
   </nav>
   <main>
     {#if snap}
@@ -64,8 +73,10 @@
         <Status {snap} />
       {:else if section === "phones"}
         <Phones {snap} />
+      {:else if section === "settings"}
+        <Settings {snap} />
       {:else}
-        <Settings {snap} {info} />
+        <About {info} />
       {/if}
     {/if}
   </main>
@@ -104,6 +115,17 @@
     background: var(--surface-2);
     font-weight: 600;
     box-shadow: inset 3px 0 0 var(--accent);
+  }
+
+  /* A discreet entry at the bottom of the navigation. */
+  nav .about-link {
+    margin-top: auto;
+    font-size: 0.85rem;
+    color: var(--muted);
+  }
+
+  nav .about-link.active {
+    color: var(--text);
   }
 
   main {

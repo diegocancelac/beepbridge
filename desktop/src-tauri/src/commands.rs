@@ -14,6 +14,8 @@ type Res<T> = Result<T, String>;
 pub struct AppInfo {
     version: &'static str,
     tray_available: bool,
+    site: &'static str,
+    repo: &'static str,
 }
 
 #[tauri::command]
@@ -30,7 +32,15 @@ pub fn app_info(state: State<'_, AppState>) -> AppInfo {
     AppInfo {
         version: env!("CARGO_PKG_VERSION"),
         tray_available: state.tray_available,
+        site: crate::links::SITE,
+        repo: crate::links::REPO,
     }
+}
+
+/// Opens one of the About screen links ("site" or "repo") in the system browser.
+#[tauri::command]
+pub fn open_link(target: String) -> Res<()> {
+    crate::links::open(&target)
 }
 
 #[tauri::command]

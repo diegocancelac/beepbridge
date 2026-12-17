@@ -12,5 +12,7 @@ export default defineConfig({
     emptyOutDir: true,
     target: "es2022",
     sourcemap: false,
+    // The licence texts are one lazy chunk, loaded only when the About list is opened.
+    chunkSizeWarningLimit: 1000,
   },
 });

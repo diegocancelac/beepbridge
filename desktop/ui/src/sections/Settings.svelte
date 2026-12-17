@@ -1,9 +1,9 @@
 <script lang="ts">
   import { untrack } from "svelte";
-  import { api, type AppInfo, type Settings, type Snapshot } from "../lib/api";
+  import { api, type Settings, type Snapshot } from "../lib/api";
   import { t } from "../lib/i18n.svelte";
 
-  let { snap, info }: { snap: Snapshot; info: AppInfo } = $props();
+  let { snap }: { snap: Snapshot } = $props();
   // Edited copy; the live snapshot keeps refreshing underneath while the form is open.
   let draft = $state<Settings>(untrack(() => structuredClone($state.snapshot(snap.settings))));
   let saved = $state(false);
@@ -92,14 +92,3 @@
     {#if saved}<span role="status">✓ {t("settings.saved")}</span>{/if}
   </div>
 </form>
-
-<section class="card about">
-  <h2>{t("settings.about")}</h2>
-  <p class="muted">{t("settings.about_text", { version: info.version })}</p>
-</section>
-
-<style>
-  .about {
-    margin-top: 1rem;
-  }
-</style>
