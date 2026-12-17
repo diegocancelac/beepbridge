@@ -50,6 +50,25 @@ pub fn show_window(app: &tauri::AppHandle, section: Option<&str>) {
     }
 }
 
+/// What closing the window does.
+///
+/// With a tray the webview is destroyed (SPEC P10): the tray, server and injector live in
+/// Rust, and "Open" (or starting the app again) builds a new window. Without a tray the
+/// window is the only way back into the app, so it is kept and minimised instead.
+#[derive(Debug, PartialEq, Eq)]
+enum CloseAction {
+    Destroy,
+    KeepMinimised,
+}
+
+fn close_action(tray_available: bool) -> CloseAction {
+    if tray_available {
+        CloseAction::Destroy
+    } else {
+        CloseAction::KeepMinimised
+    }
+}
+
 /// Whether the desktop shows tray icons. GNOME needs the AppIndicator extension, which
 /// registers `org.kde.StatusNotifierWatcher` on the session bus.
 fn tray_available() -> bool {
@@ -114,16 +133,20 @@ fn main() {
                 mdns: None,
                 clock: None,
             }))?;
-            let tray_available = tray_available();
+            // The tray counts as available only when the desktop shows tray icons *and* the
+            // icon was really created: closing the window relies on it.
+            let tray = match tray::Tray::build(app.handle()) {
+                Ok(t) => Some(t),
+                Err(e) => {
+                    tracing::warn!("tray not available: {e}");
+                    None
+                }
+            };
             app.manage(AppState {
                 handle: handle.clone(),
-                tray_available,
-                tray: Mutex::new(None),
+                tray_available: tray.is_some() && tray_available(),
+                tray: Mutex::new(tray),
             });
-            match tray::Tray::build(app.handle()) {
-                Ok(t) => *app.state::<AppState>().tray.lock().unwrap() = Some(t),
-                Err(e) => tracing::warn!("tray not available: {e}"),
-            }
 
             // Forward new Wayland restore tokens to the core, which owns settings.json.
             let h = handle.clone();
@@ -157,10 +180,11 @@ fn main() {
             let state = window.state::<AppState>();
             match event {
                 WindowEvent::Focused(f) => state.handle.set_self_focused(*f),
-                WindowEvent::CloseRequested { api, .. } if !state.tray_available => {
-                    // Without a tray the window is the only way back: keep it.
-                    api.prevent_close();
-                    let _ = window.minimize();
+                WindowEvent::CloseRequested { api, .. } => {
+                    if close_action(state.tray_available) == CloseAction::KeepMinimised {
+                        api.prevent_close();
+                        let _ = window.minimize();
+                    }
                 }
                 WindowEvent::Destroyed => state.handle.set_self_focused(false),
                 _ => {}
@@ -201,4 +225,15 @@ fn main() {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn closing_destroys_the_window_only_when_a_tray_can_bring_it_back() {
+        assert_eq!(close_action(true), CloseAction::Destroy);
+        assert_eq!(close_action(false), CloseAction::KeepMinimised);
+    }
 }
