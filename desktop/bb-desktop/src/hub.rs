@@ -1014,6 +1014,12 @@ impl Hub {
                     })));
                     return;
                 }
+                // The phone that asked for a countdown is being replaced: the new session does
+                // not know about it and could not cancel it. Same as a dropped connection, and
+                // done first so the answers go to the old session, not before the new welcome.
+                if self.sessions.contains_key(&device) {
+                    self.cancel_releases(Some(&device), Reason::ReleaseCancelled);
+                }
                 if let Some(old) = self.sessions.insert(
                     device,
                     Session {

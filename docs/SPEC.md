@@ -483,8 +483,17 @@ Wayland gives no focused-window information; there, the countdown is the only gu
 - Each phone has its own session and its own seq space.
 - The PC has one global FIFO. A scan's full keystroke sequence is typed atomically:
   scans from different phones never interleave.
-- Per-phone order is preserved. Queue limit: 200 scans (then `deferred/queue_full`).
-- The desktop window shows which phone sent each typed scan.
+- Per-phone order is preserved. Queue limit: 200 scans for all phones together, counting
+  the scans of releases still counting down (then `deferred/queue_full`).
+- Seq spaces and release IDs belong to a phone: two phones may use the same `seq` or the
+  same release ID without any effect on each other. Each phone's release has its own
+  countdown; blocks enter the FIFO in the order the countdowns end. Live scans of other
+  phones are never held by someone else's countdown.
+- Cancelling, a focus change, a drop, a replaced session (the same phone connecting again
+  before the old connection died) or revoking a phone affects only that phone's scans. The
+  last two hand back or drop its countdown: a newer session does not know about it.
+- The desktop window shows which phone sent each scan and, in the banner of each countdown,
+  which phone it belongs to; the tray says how many phones are connected.
 
 ## 7. Input injection (PC)
 

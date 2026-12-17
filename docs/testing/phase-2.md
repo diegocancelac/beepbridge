@@ -132,6 +132,28 @@ at the title shown in both countdowns)
    a new scan with the countdown. Press *Mark as typed* on another: it just disappears.
 9. Set the grace window to 0 in Settings and repeat step 1: now the scans are backlog.
 
+## B5 — Several phones
+
+Needs the PC app, the Android app and a second phone: the command-line phone
+(`fake_phone`, see B3) on Linux, or a second Android device. Rename both phones in the
+*Phones* section (e.g. "Alpha" and "Beta") so they can be told apart.
+
+**Linux (Wayland) + Android** and **Windows + Android**
+
+1. Scan in burst mode on the phone while `fake_phone scan 111 222 333` runs over and over
+   from the second one. Every code is typed whole, never mixed with another, and each
+   phone's codes keep their order. The *Status* table names the phone of every row.
+2. From the second phone run `fake_phone release a b c`; while it counts down, scan live on
+   the Android phone: the live scans are typed at once, the block follows after the
+   countdown. The banner in the window says "Beta" (the second phone's name) and the tray
+   shows "2 phone(s) connected".
+3. Send a release from the Android phone too, at the same time as the second phone's:
+   two banners, each with its own Cancel; cancelling one leaves the other counting.
+4. Revoke the second phone in *Phones* while its countdown runs: nothing of it is typed
+   and the Android phone is unaffected.
+5. With the Android app on a countdown, turn its Wi-Fi off and on quickly: the countdown
+   disappears from the PC, and the scans return to the phone's list.
+
 ## Pending
 
 - **iOS**: not tested in phase 2. Scanner behaviour (aim window corner coordinates) and the
