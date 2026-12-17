@@ -316,8 +316,24 @@ class LEs extends L {
   String get about => 'Acerca de';
 
   @override
-  String get aboutText =>
-      'Software libre bajo la GPL-3.0 con permisos adicionales. Sin cuentas, sin nube, sin telemetría.';
+  String aboutVersion(String version) {
+    return 'Versión $version';
+  }
+
+  @override
+  String get aboutLicense => 'GPL-3.0';
+
+  @override
+  String get aboutCreatedBy => 'Creado por diegocancela.cc';
+
+  @override
+  String get aboutSource => 'Código fuente';
+
+  @override
+  String get aboutThirdParty => 'Licencias de terceros';
+
+  @override
+  String get linkOpenFailed => 'No se pudo abrir el enlace.';
 
   @override
   String get licenses => 'Licencias';

@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/app_localizations.dart';
 import '../app_state.dart';
+import 'about_screen.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key, required this.app});
@@ -80,12 +81,12 @@ class SettingsScreen extends StatelessWidget {
             },
           ),
           const Divider(),
-          AboutListTile(
-            icon: const Icon(Icons.info_outline),
-            applicationName: l.appTitle,
-            applicationVersion: appVersion,
-            applicationLegalese: l.aboutText,
-            child: Text(l.about),
+          ListTile(
+            leading: const Icon(Icons.info_outline),
+            title: Text(l.about),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.of(context)
+                .push(MaterialPageRoute<void>(builder: (_) => const AboutScreen())),
           ),
         ]),
       ),

@@ -314,8 +314,24 @@ class LEn extends L {
   String get about => 'About';
 
   @override
-  String get aboutText =>
-      'Free software under the GPL-3.0 with additional permissions. No accounts, no cloud, no telemetry.';
+  String aboutVersion(String version) {
+    return 'Version $version';
+  }
+
+  @override
+  String get aboutLicense => 'GPL-3.0';
+
+  @override
+  String get aboutCreatedBy => 'Created by diegocancela.cc';
+
+  @override
+  String get aboutSource => 'Source code';
+
+  @override
+  String get aboutThirdParty => 'Third-party licenses';
+
+  @override
+  String get linkOpenFailed => 'Could not open the link.';
 
   @override
   String get licenses => 'Licenses';

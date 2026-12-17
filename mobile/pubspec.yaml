@@ -26,6 +26,7 @@ dependencies:
   nsd: ^5.0.1
   intl: ^0.20.3
   path: ^1.9.1
+  url_launcher: ^6.3.3
 
 dev_dependencies:
   flutter_test:
@@ -39,6 +40,7 @@ flutter:
   generate: true
   assets:
     - assets/sounds/
+    - assets/licenses/
 
 # Icons are generated from the single logo, never drawn: dart run flutter_launcher_icons
 flutter_launcher_icons:

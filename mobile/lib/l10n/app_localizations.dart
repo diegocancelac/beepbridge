@@ -628,11 +628,41 @@ abstract class L {
   /// **'About'**
   String get about;
 
-  /// No description provided for @aboutText.
+  /// No description provided for @aboutVersion.
   ///
   /// In en, this message translates to:
-  /// **'Free software under the GPL-3.0 with additional permissions. No accounts, no cloud, no telemetry.'**
-  String get aboutText;
+  /// **'Version {version}'**
+  String aboutVersion(String version);
+
+  /// No description provided for @aboutLicense.
+  ///
+  /// In en, this message translates to:
+  /// **'GPL-3.0'**
+  String get aboutLicense;
+
+  /// No description provided for @aboutCreatedBy.
+  ///
+  /// In en, this message translates to:
+  /// **'Created by diegocancela.cc'**
+  String get aboutCreatedBy;
+
+  /// No description provided for @aboutSource.
+  ///
+  /// In en, this message translates to:
+  /// **'Source code'**
+  String get aboutSource;
+
+  /// No description provided for @aboutThirdParty.
+  ///
+  /// In en, this message translates to:
+  /// **'Third-party licenses'**
+  String get aboutThirdParty;
+
+  /// No description provided for @linkOpenFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not open the link.'**
+  String get linkOpenFailed;
 
   /// No description provided for @licenses.
   ///

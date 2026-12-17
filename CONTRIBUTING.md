@@ -32,7 +32,8 @@ Priorities, in order: reliability, lightness, features.
 ## Dependencies
 
 Every new dependency must be justified (what it saves us, its size, its maintenance)
-and use one of these licences: MIT, BSD, Apache-2.0, ISC, Zlib, MPL-2.0. No third-party
+and use one of these licences: MIT, BSD, Apache-2.0, ISC, Zlib, MPL-2.0 (plus
+Unicode-3.0 for Unicode data tables; see SPEC §18). No third-party
 GPL, LGPL or AGPL code in the mobile app. Crypto crates are pinned exactly; upgrading one
 means reading its changelog and diff, keeping the pairing test vectors passing and
 updating SPEC §5.8 in the same pull request.
@@ -56,6 +57,7 @@ Phone app dependencies and why:
 | `nsd` | Find a paired PC by mDNS when its address changed. |
 | `intl`, `flutter_localizations` | Spanish and English. |
 | `path` | Database path. |
+| `url_launcher` | Opens the author and source links of the About screen in the system browser (BSD-3-Clause, Flutter team). |
 
 ## Checks
 

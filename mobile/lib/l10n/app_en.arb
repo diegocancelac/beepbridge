@@ -179,7 +179,19 @@
   "keepScreenOn": "Keep the screen on while scanning",
   "phoneName": "Phone name shown on the PC",
   "about": "About",
-  "aboutText": "Free software under the GPL-3.0 with additional permissions. No accounts, no cloud, no telemetry.",
+  "aboutVersion": "Version {version}",
+  "@aboutVersion": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "aboutLicense": "GPL-3.0",
+  "aboutCreatedBy": "Created by diegocancela.cc",
+  "aboutSource": "Source code",
+  "aboutThirdParty": "Third-party licenses",
+  "linkOpenFailed": "Could not open the link.",
   "licenses": "Licenses",
   "reasonOffline": "not connected",
   "reasonBacklog": "unsent scans waiting",
