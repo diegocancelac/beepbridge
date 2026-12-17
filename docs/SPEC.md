@@ -531,13 +531,24 @@ PC**.
 ### 9.1 Scanning
 
 - Modes: **single** (one scan, show result, camera pauses) and **burst** (continuous).
+  The scanner opens in the mode chosen in Settings and a button in the top bar switches
+  it for the session; the mode is written on the camera view, not only shown by an icon.
+  In both modes the camera reports every frame and the app decides what is a new scan.
 - **Aim window**: only codes whose bounding box centre is inside the central rectangle
-  are accepted; if several qualify, the one closest to the centre wins.
+  are accepted; if several qualify, the one closest to the centre wins (a code without
+  corner data, on a platform that gives none, cannot be judged and is accepted). Corners
+  are mapped to the preview the way `BoxFit.cover` shows the image.
 - **Duplicate guard** (setting): `after-leaving-frame` (default: the same value is
   accepted again only after it has been out of frame for ≥ 1 s), `never-in-batch`, or
-  `cooldown` (N seconds).
+  `cooldown` (N seconds, counted from the accepted scan). Only the code that won the
+  aim window is judged. Modes where a refusal is not just the label staying in view
+  (`never-in-batch`, `cooldown`) tell the user "Already scanned", at most every 3 s.
+- A **batch** is, until phase 3, only a number per PC: every scan records the batch it was
+  captured in, "New batch" in the scanner menu starts the next one, and `never-in-batch`
+  looks at the scans of the current batch (discarded ones do not count).
 - Enabled formats are configurable (default: QR, EAN-13, EAN-8, UPC-A, UPC-E, Code 128,
-  Code 39, ITF, DataMatrix). Fewer formats mean fewer misreads.
+  Code 39, ITF, DataMatrix; Code 93, Codabar, PDF417 and Aztec can be switched on). Fewer
+  formats mean fewer misreads; at least one stays enabled.
 - Binary-only codes (no text value) are rejected with a message.
 - Feedback (§9.2) tells apart a scan that was typed, one left pending, and one that
   failed.
