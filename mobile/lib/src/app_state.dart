@@ -16,13 +16,18 @@ import 'store.dart';
 /// Version shown to PCs; kept in step with pubspec.yaml and the Cargo workspace.
 const appVersion = '0.1.0';
 
+/// Builds the live connection of a PC. Tests replace it to run without a network.
+typedef ConnectionFactory = Connection Function(ScanBook book);
+
 class AppState extends ChangeNotifier with WidgetsBindingObserver {
-  AppState(this.store, this.settings, this.identity) : player = FeedbackPlayer(settings);
+  AppState(this.store, this.settings, this.identity, {this.connectionFactory})
+      : player = FeedbackPlayer(settings);
 
   final Store store;
   final Settings settings;
   final ffi.Identity identity;
   final FeedbackPlayer player;
+  final ConnectionFactory? connectionFactory;
 
   List<PcRecord> pcs = [];
   ScanBook? book;
@@ -52,16 +57,18 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> addPc(PcRecord pc) async {
     await store.savePc(pc);
     pcs = await store.pcs();
-    await activate(pc.id);
+    // Even when it is the active PC: its key, address and scans changed.
+    await activate(pc.id, reload: true);
   }
 
-  Future<void> activate(String id) async {
-    if (book?.pc.id == id) return;
+  Future<void> activate(String id, {bool reload = false}) async {
+    if (!reload && book?.pc.id == id) return;
     _disposeActive();
     final pc = pcs.firstWhere((p) => p.id == id);
     final b = ScanBook(store, pc);
     await b.load();
-    final c = Connection(book: b, store: store, secret: identity.secret, device: device);
+    final c = connectionFactory?.call(b) ??
+        Connection(book: b, store: store, secret: identity.secret, device: device);
     book = b;
     connection = c;
     await settings.set('active_pc', id);

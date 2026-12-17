@@ -85,24 +85,46 @@ class Store {
     return rows.map(_pcFrom).toList();
   }
 
-  Future<void> savePc(PcRecord pc) => _db.insert(
-        'pcs',
-        {
-          'id': pc.id,
-          'name': pc.name,
-          'local_name': pc.localName,
-          'public_key': pc.publicKey,
-          'fingerprint': pc.fingerprint,
-          'addresses': jsonEncode(pc.addresses),
-          'port': pc.port,
-          'last_address': pc.lastAddress,
-          'paired_at': pc.pairedAt.millisecondsSinceEpoch,
-          'next_seq': pc.nextSeq,
-          'profiles_rev': pc.profilesRev,
-          'profiles_json': pc.profilesJson,
-        },
-        conflictAlgorithm: ConflictAlgorithm.replace,
-      );
+  /// Stores a PC after pairing. Pairing a PC that is already known keeps its `next_seq`
+  /// (the scans table is keyed by it) and turns sent-unconfirmed scans into `uncertain`:
+  /// the PC forgets this phone's ledger when it pairs again, so it can no longer say
+  /// whether they were typed (SPEC §6.5).
+  Future<void> savePc(PcRecord pc) => _db.transaction((t) async {
+        final known =
+            await t.query('pcs', columns: ['next_seq'], where: 'id = ?', whereArgs: [pc.id]);
+        var nextSeq = pc.nextSeq;
+        if (known.isNotEmpty) {
+          nextSeq = known.first['next_seq']! as int;
+          await t.update(
+            'scans',
+            {
+              'state': ScanState.uncertain.name,
+              'reason': 'purged',
+              'updated_at': DateTime.now().millisecondsSinceEpoch,
+            },
+            where: "pc_id = ? AND state IN ('sent', 'queued')",
+            whereArgs: [pc.id],
+          );
+        }
+        await t.insert(
+          'pcs',
+          {
+            'id': pc.id,
+            'name': pc.name,
+            'local_name': pc.localName,
+            'public_key': pc.publicKey,
+            'fingerprint': pc.fingerprint,
+            'addresses': jsonEncode(pc.addresses),
+            'port': pc.port,
+            'last_address': pc.lastAddress,
+            'paired_at': pc.pairedAt.millisecondsSinceEpoch,
+            'next_seq': nextSeq,
+            'profiles_rev': pc.profilesRev,
+            'profiles_json': pc.profilesJson,
+          },
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      });
 
   /// Updates the PC's descriptive fields without touching `next_seq`.
   Future<void> updatePcInfo(PcRecord pc) => _db.update(
