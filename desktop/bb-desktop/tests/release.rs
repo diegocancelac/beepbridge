@@ -23,6 +23,14 @@ async fn release(phone: &mut Phone, first_seq: u64, id: &str, codes: &[&str]) ->
     let (seconds, target, acks) = phone.countdown().await;
     assert_eq!(seconds, 5, "the default countdown is 5 s");
     assert!(acks.iter().all(|a| a.status == Status::Received));
+    // The countdown can arrive before the `received` of the last scans: read them all, so no
+    // later step sees one of them out of turn.
+    let mut received = acks.len();
+    while received < codes.len() {
+        let a = phone.ack().await;
+        assert_eq!(a.status, Status::Received);
+        received += 1;
+    }
     target
 }
 
