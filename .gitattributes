@@ -1,0 +1,13 @@
+# Text files use LF on every platform (generated docs are compared byte for byte).
+* text=auto eol=lf
+
+*.png binary
+*.ico binary
+*.icns binary
+*.wav binary
+*.jar binary
+*.bat text eol=crlf
+
+# Generated third-party licence data
+desktop/ui/src/generated/** linguist-generated
+mobile/assets/licenses/** linguist-generated

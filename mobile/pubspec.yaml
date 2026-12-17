@@ -1,0 +1,54 @@
+name: beepbridge
+description: "Use your phone as a wireless barcode scanner"
+publish_to: 'none'
+# Kept in step with the Cargo workspace version.
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.14.3
+
+# Each dependency is justified in CONTRIBUTING.md (licences: BSD, MIT, Apache-2.0, MPL-2.0).
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  material_ui: ^1.1.0
+  # bb-core through flutter_rust_bridge: protocol, pairing and crypto live only in Rust.
+  bb_ffi:
+    path: rust_builder
+  flutter_rust_bridge: 2.13.0
+  mobile_scanner: ^7.5.1
+  sqflite: ^2.4.7
+  flutter_secure_storage: ^11.2.0
+  audioplayers: ^6.8.1
+  wakelock_plus: ^1.8.2
+  nsd: ^5.0.1
+  intl: ^0.20.3
+  path: ^1.9.1
+  url_launcher: ^6.3.3
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  flutter_launcher_icons: ^0.14.4
+  sqflite_common_ffi: ^2.4.8
+
+flutter:
+  uses-material-design: true
+  generate: true
+  assets:
+    - assets/sounds/
+    - assets/licenses/
+
+# Icons are generated from the single logo, never drawn: dart run flutter_launcher_icons
+flutter_launcher_icons:
+  image_path: "../assets/icon/icon.png"
+  android: "ic_launcher"
+  adaptive_icon_background: "#B02C1F"
+  adaptive_icon_foreground: "../assets/icon/icon.png"
+  min_sdk_android: 24
+  ios: true
+  remove_alpha_ios: true
+  background_color_ios: "#B02C1F"

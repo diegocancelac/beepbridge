@@ -1,0 +1,22 @@
+[package]
+# Cargokit derives the native library name from the package name, so it keeps the
+# underscore form used by the generated Dart loader.
+name = "bb_ffi"
+description = "flutter_rust_bridge bindings that expose bb-core to the BeepBridge phone app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+bb-core = { path = "../bb-core" }
+flutter_rust_bridge = "=2.13.0"
+serde_json.workspace = true
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(frb_expand)'] }

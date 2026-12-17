@@ -1,0 +1,402 @@
+// ignore: unused_import
+import 'package:intl/intl.dart' as intl;
+
+import 'app_localizations.dart';
+
+// ignore_for_file: type=lint
+
+/// The translations for Spanish Castilian (`es`).
+class LEs extends L {
+  LEs([String locale = 'es']) : super(locale);
+
+  @override
+  String get appTitle => 'BeepBridge';
+
+  @override
+  String get ok => 'Aceptar';
+
+  @override
+  String get cancel => 'Cancelar';
+
+  @override
+  String get save => 'Guardar';
+
+  @override
+  String get close => 'Cerrar';
+
+  @override
+  String get welcomeTitle => 'Tu móvil, un lector inalámbrico';
+
+  @override
+  String get welcomeBody =>
+      'Escanea códigos de barras y QR con la cámara. BeepBridge los teclea en tu PC, como si los escribieras tú, solo a través de tu red local. Sin cuentas ni nube.';
+
+  @override
+  String get welcomeCamera =>
+      'BeepBridge necesita la cámara para leer códigos. Las imágenes nunca salen del móvil.';
+
+  @override
+  String get welcomeStart => 'Empezar';
+
+  @override
+  String get pcsTitle => 'PCs';
+
+  @override
+  String get pcsEmpty =>
+      'Todavía no hay ningún PC emparejado. Abre BeepBridge en tu PC y elige Emparejar un móvil.';
+
+  @override
+  String get addPc => 'Añadir PC';
+
+  @override
+  String get addPcTitle => 'Añadir PC';
+
+  @override
+  String get scanPairQr => 'Escanea el QR que muestra BeepBridge en tu PC.';
+
+  @override
+  String get enterManually => 'Introducir a mano';
+
+  @override
+  String get address => 'Dirección';
+
+  @override
+  String get port => 'Puerto';
+
+  @override
+  String get code => 'Código de 6 dígitos';
+
+  @override
+  String get pair => 'Emparejar';
+
+  @override
+  String get pairing => 'Emparejando…';
+
+  @override
+  String pairedWith(String name) {
+    return 'Emparejado con $name';
+  }
+
+  @override
+  String get fingerprint => 'Huella';
+
+  @override
+  String get fingerprintHelp =>
+      'Debe coincidir con la huella que muestra el PC.';
+
+  @override
+  String get pairFailedUnreachable =>
+      'No se puede llegar al PC. Comprueba que ambos están en la misma red y que BeepBridge está abierto en el PC.';
+
+  @override
+  String get pairFailedRefused =>
+      'El PC rechazó el emparejamiento. Revisa el código o vuelve a empezar el emparejamiento en el PC.';
+
+  @override
+  String get pairFailedTimeout => 'El PC no respondió a tiempo.';
+
+  @override
+  String get pairFailedProtocol =>
+      'El emparejamiento falló: respuesta inesperada del PC.';
+
+  @override
+  String get invalidQr =>
+      'Este QR no es un código de emparejamiento de BeepBridge.';
+
+  @override
+  String get invalidCode => 'El código tiene 6 dígitos.';
+
+  @override
+  String get invalidAddress => 'Introduce la dirección IP del PC.';
+
+  @override
+  String get invalidPort => 'Introduce un puerto entre 1 y 65535.';
+
+  @override
+  String get statusOnline => 'Conectado';
+
+  @override
+  String get statusOffline => 'Sin conexión';
+
+  @override
+  String get statusConnecting => 'Conectando…';
+
+  @override
+  String get statusUnpaired => 'Ya no está emparejado';
+
+  @override
+  String get statusIdle => 'En espera';
+
+  @override
+  String get pcPaused => 'El tecleo está en pausa en el PC';
+
+  @override
+  String pcUnavailable(String reason) {
+    return 'El PC no puede teclear: $reason';
+  }
+
+  @override
+  String get manualEntry => 'Escribir un código';
+
+  @override
+  String get manualEntryHint => 'Código';
+
+  @override
+  String get send => 'Enviar';
+
+  @override
+  String get torch => 'Linterna';
+
+  @override
+  String get lastScans => 'Últimos escaneos';
+
+  @override
+  String get noScans => 'Escanea un código para enviarlo al PC.';
+
+  @override
+  String get warningScanLog =>
+      'El PC no puede escribir su registro de escaneos. Los escaneos se siguen tecleando.';
+
+  @override
+  String get cameraDenied =>
+      'Permiso de cámara denegado. Actívalo en los ajustes del sistema o escribe los códigos a mano.';
+
+  @override
+  String get binaryRejected =>
+      'Este código no tiene texto y no se puede teclear.';
+
+  @override
+  String pendingBadge(int count) {
+    return '$count pendientes';
+  }
+
+  @override
+  String backlogBanner(int count, String pc) {
+    return '$count escaneos sin enviar a $pc. En esta versión solo se pueden descartar; los nuevos esperan detrás.';
+  }
+
+  @override
+  String unconfirmedBanner(int count) {
+    return '$count escaneos enviados sin confirmar. Esperando a que el PC diga si se teclearon.';
+  }
+
+  @override
+  String get discard => 'Descartar';
+
+  @override
+  String get discardAll => 'Descartar no enviados';
+
+  @override
+  String discardConfirm(int count) {
+    return '¿Descartar $count escaneos no enviados? Nunca se teclearon.';
+  }
+
+  @override
+  String get cannotDiscard =>
+      'Enviado sin confirmar: puede que el PC lo haya tecleado. No se puede descartar hasta que el PC diga qué pasó.';
+
+  @override
+  String pendingNotice(String reason, int count) {
+    return 'Guardado como pendiente — no se ha tecleado ($reason). Pendientes: $count';
+  }
+
+  @override
+  String noReplyNotice(int count) {
+    return 'Sin respuesta del PC — no consta como tecleado. Pendientes: $count';
+  }
+
+  @override
+  String failedNotice(String reason) {
+    return 'No se tecleó: $reason';
+  }
+
+  @override
+  String uncertainNotice(String reason) {
+    return 'El PC no puede saber si se tecleó ($reason). Revisa la aplicación de destino.';
+  }
+
+  @override
+  String get dismiss => 'Cerrar';
+
+  @override
+  String get stateUnsent => 'No enviado';
+
+  @override
+  String get stateSent => 'Enviando';
+
+  @override
+  String get stateQueued => 'En la cola del PC';
+
+  @override
+  String get stateUnconfirmed => 'Enviado sin confirmar';
+
+  @override
+  String get stateTyped => 'Tecleado';
+
+  @override
+  String get stateRejected => 'Rechazado';
+
+  @override
+  String get stateFailed => 'Falló';
+
+  @override
+  String get stateUncertain => 'Incierto';
+
+  @override
+  String get stateDiscarded => 'Descartado';
+
+  @override
+  String get pcDetailTitle => 'PC';
+
+  @override
+  String get localName => 'Nombre en este móvil';
+
+  @override
+  String get forgetPc => 'Olvidar este PC';
+
+  @override
+  String forgetConfirm(String pc) {
+    return '¿Olvidar $pc? Su clave y sus escaneos se borran de este móvil. Para volver a usarlo tendrás que emparejarlo otra vez; quita también este móvil en el PC.';
+  }
+
+  @override
+  String forgetWarning(int count) {
+    return '$count escaneos se enviaron y nunca se confirmaron. Puede que el PC ya los haya tecleado.';
+  }
+
+  @override
+  String get forget => 'Olvidar';
+
+  @override
+  String get errorNotPaired =>
+      'Este PC ya no acepta este móvil. Olvídalo y vuelve a emparejarlo.';
+
+  @override
+  String get errorNotThePc => 'El PC de esta dirección no es el emparejado.';
+
+  @override
+  String get errorVersion =>
+      'El PC usa una versión de BeepBridge incompatible. Actualiza ambas aplicaciones.';
+
+  @override
+  String get settingsTitle => 'Ajustes';
+
+  @override
+  String get language => 'Idioma';
+
+  @override
+  String get system => 'Sistema';
+
+  @override
+  String get theme => 'Tema';
+
+  @override
+  String get themeLight => 'Claro';
+
+  @override
+  String get themeDark => 'Oscuro';
+
+  @override
+  String get sound => 'Sonido';
+
+  @override
+  String get vibration => 'Vibración';
+
+  @override
+  String get soundHelp =>
+      'Al desactivar el sonido o la vibración se silencian todos los resultados; los avisos se siguen mostrando.';
+
+  @override
+  String get keepScreenOn => 'Mantener la pantalla encendida al escanear';
+
+  @override
+  String get phoneName => 'Nombre del móvil que ve el PC';
+
+  @override
+  String get about => 'Acerca de';
+
+  @override
+  String aboutVersion(String version) {
+    return 'Versión $version';
+  }
+
+  @override
+  String get aboutLicense => 'GPL-3.0';
+
+  @override
+  String get aboutCreatedBy => 'Creado por diegocancela.cc';
+
+  @override
+  String get aboutSource => 'Código fuente';
+
+  @override
+  String get aboutThirdParty => 'Licencias de terceros';
+
+  @override
+  String get linkOpenFailed => 'No se pudo abrir el enlace.';
+
+  @override
+  String get licenses => 'Licencias';
+
+  @override
+  String get reasonOffline => 'sin conexión';
+
+  @override
+  String get reasonBacklog => 'hay escaneos sin enviar';
+
+  @override
+  String get reasonNoReply => 'el PC no responde';
+
+  @override
+  String get reasonPaused => 'tecleo en pausa';
+
+  @override
+  String get reasonInjectionUnavailable => 'el PC no puede teclear';
+
+  @override
+  String get reasonPermissionMissing =>
+      'falta el permiso para teclear en el PC';
+
+  @override
+  String get reasonScreenLocked => 'pantalla del PC bloqueada';
+
+  @override
+  String get reasonSelfFocused =>
+      'la ventana de BeepBridge tiene el foco en el PC';
+
+  @override
+  String get reasonSecureInput => 'entrada segura en el PC';
+
+  @override
+  String get reasonModifiersHeld => 'había una tecla pulsada en el PC';
+
+  @override
+  String get reasonProfileMissing => 'perfil no encontrado';
+
+  @override
+  String get reasonMissingField => 'falta un campo obligatorio';
+
+  @override
+  String get reasonCharset => 'caracteres no permitidos';
+
+  @override
+  String get reasonTooLong => 'código demasiado largo';
+
+  @override
+  String get reasonBinary => 'código binario o vacío';
+
+  @override
+  String get reasonQueueFull => 'cola del PC llena';
+
+  @override
+  String get reasonCrashed => 'el PC se cerró de forma inesperada';
+
+  @override
+  String get reasonPurged => 'demasiado antiguo para comprobarlo';
+
+  @override
+  String get reasonUnknown => 'el PC nunca lo recibió';
+
+  @override
+  String get reasonOther => 'otro motivo';
+}

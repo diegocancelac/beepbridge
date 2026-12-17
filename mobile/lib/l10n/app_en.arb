@@ -1,0 +1,216 @@
+{
+  "@@locale": "en",
+  "appTitle": "BeepBridge",
+  "ok": "OK",
+  "cancel": "Cancel",
+  "save": "Save",
+  "close": "Close",
+  "welcomeTitle": "Your phone, a wireless scanner",
+  "welcomeBody": "Scan barcodes and QR codes with the camera. BeepBridge types them on your PC, as if you had typed them, over your local network only. No accounts, no cloud.",
+  "welcomeCamera": "BeepBridge needs the camera to read codes. Images never leave the phone.",
+  "welcomeStart": "Start",
+  "pcsTitle": "PCs",
+  "pcsEmpty": "No PC paired yet. Open BeepBridge on your PC and choose Pair a phone.",
+  "addPc": "Add PC",
+  "addPcTitle": "Add PC",
+  "scanPairQr": "Scan the QR shown by BeepBridge on your PC.",
+  "enterManually": "Enter manually",
+  "address": "Address",
+  "port": "Port",
+  "code": "6-digit code",
+  "pair": "Pair",
+  "pairing": "Pairing…",
+  "pairedWith": "Paired with {name}",
+  "@pairedWith": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "fingerprint": "Fingerprint",
+  "fingerprintHelp": "It should match the fingerprint shown on the PC.",
+  "pairFailedUnreachable": "Cannot reach the PC. Check that both are on the same network and that BeepBridge is open on the PC.",
+  "pairFailedRefused": "The PC refused the pairing. Check the code, or start pairing again on the PC.",
+  "pairFailedTimeout": "The PC did not answer in time.",
+  "pairFailedProtocol": "Pairing failed: unexpected reply from the PC.",
+  "invalidQr": "This QR is not a BeepBridge pairing code.",
+  "invalidCode": "The code has 6 digits.",
+  "invalidAddress": "Enter the PC's IP address.",
+  "invalidPort": "Enter a port between 1 and 65535.",
+  "statusOnline": "Connected",
+  "statusOffline": "Not connected",
+  "statusConnecting": "Connecting…",
+  "statusUnpaired": "Not paired any more",
+  "statusIdle": "Idle",
+  "pcPaused": "Typing is paused on the PC",
+  "pcUnavailable": "The PC cannot type: {reason}",
+  "@pcUnavailable": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "manualEntry": "Type a code",
+  "manualEntryHint": "Code",
+  "send": "Send",
+  "torch": "Torch",
+  "lastScans": "Last scans",
+  "noScans": "Scan a code to send it to the PC.",
+  "warningScanLog": "The PC cannot write its scan log. Scans are still typed.",
+  "cameraDenied": "Camera permission denied. Allow it in the system settings, or type codes by hand.",
+  "binaryRejected": "This code has no text and cannot be typed.",
+  "pendingBadge": "{count} pending",
+  "@pendingBadge": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "backlogBanner": "{count} scans not sent to {pc}. In this version they can only be discarded; new scans wait behind them.",
+  "@backlogBanner": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "pc": {
+        "type": "String"
+      }
+    }
+  },
+  "unconfirmedBanner": "{count} scans sent but not confirmed. Waiting for the PC to say whether they were typed.",
+  "@unconfirmedBanner": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "discard": "Discard",
+  "discardAll": "Discard unsent",
+  "discardConfirm": "Discard {count} unsent scans? They were never typed.",
+  "@discardConfirm": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "cannotDiscard": "Sent and not confirmed: the PC may have typed it. It cannot be discarded until the PC says what happened.",
+  "pendingNotice": "Saved as pending — not typed ({reason}). Pending: {count}",
+  "@pendingNotice": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "noReplyNotice": "No reply from the PC — not confirmed as typed. Pending: {count}",
+  "@noReplyNotice": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "failedNotice": "Not typed: {reason}",
+  "@failedNotice": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "uncertainNotice": "The PC cannot tell whether it was typed ({reason}). Check the target app.",
+  "@uncertainNotice": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "dismiss": "Dismiss",
+  "stateUnsent": "Not sent",
+  "stateSent": "Sending",
+  "stateQueued": "In PC queue",
+  "stateUnconfirmed": "Sent, not confirmed",
+  "stateTyped": "Typed",
+  "stateRejected": "Rejected",
+  "stateFailed": "Failed",
+  "stateUncertain": "Uncertain",
+  "stateDiscarded": "Discarded",
+  "pcDetailTitle": "PC",
+  "localName": "Name on this phone",
+  "forgetPc": "Forget this PC",
+  "forgetConfirm": "Forget {pc}? Its key and scans are deleted from this phone. To use it again you must pair again; remove this phone on the PC too.",
+  "@forgetConfirm": {
+    "placeholders": {
+      "pc": {
+        "type": "String"
+      }
+    }
+  },
+  "forgetWarning": "{count} scans were sent and never confirmed. The PC may already have typed them.",
+  "@forgetWarning": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "forget": "Forget",
+  "errorNotPaired": "This PC no longer accepts this phone. Forget it and pair again.",
+  "errorNotThePc": "The PC at this address is not the paired one.",
+  "errorVersion": "The PC runs an incompatible BeepBridge version. Update both apps.",
+  "settingsTitle": "Settings",
+  "language": "Language",
+  "system": "System",
+  "theme": "Theme",
+  "themeLight": "Light",
+  "themeDark": "Dark",
+  "sound": "Sound",
+  "vibration": "Vibration",
+  "soundHelp": "Turning sound or vibration off silences every outcome; notices are still shown.",
+  "keepScreenOn": "Keep the screen on while scanning",
+  "phoneName": "Phone name shown on the PC",
+  "about": "About",
+  "aboutVersion": "Version {version}",
+  "@aboutVersion": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "aboutLicense": "GPL-3.0",
+  "aboutCreatedBy": "Created by diegocancela.cc",
+  "aboutSource": "Source code",
+  "aboutThirdParty": "Third-party licenses",
+  "linkOpenFailed": "Could not open the link.",
+  "licenses": "Licenses",
+  "reasonOffline": "not connected",
+  "reasonBacklog": "unsent scans waiting",
+  "reasonNoReply": "no reply from the PC",
+  "reasonPaused": "typing paused",
+  "reasonInjectionUnavailable": "the PC cannot type",
+  "reasonPermissionMissing": "permission to type missing on the PC",
+  "reasonScreenLocked": "PC screen locked",
+  "reasonSelfFocused": "BeepBridge window has focus on the PC",
+  "reasonSecureInput": "secure input on the PC",
+  "reasonModifiersHeld": "a key was held on the PC",
+  "reasonProfileMissing": "profile not found",
+  "reasonMissingField": "required field missing",
+  "reasonCharset": "characters not allowed",
+  "reasonTooLong": "code too long",
+  "reasonBinary": "binary or empty code",
+  "reasonQueueFull": "PC queue full",
+  "reasonCrashed": "PC closed unexpectedly",
+  "reasonPurged": "too old to verify",
+  "reasonUnknown": "the PC never received it",
+  "reasonOther": "other reason"
+}

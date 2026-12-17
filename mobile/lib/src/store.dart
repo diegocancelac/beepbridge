@@ -1,0 +1,258 @@
+// SQLite storage: settings, paired PCs and scans (SPEC §9.4). Excluded from OS backups.
+
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:path/path.dart' as p;
+import 'package:sqflite/sqflite.dart';
+
+import 'model.dart';
+
+class Store {
+  Store._(this._db);
+
+  final Database _db;
+
+  static const _version = 1;
+
+  static Future<Store> open({DatabaseFactory? factory, String? path}) async {
+    final f = factory ?? databaseFactory;
+    final dbPath = path ?? p.join(await f.getDatabasesPath(), 'beepbridge.db');
+    final db = await f.openDatabase(
+      dbPath,
+      options: OpenDatabaseOptions(
+        version: _version,
+        onConfigure: (db) async {
+          // A scan state must survive a crash right after it is written (SPEC §6.5).
+          await db.rawQuery('PRAGMA journal_mode=WAL');
+          await db.rawQuery('PRAGMA synchronous=FULL');
+        },
+        onCreate: (db, _) async {
+          await db.execute('CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+          await db.execute('''
+            CREATE TABLE pcs (
+              id TEXT PRIMARY KEY,
+              name TEXT NOT NULL,
+              local_name TEXT,
+              public_key BLOB NOT NULL,
+              fingerprint TEXT NOT NULL,
+              addresses TEXT NOT NULL,
+              port INTEGER NOT NULL,
+              last_address TEXT,
+              paired_at INTEGER NOT NULL,
+              next_seq INTEGER NOT NULL,
+              profiles_rev INTEGER NOT NULL,
+              profiles_json TEXT
+            )''');
+          await db.execute('''
+            CREATE TABLE scans (
+              pc_id TEXT NOT NULL,
+              seq INTEGER NOT NULL,
+              code TEXT NOT NULL,
+              format TEXT NOT NULL,
+              captured_at INTEGER NOT NULL,
+              state TEXT NOT NULL,
+              reason TEXT,
+              updated_at INTEGER NOT NULL,
+              PRIMARY KEY (pc_id, seq)
+            )''');
+          await db.execute('CREATE INDEX scans_state ON scans (pc_id, state)');
+        },
+      ),
+    );
+    return Store._(db);
+  }
+
+  Future<void> close() => _db.close();
+
+  // Settings -----------------------------------------------------------------------------
+
+  Future<Map<String, String>> readSettings() async {
+    final rows = await _db.query('kv');
+    return {for (final r in rows) r['key']! as String: r['value']! as String};
+  }
+
+  Future<void> writeSetting(String key, String value) => _db.insert(
+        'kv',
+        {'key': key, 'value': value},
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+
+  // PCs ----------------------------------------------------------------------------------
+
+  Future<List<PcRecord>> pcs() async {
+    final rows = await _db.query('pcs', orderBy: 'paired_at');
+    return rows.map(_pcFrom).toList();
+  }
+
+  /// Stores a PC after pairing. Pairing a PC that is already known keeps its `next_seq`
+  /// (the scans table is keyed by it) and turns sent-unconfirmed scans into `uncertain`:
+  /// the PC forgets this phone's ledger when it pairs again, so it can no longer say
+  /// whether they were typed (SPEC §6.5).
+  Future<void> savePc(PcRecord pc) => _db.transaction((t) async {
+        final known =
+            await t.query('pcs', columns: ['next_seq'], where: 'id = ?', whereArgs: [pc.id]);
+        var nextSeq = pc.nextSeq;
+        if (known.isNotEmpty) {
+          nextSeq = known.first['next_seq']! as int;
+          await t.update(
+            'scans',
+            {
+              'state': ScanState.uncertain.name,
+              'reason': 'purged',
+              'updated_at': DateTime.now().millisecondsSinceEpoch,
+            },
+            where: "pc_id = ? AND state IN ('sent', 'queued')",
+            whereArgs: [pc.id],
+          );
+        }
+        await t.insert(
+          'pcs',
+          {
+            'id': pc.id,
+            'name': pc.name,
+            'local_name': pc.localName,
+            'public_key': pc.publicKey,
+            'fingerprint': pc.fingerprint,
+            'addresses': jsonEncode(pc.addresses),
+            'port': pc.port,
+            'last_address': pc.lastAddress,
+            'paired_at': pc.pairedAt.millisecondsSinceEpoch,
+            'next_seq': nextSeq,
+            'profiles_rev': pc.profilesRev,
+            'profiles_json': pc.profilesJson,
+          },
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      });
+
+  /// Updates the PC's descriptive fields without touching `next_seq`.
+  Future<void> updatePcInfo(PcRecord pc) => _db.update(
+        'pcs',
+        {
+          'name': pc.name,
+          'local_name': pc.localName,
+          'addresses': jsonEncode(pc.addresses),
+          'port': pc.port,
+          'last_address': pc.lastAddress,
+          'profiles_rev': pc.profilesRev,
+          'profiles_json': pc.profilesJson,
+        },
+        where: 'id = ?',
+        whereArgs: [pc.id],
+      );
+
+  /// Deletes the PC, its key and its scans.
+  Future<void> forgetPc(String id) => _db.transaction((t) async {
+        await t.delete('scans', where: 'pc_id = ?', whereArgs: [id]);
+        await t.delete('pcs', where: 'id = ?', whereArgs: [id]);
+      });
+
+  PcRecord _pcFrom(Map<String, Object?> r) => PcRecord(
+        id: r['id']! as String,
+        name: r['name']! as String,
+        localName: r['local_name'] as String?,
+        publicKey: Uint8List.fromList(r['public_key']! as List<int>),
+        fingerprint: r['fingerprint']! as String,
+        addresses: (jsonDecode(r['addresses']! as String) as List).cast<String>(),
+        port: r['port']! as int,
+        lastAddress: r['last_address'] as String?,
+        pairedAt: DateTime.fromMillisecondsSinceEpoch(r['paired_at']! as int),
+        nextSeq: r['next_seq']! as int,
+        profilesRev: r['profiles_rev']! as int,
+        profilesJson: r['profiles_json'] as String?,
+      );
+
+  // Scans --------------------------------------------------------------------------------
+
+  /// Stores a new scan as [ScanState.unsent] with the PC's next `seq`, and advances the
+  /// counter in the same transaction, before the scan is shown as captured.
+  Future<ScanRecord> capture(
+    String pcId,
+    String code,
+    String format,
+    DateTime at,
+  ) =>
+      _db.transaction((t) async {
+        final rows = await t.query('pcs', columns: ['next_seq'], where: 'id = ?', whereArgs: [pcId]);
+        if (rows.isEmpty) throw StateError('unknown PC');
+        final seq = rows.first['next_seq']! as int;
+        final s = ScanRecord(
+          pcId: pcId,
+          seq: seq,
+          code: code,
+          format: format,
+          capturedAt: at,
+          state: ScanState.unsent,
+        );
+        await t.insert('scans', _scanRow(s));
+        await t.update('pcs', {'next_seq': seq + 1}, where: 'id = ?', whereArgs: [pcId]);
+        return s;
+      });
+
+  Future<int> nextSeq(String pcId) async {
+    final rows = await _db.query('pcs', columns: ['next_seq'], where: 'id = ?', whereArgs: [pcId]);
+    return rows.isEmpty ? 1 : rows.first['next_seq']! as int;
+  }
+
+  Future<void> updateScan(ScanRecord s) => _db.update(
+        'scans',
+        {
+          'state': s.state.name,
+          'reason': s.reason,
+          'updated_at': s.updatedAt.millisecondsSinceEpoch,
+        },
+        where: 'pc_id = ? AND seq = ?',
+        whereArgs: [s.pcId, s.seq],
+      );
+
+  Future<ScanRecord?> scan(String pcId, int seq) async {
+    final rows =
+        await _db.query('scans', where: 'pc_id = ? AND seq = ?', whereArgs: [pcId, seq]);
+    return rows.isEmpty ? null : _scanFrom(rows.first);
+  }
+
+  Future<List<ScanRecord>> recent(String pcId, {int limit = 50}) async {
+    final rows = await _db.query(
+      'scans',
+      where: 'pc_id = ?',
+      whereArgs: [pcId],
+      orderBy: 'seq DESC',
+      limit: limit,
+    );
+    return rows.map(_scanFrom).toList();
+  }
+
+  /// Scans without a final state: unsent, sent and queued, oldest first.
+  Future<List<ScanRecord>> openScans(String pcId) async {
+    final rows = await _db.query(
+      'scans',
+      where: "pc_id = ? AND state IN ('unsent', 'sent', 'queued')",
+      whereArgs: [pcId],
+      orderBy: 'seq',
+    );
+    return rows.map(_scanFrom).toList();
+  }
+
+  Map<String, Object?> _scanRow(ScanRecord s) => {
+        'pc_id': s.pcId,
+        'seq': s.seq,
+        'code': s.code,
+        'format': s.format,
+        'captured_at': s.capturedAt.millisecondsSinceEpoch,
+        'state': s.state.name,
+        'reason': s.reason,
+        'updated_at': s.updatedAt.millisecondsSinceEpoch,
+      };
+
+  ScanRecord _scanFrom(Map<String, Object?> r) => ScanRecord(
+        pcId: r['pc_id']! as String,
+        seq: r['seq']! as int,
+        code: r['code']! as String,
+        format: r['format']! as String,
+        capturedAt: DateTime.fromMillisecondsSinceEpoch(r['captured_at']! as int),
+        state: ScanState.parse(r['state']! as String),
+        reason: r['reason'] as String?,
+        updatedAt: DateTime.fromMillisecondsSinceEpoch(r['updated_at']! as int),
+      );
+}

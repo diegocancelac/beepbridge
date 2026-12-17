@@ -1,0 +1,271 @@
+//! Test harness: a desktop core with a recording injector and a fake phone that speaks the
+//! real protocol over loopback TCP.
+
+#![allow(dead_code)]
+
+use std::collections::BTreeMap;
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::time::Duration;
+
+use bb_core::ident::StaticKey;
+use bb_core::intro::{Intro, Mode};
+use bb_core::msg::{
+    Ack, Decoded, Hello, PROTOCOL_VERSION, PcMsg, PhoneMsg, Reason, Scan, Status, SyncItem,
+    Version, Welcome,
+};
+use bb_core::noise::{PeerInfo, Transport};
+use bb_core::pairing::PhonePairing;
+use bb_core::rng::SharedRng;
+use bb_core::session::PhoneSession;
+use bb_desktop::net::FramedStream;
+use bb_desktop::store::Dirs;
+use bb_desktop::{Command, Config, Handle};
+use bb_inject::recording::RecordingInjector;
+use tokio::net::TcpStream;
+
+pub const T: Duration = Duration::from_secs(5);
+
+pub struct Pc {
+    pub handle: Handle,
+    pub inj: RecordingInjector,
+    pub dir: PathBuf,
+    pub clock: Arc<AtomicI64>,
+}
+
+pub fn start_clock() -> Arc<AtomicI64> {
+    Arc::new(AtomicI64::new(1_797_326_430_000))
+}
+
+impl Pc {
+    pub async fn start(dir: &Path) -> Self {
+        Self::start_with(dir, RecordingInjector::new(), start_clock()).await
+    }
+
+    pub async fn start_with(dir: &Path, inj: RecordingInjector, clock: Arc<AtomicI64>) -> Self {
+        let c = clock.clone();
+        let handle = bb_desktop::start(Config {
+            dirs: Dirs::in_dir(dir),
+            injector: Box::new(inj.clone()),
+            rng: SharedRng::os(),
+            app_version: "0.1.0-test".into(),
+            bind: Some("127.0.0.1:0".parse().unwrap()),
+            mdns: Some(false),
+            clock: Some(Arc::new(move || c.load(Ordering::SeqCst))),
+        })
+        .await
+        .expect("desktop core starts");
+        // Let the typing thread report availability.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        Self {
+            handle,
+            inj,
+            dir: dir.to_owned(),
+            clock,
+        }
+    }
+
+    pub fn addr(&self) -> SocketAddr {
+        self.handle.local_addr
+    }
+
+    pub async fn stop(self) -> (RecordingInjector, Arc<AtomicI64>) {
+        self.handle.shutdown().await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        (self.inj, self.clock)
+    }
+
+    pub async fn open_pairing(&self) -> String {
+        self.handle.send(Command::OpenPairing);
+        let snap = self.handle.snapshot().await.unwrap();
+        snap.pairing.expect("pairing open").code
+    }
+
+    pub fn typed(&self) -> String {
+        self.inj.with(|s| s.typed_text())
+    }
+
+    pub fn calls(&self) -> usize {
+        self.inj.with(|s| s.calls.len())
+    }
+
+    /// Pairs a new phone and returns it, already connected and greeted.
+    pub async fn paired_phone(&self, seed: u64) -> Phone {
+        let code = self.open_pairing().await;
+        let key = StaticKey::generate(&SharedRng::deterministic_for_tests(seed));
+        let mut phone = Phone::pair(self.addr(), &key, &code)
+            .await
+            .expect("pairing succeeds");
+        phone.hello(1, vec![]).await;
+        phone
+    }
+}
+
+pub struct Phone {
+    pub io: FramedStream,
+    pub t: Transport,
+    pub key: StaticKey,
+    pub pc_public: [u8; 32],
+    pub welcome: Option<Welcome>,
+    pub pending: Vec<PcMsg>,
+}
+
+fn info() -> PeerInfo {
+    PeerInfo {
+        name: "Test phone".into(),
+        platform: "test".into(),
+        app: "0.1.0".into(),
+    }
+}
+
+impl Phone {
+    pub async fn pair(addr: SocketAddr, key: &StaticKey, code: &str) -> Result<Self, String> {
+        let rng = SharedRng::os();
+        let mut io = FramedStream::new(TcpStream::connect(addr).await.map_err(|e| e.to_string())?);
+        io.write(&Intro::new(Mode::Pair).encode()).await.unwrap();
+        let (mut p, msg_a) = PhonePairing::start(code, key, info(), &rng);
+        io.write(&msg_a).await.map_err(|e| e.to_string())?;
+        loop {
+            let frame = io.read_within(T).await.map_err(|e| e.to_string())?;
+            let step = p.read(&frame).map_err(|e| e.to_string())?;
+            if let Some(out) = step.send {
+                io.write(&out).await.map_err(|e| e.to_string())?;
+            }
+            if let Some(done) = step.done {
+                return Ok(Self {
+                    io,
+                    t: done.transport,
+                    key: key.clone(),
+                    pc_public: done.peer_public,
+                    welcome: None,
+                    pending: vec![],
+                });
+            }
+        }
+    }
+
+    pub async fn connect(addr: SocketAddr, key: &StaticKey, pc_public: [u8; 32]) -> Self {
+        let rng = SharedRng::os();
+        let mut io = FramedStream::new(TcpStream::connect(addr).await.unwrap());
+        io.write(&Intro::new(Mode::Session).encode()).await.unwrap();
+        let (s, m1) = PhoneSession::start(key, &pc_public, &rng).unwrap();
+        io.write(&m1).await.unwrap();
+        let m2 = io.read_within(T).await.unwrap();
+        let t = s.finish(&m2).unwrap();
+        Self {
+            io,
+            t,
+            key: key.clone(),
+            pc_public,
+            welcome: None,
+            pending: vec![],
+        }
+    }
+
+    pub async fn reconnect(&mut self, addr: SocketAddr) {
+        self.io.shutdown().await;
+        let fresh = Self::connect(addr, &self.key, self.pc_public).await;
+        *self = fresh;
+    }
+
+    pub async fn send(&mut self, m: &PhoneMsg) {
+        let c = self.t.encrypt(&m.encode()).unwrap();
+        self.io.write(&c).await.unwrap();
+    }
+
+    pub async fn send_raw_json(&mut self, json: &str) {
+        let c = self.t.encrypt(json.as_bytes()).unwrap();
+        self.io.write(&c).await.unwrap();
+    }
+
+    /// Next message from the PC, skipping `state` and `profiles`. `None` on close.
+    pub async fn recv(&mut self) -> Option<PcMsg> {
+        if !self.pending.is_empty() {
+            return Some(self.pending.remove(0));
+        }
+        loop {
+            let frame = match tokio::time::timeout(T, self.io.read()).await {
+                Ok(Ok(Some(f))) => f,
+                Ok(_) => return None,
+                Err(_) => panic!("timed out waiting for the PC"),
+            };
+            let plain = self.t.decrypt(&frame).expect("decrypts");
+            match PcMsg::decode(&plain, Some(PROTOCOL_VERSION)).unwrap() {
+                Decoded::Msg(PcMsg::State(_)) | Decoded::Msg(PcMsg::Profiles { .. }) => continue,
+                Decoded::Msg(m) => return Some(m),
+                Decoded::Ignored(_) => continue,
+            }
+        }
+    }
+
+    pub async fn hello_v(&mut self, v: Version, next_seq: u64, unconfirmed: Vec<u64>) {
+        self.send(&PhoneMsg::Hello(Hello {
+            v,
+            app: "0.1.0".into(),
+            name: "Test phone".into(),
+            platform: "test".into(),
+            next_seq,
+            unconfirmed,
+            profiles_rev: 0,
+        }))
+        .await;
+    }
+
+    /// Sends `hello` and returns the `sync` items.
+    pub async fn hello(&mut self, next_seq: u64, unconfirmed: Vec<u64>) -> Vec<SyncItem> {
+        self.hello_v(PROTOCOL_VERSION, next_seq, unconfirmed).await;
+        match self.recv().await {
+            Some(PcMsg::Welcome(w)) => self.welcome = Some(w),
+            other => panic!("expected welcome, got {other:?}"),
+        }
+        match self.recv().await {
+            Some(PcMsg::Sync { items }) => items,
+            other => panic!("expected sync, got {other:?}"),
+        }
+    }
+
+    pub async fn scan(&mut self, seq: u64, code: &str) {
+        self.send(&PhoneMsg::Scan(Scan {
+            seq,
+            code: code.into(),
+            fmt: "ean13".into(),
+            at: "2026-12-15T10:20:30.123+01:00".into(),
+            profile: "default".into(),
+            fields: BTreeMap::new(),
+            release: None,
+        }))
+        .await;
+    }
+
+    pub async fn ack(&mut self) -> Ack {
+        match self.recv().await {
+            Some(PcMsg::Ack(a)) => a,
+            other => panic!("expected ack, got {other:?}"),
+        }
+    }
+
+    /// Waits for the final status of `seq`, skipping `received`.
+    pub async fn final_ack(&mut self, seq: u64) -> (Status, Option<Reason>) {
+        loop {
+            let a = self.ack().await;
+            assert_eq!(a.seq, seq, "acks arrive in order");
+            if a.status != Status::Received && a.status != Status::Typing {
+                return (a.status, a.reason);
+            }
+        }
+    }
+
+    /// Collects acks until `n` seqs reached a final status. Returns them in arrival order.
+    pub async fn finals(&mut self, n: usize) -> Vec<(u64, Status)> {
+        let mut out = Vec::new();
+        while out.len() < n {
+            let a = self.ack().await;
+            if a.status.is_final() {
+                out.push((a.seq, a.status));
+            }
+        }
+        out
+    }
+}

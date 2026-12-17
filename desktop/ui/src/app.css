@@ -1,0 +1,198 @@
+/* BeepBridge desktop window. Accent #B02C1F, amber #FBAF37 only for attention (SPEC §11.3). */
+:root {
+  --accent: #b02c1f;
+  --accent-hover: #951f14;
+  --on-accent: #ffffff;
+  --amber: #fbaf37;
+  --error: #8c1d12;
+  --ok: #1f7a3a;
+  --bg: #f6f6f7;
+  --surface: #ffffff;
+  --surface-2: #eeeef0;
+  --border: #d9d9de;
+  --text: #1b1b1f;
+  --muted: #5b5b66;
+  --radius: 8px;
+  font-family: system-ui, -apple-system, "Segoe UI", "Cantarell", "Ubuntu", sans-serif;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--text);
+  background: var(--bg);
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --accent: #d2473a;
+    --accent-hover: #e05a4d;
+    --error: #ff8a7d;
+    --ok: #6fcf8a;
+    --bg: #16161a;
+    --surface: #202026;
+    --surface-2: #2a2a31;
+    --border: #3a3a44;
+    --text: #ececf1;
+    --muted: #a3a3b0;
+    color-scheme: dark;
+  }
+}
+
+:root[data-theme="dark"] {
+  --accent: #d2473a;
+  --accent-hover: #e05a4d;
+  --error: #ff8a7d;
+  --ok: #6fcf8a;
+  --bg: #16161a;
+  --surface: #202026;
+  --surface-2: #2a2a31;
+  --border: #3a3a44;
+  --text: #ececf1;
+  --muted: #a3a3b0;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+h1,
+h2,
+h3 {
+  margin: 0 0 0.5rem;
+  font-weight: 600;
+}
+
+h2 {
+  font-size: 1.05rem;
+}
+
+button {
+  font: inherit;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  padding: 0.4rem 0.9rem;
+  cursor: pointer;
+}
+
+button:hover {
+  background: var(--surface-2);
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+
+button.primary:hover {
+  background: var(--accent-hover);
+}
+
+button.danger {
+  color: var(--error);
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+input,
+select {
+  font: inherit;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.35rem 0.5rem;
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 1rem;
+  margin-bottom: 1rem;
+}
+
+.card.attention {
+  border-left: 4px solid var(--amber);
+}
+
+.card.error {
+  border-left: 4px solid var(--error);
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.row {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.spacer {
+  flex: 1;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.8rem;
+  border-radius: 999px;
+  padding: 0.1rem 0.6rem;
+  background: var(--surface-2);
+}
+
+.mono {
+  font-family: ui-monospace, "SFMono-Regular", "Cascadia Mono", "DejaVu Sans Mono", monospace;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+th,
+td {
+  text-align: left;
+  padding: 0.35rem 0.4rem;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+
+th {
+  font-weight: 600;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+label.field {
+  display: grid;
+  gap: 0.25rem;
+  margin-bottom: 0.75rem;
+}
+
+label.check {
+  display: flex;
+  gap: 0.5rem;
+  align-items: flex-start;
+  margin-bottom: 0.75rem;
+}
