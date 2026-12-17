@@ -37,6 +37,12 @@ GPL, LGPL or AGPL code in the mobile app. Crypto crates are pinned exactly; upgr
 means reading its changelog and diff, keeping the pairing test vectors passing and
 updating SPEC §5.8 in the same pull request.
 
+The third-party licence texts shown by the About screens are generated, never edited by
+hand: after changing a Rust or npm dependency run `npm run licenses` in `desktop/` and
+commit `desktop/ui/src/generated/third-party.json` and `mobile/assets/licenses/rust.json`
+(CI fails when they are stale, or when a dependency has a disallowed licence or no
+licence text). Dart packages are covered by Flutter's own licence registry.
+
 Phone app dependencies and why:
 
 | Package | Why |

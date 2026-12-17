@@ -7,3 +7,7 @@
 *.wav binary
 *.jar binary
 *.bat text eol=crlf
+
+# Generated third-party licence data
+desktop/ui/src/generated/** linguist-generated
+mobile/assets/licenses/** linguist-generated
