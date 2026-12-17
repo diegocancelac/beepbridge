@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: ["**"]
+    branches: [main]
   pull_request:
 
 permissions:
@@ -97,7 +97,7 @@ jobs:
         with:
           name: ${{ steps.exe.outputs.name }}.exe
           path: ${{ steps.exe.outputs.name }}.exe
-          retention-days: 14
+          retention-days: 3
           if-no-files-found: error
 
   mobile:
@@ -171,5 +171,5 @@ jobs:
         with:
           name: ${{ steps.apk.outputs.name }}.apk
           path: mobile/${{ steps.apk.outputs.name }}.apk
-          retention-days: 14
+          retention-days: 3
           if-no-files-found: error

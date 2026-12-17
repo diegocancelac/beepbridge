@@ -23,8 +23,8 @@ middle of typing), the scan is reported as uncertain instead of being typed agai
 
 ## Try a test build
 
-Every push builds artifacts in GitHub Actions (CI workflow → run → Artifacts, kept 14
-days):
+Every pull request and every push to `main` builds artifacts in GitHub Actions (CI
+workflow → run → Artifacts, kept 3 days):
 
 - `beepbridge-android-<sha>.apk`: Android 7.0+. Signed with a fixed **test** key, so a
   newer test APK installs over the previous one. Not the release key.

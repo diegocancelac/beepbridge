@@ -53,7 +53,7 @@ Phone app dependencies and why:
 
 ## Checks
 
-CI runs on every push and pull request; make sure these pass locally:
+CI runs on every pull request and every push to `main`; make sure these pass locally:
 
 ```sh
 cargo fmt --all --check

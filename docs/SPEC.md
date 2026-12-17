@@ -812,14 +812,14 @@ Each phase ends with a usable build and updated docs.
   yet. After a drop, unsent scans stay on the phone and new scans queue behind them until
   they are discarded (rule 4 of §6.6 holds). Sent-unconfirmed scans are resolved by
   `sync` (§9.2).
-- CI (`ci.yml`, on every push to a branch and every PR): `cargo fmt --check`,
+- CI (`ci.yml`, on every PR and every push to `main`): `cargo fmt --check`,
   `clippy -D warnings` and tests for the Rust workspace on Linux; the desktop UI type
   check and build; `flutter analyze` and `flutter test`; a release-mode Android build
-  uploaded as `beepbridge-android-<short-sha>.apk` (14-day retention), signed with a
+  uploaded as `beepbridge-android-<short-sha>.apk` (3-day retention), signed with a
   fixed **test** key kept in GitHub secrets (never in the repo) so each test APK updates
   the previous one without uninstalling (forks without the secrets get a debug-signed
   APK; the release key is separate and arrives in phase 4); and a Windows job that builds the desktop app with `tauri build --no-bundle` and uploads
-  `beepbridge-windows-x64-<short-sha>.exe` as a workflow artifact (14-day retention,
+  `beepbridge-windows-x64-<short-sha>.exe` as a workflow artifact (3-day retention,
   unsigned test build) so it can be downloaded and tried.
 - Done when: pairing works both ways on the three desktop targets; killing the PC or
   the Wi-Fi mid-scan never types twice and never shows "typed" for an untyped scan.
