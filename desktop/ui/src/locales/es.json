@@ -206,5 +206,17 @@
   "profiles.error.not_found": "Ese perfil ya no existe",
   "profiles.error.io": "No se pudo escribir el archivo de perfiles",
   "profiles.error.import_format": "Ese texto no es un perfil",
-  "profiles.error.cannot_test": "No se puede probar ahora"
+  "profiles.error.cannot_test": "No se puede probar ahora",
+
+  "tray.cancel_typing": "Cancelar el tecleo programado",
+  "release.focused_window": "la ventana enfocada",
+  "release.notice": "Se escribirán {n} escaneo(s) de {phone} en {s} s en: {target}. Cancela desde el menú de la bandeja, la ventana de BeepBridge o el móvil.",
+  "release.banner": "Se escribirán {n} escaneo(s) de {phone} en {s} s en:",
+  "release.cancel": "Cancelar",
+  "release.no_watch": "Este sistema no da el título de la ventana: la cuenta atrás es la única protección, así que haz clic ahora en la ventana que quieres.",
+  "release.focus_help": "Si haces clic en otra ventana, los escaneos se escribirán en esa cuando acabe la cuenta atrás.",
+  "settings.countdown": "Cuenta atrás antes de escribir un pendiente enviado (segundos)",
+  "settings.countdown_help": "De 3 a 15 segundos. Da tiempo a hacer clic en la ventana correcta o a cancelar.",
+  "reason.focus_changed": "cambió la ventana enfocada",
+  "reason.release_cancelled": "se canceló el envío"
 }

@@ -9,6 +9,7 @@ mod commands;
 mod i18n;
 mod links;
 mod logs;
+mod notify;
 mod tray;
 
 use std::sync::Mutex;
@@ -120,6 +121,7 @@ fn main() {
     });
 
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_window(app, None);
         }))
@@ -166,6 +168,7 @@ fn main() {
                         Ok(Event::Changed) | Ok(Event::Paired(_)) => {
                             let _ = app_handle.emit("bb://changed", ());
                             tray::refresh(&app_handle).await;
+                            notify::release_started(&app_handle).await;
                         }
                         Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
                             let _ = app_handle.emit("bb://changed", ());
@@ -196,6 +199,7 @@ fn main() {
             commands::open_pairing,
             commands::close_pairing,
             commands::set_paused,
+            commands::cancel_releases,
             commands::revoke_device,
             commands::rename_device,
             commands::save_settings,

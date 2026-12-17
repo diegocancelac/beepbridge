@@ -57,6 +57,13 @@ pub fn close_pairing(state: State<'_, AppState>) {
     state.handle.send(Command::ClosePairing);
 }
 
+/// "Cancel" of a countdown (the banner and the tray menu): every scan not typed yet goes back
+/// to its phone.
+#[tauri::command]
+pub fn cancel_releases(state: State<'_, AppState>) {
+    state.handle.send(Command::CancelReleases);
+}
+
 #[tauri::command]
 pub fn set_paused(state: State<'_, AppState>, paused: bool) {
     state.handle.send(Command::SetPaused(paused));

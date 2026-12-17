@@ -31,6 +31,17 @@ pub struct Job {
     /// Global minimum delay between characters (Settings), combined with the profile's.
     pub char_delay_ms: u32,
     pub scan_delay_ms: u32,
+    /// Focused window the scan was released into (SPEC §6.6 rule 6). If the window in focus
+    /// is not this one when its turn comes, it is refused with `focus_changed`. `None` for
+    /// live scans and where the OS exposes no focus.
+    pub expect_focus: Option<String>,
+}
+
+/// The focused window as the injector sees it. Never logged: titles can hold anything.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct FocusRead {
+    pub id: Option<String>,
+    pub title: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,6 +77,8 @@ pub enum TypistEvent {
     Availability(Result<(), Unavailable>),
     /// Result of a profile test typed from the editor (no ledger entry involved).
     TestDone(Outcome),
+    /// Answer to [`Typist::read_focus`].
+    Focus(FocusRead),
 }
 
 enum Cmd {
@@ -74,6 +87,7 @@ enum Cmd {
     Test(Box<Rendered>, u32),
     Prepare,
     ResetPermission,
+    ReadFocus,
     Stop,
 }
 
@@ -146,6 +160,13 @@ impl Typist {
                             );
                             let _ = events.send(TypistEvent::TestDone(outcome));
                         }
+                        Cmd::ReadFocus => {
+                            let read = FocusRead {
+                                id: injector.focus_id(),
+                                title: injector.focused_title(),
+                            };
+                            let _ = events.send(TypistEvent::Focus(read));
+                        }
                         Cmd::Stop => break,
                     }
                 }
@@ -164,6 +185,12 @@ impl Typist {
     /// Types a profile test. Refused like any scan when typing is unsafe.
     pub fn type_test(&self, rendered: Rendered, char_delay_ms: u32) {
         let _ = self.tx.send(Cmd::Test(Box::new(rendered), char_delay_ms));
+    }
+
+    /// Asks for the focused window; the answer comes as [`TypistEvent::Focus`], after any
+    /// scan being typed.
+    pub fn read_focus(&self) {
+        let _ = self.tx.send(Cmd::ReadFocus);
     }
 
     pub fn prepare(&self) {
@@ -243,6 +270,13 @@ fn run(
         Ok(t) => t,
         Err(reason) => return (Outcome::Refused(reason), None),
     };
+    // A released scan goes only to the window the countdown showed. Nothing is written to
+    // the ledger and nothing is injected if the user has moved on.
+    if let Some(expected) = &job.expect_focus
+        && inj.focus_id().as_deref() != Some(expected.as_str())
+    {
+        return (Outcome::Refused(Reason::FocusChanged), None);
+    }
 
     // Durable `typing` before the first keystroke. If it cannot be written, do not type.
     {

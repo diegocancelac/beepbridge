@@ -71,6 +71,11 @@
       >{t("settings.scan_delay")}
       <input type="number" min="0" max="5000" bind:value={draft.scan_delay_ms} />
     </label>
+    <label class="field"
+      >{t("settings.countdown")}
+      <input type="number" min="3" max="15" bind:value={draft.backlog_countdown_s} />
+      <span class="muted">{t("settings.countdown_help")}</span>
+    </label>
     {#if isLinux}
       <label class="field"
         >{t("settings.linux_backend")}

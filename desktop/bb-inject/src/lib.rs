@@ -102,6 +102,14 @@ pub trait Injector: Send {
         None
     }
 
+    /// Stable identity of the focused window, where the OS gives one (Windows, X11): an
+    /// opaque token that is equal for the same window and does not change when its title
+    /// does. `None` where the OS exposes no focus (Wayland), or when no window has focus.
+    /// Used to stop a release when the user switches window (SPEC §6.6); never logged.
+    fn focus_id(&mut self) -> Option<String> {
+        None
+    }
+
     /// Forgets a stored OS permission (the Wayland restore token), so the next
     /// [`Injector::prepare`] asks again. No-op where there is nothing to forget.
     fn reset_permission(&mut self) {}

@@ -318,7 +318,7 @@ Phone → PC:
 |---|---|---|
 | `hello` | `v` (protocol `[major,minor]`), `app` (version), `name`, `platform`, `next_seq`, `unconfirmed` (list of `seq`), `profiles_rev` | First message after handshake. |
 | `scan` | `seq`, `code`, `fmt`, `at` (RFC 3339 with offset), `profile`, `fields` (map id→string), `release` (optional backlog release ID) | One scan. |
-| `cancel` | `seq` | Withdraw a scan not yet typed. |
+| `cancel` | `seq` **or** `release` (exactly one) | Withdraw a scan not yet typed, or (protocol 1.1) every scan of a backlog release that is not typed yet. |
 | `rename` | `name` | Phone display name changed. |
 | `ping` | `n` | Keepalive. |
 
@@ -330,8 +330,8 @@ PC → phone:
 | `sync` | `items`: list of `{seq, status, reason?, at?}` | Status of every `unconfirmed` seq from `hello`. |
 | `profiles` | `rev`, `items` | Full profile set (sent when the phone's rev differs, and on every change). |
 | `ack` | `seq`, `status`, `reason?`, `at?` | Status change of a scan. |
-| `state` | `typing` (`armed`/`paused`/`unavailable`), `reason?`, `queue`, `target?`, `warnings` | PC state changed. `target` is the focused window title where the OS exposes it. `warnings` lists non-blocking problems (e.g. `scan_log_failing`). |
-| `countdown` | `release`, `seconds`, `target?` | Backlog about to be typed. |
+| `state` | `typing` (`armed`/`paused`/`unavailable`), `reason?`, `queue`, `target?`, `warnings` | PC state changed. `queue` counts scans accepted and not typed yet, including releases still counting down. `target` is the title of the focused window while a release counts down, where the OS exposes it. `warnings` lists non-blocking problems (e.g. `scan_log_failing`). |
+| `countdown` | `release`, `seconds` (left), `target?` | A backlog release is about to be typed. Sent when the countdown starts and again whenever the focused window (`target`) changes during it. |
 | `pong` | `n` | Keepalive reply. |
 | `error` | `code`, `msg` | Fatal; the PC closes the connection. |
 
@@ -345,12 +345,16 @@ Reasons: `paused`, `injection_unavailable`, `permission_missing`, `screen_locked
 `self_focused`, `secure_input`, `modifiers_held` (a physical modifier stayed pressed
 past the 2 s wait), `profile_missing`, `missing_field`,
 `charset`, `too_long`, `binary`, `queue_full`, `crashed` and `purged` (both only with
-`uncertain`).
+`uncertain`). Protocol 1.1 adds `focus_changed` (the window in focus is not the one the
+countdown showed; nothing of the scan was typed) and `release_cancelled`, both with
+`deferred`. A peer that does not know a reason reads it as `other`.
 
 ### 6.3 Protocol versioning
 
-`v = [1, 0]`. Same major: compatible; the higher side does not send types the lower
-side does not know. Different major: the PC replies `error{code:"version"}` and both
+`v = [1, 1]`. Same major: compatible; the higher side does not send types the lower
+side does not know. Minor 1 only added `cancel` by `release` and the two reasons above:
+a phone sends `cancel{release}` only if `welcome.v` is at least `[1, 1]`; to an older PC
+it has nothing to send, because the PC types whatever it has already accepted. Different major: the PC replies `error{code:"version"}` and both
 apps tell the user which one to update.
 
 ### 6.4 Keepalive and reconnection
@@ -431,15 +435,41 @@ it can type now, which bounds how stale anything it types can be.
 4. While a backlog exists, **new scans join the end of the backlog** instead of being
    typed live, so the order on the PC always matches the scanning order.
 5. **Release**: "Send" on the phone (all or a selection) sends the items with a common
-   `release` ID. The PC answers `countdown{seconds:5}`, shows a notification
-   "Typing 12 scans in 5 s into: *window title*" with a Cancel action (also on the
-   phone), and only then types them, one after another, with the profile's inter-scan
-   delay. The countdown is 5 s by default (setting 3–15 s).
-6. During a release the PC watches the focused window where the OS allows it (Windows,
-   macOS, X11). If focus changes, it stops, hands the rest back as `deferred`, and the
-   phone shows them as backlog again.
-7. If the PC becomes `paused` or `unavailable`, any queued scans are handed back as
-   `deferred` with the reason. When the PC is armed again, rule 2 or 3 applies by age.
+   `release` ID (at most 200 per release; the queue limit of §6.7 counts them). The first
+   scan of a new ID opens a **countdown** (default 5 s, setting 3–15 s) and the PC answers
+   `countdown`; scans that arrive with the same ID while it runs join it. The PC shows a
+   notice, a banner in its window and a tray menu entry "Cancel scheduled typing", and the
+   phone shows its own with "Cancel": "Typing 12 scans in 5 s into: *window title*". When
+   it ends, the scans enter the global FIFO as one contiguous block and are typed one
+   after another with the profile's inter-scan delay. Several releases (from one or
+   several phones) count down independently and enter the FIFO in the order their
+   countdowns end. Live scans are never held by a countdown.
+   - **The target is live.** Scans are typed into the window in focus when the countdown
+     ends, so while it runs the PC reads the focused window about twice a second and
+     sends `countdown` again (and refreshes its own notice, banner and tray) whenever
+     the title changes. A final read when the countdown ends is the window the scans are
+     typed into. Titles are shown to the user and sent to the paired phone only; they are
+     never written to logs.
+   - **Cancel** (phone, tray, banner, or the PC pausing): every scan of the release that
+     is not typing yet goes back as `deferred` / `release_cancelled` (or the pause
+     reason), keeps its `seq` and returns to the phone's backlog. The scan being typed
+     finishes.
+   - **The phone drops** during the countdown: the release is cancelled the same way. A
+     drop after the countdown ended changes nothing: the scans were released, and `sync`
+     says what happened when the phone returns.
+6. During a release the PC watches the focused window where the OS gives a stable window
+   identity (Windows window handle, X11 window ID; on macOS the process and its focused
+   window element, not the title, which changes as the user types). The identity read when
+   the countdown ends is attached to every scan of the block, and **before each scan** the
+   PC checks it still has focus. If it does not (the user, or the application, moved to
+   another window), nothing of that scan is typed, it and the rest of that release are
+   handed back as `deferred` / `focus_changed`, and the phone shows them as backlog again.
+   Scans of other phones are checked on their own.
+7. If the PC becomes `paused` or `unavailable`, or at the end of a countdown is locked,
+   has BeepBridge focused, secure input on or a modifier held, any queued scans are handed
+   back as `deferred` with the reason. When the PC is armed again, rule 2 or 3 applies by
+   age. A restart of the PC hands back everything that was waiting (`received` becomes
+   `deferred` on start, §6.5).
 
 Wayland gives no focused-window information; there, the countdown is the only guard.
 
@@ -713,14 +743,17 @@ default** and can be switched off in Settings.
 Tray icon reflects state: idle (no phones), connected, typing, paused, attention needed
 (missing permission, uncertain scans, scan log not writable). Tray menu: status line,
 Pause/Resume typing,
-Pair a phone…, Open BeepBridge, Quit. Closing the window keeps the app in the tray. The
+Cancel scheduled typing (enabled while a countdown runs, when the icon also shows
+the attention dot), Pair a phone…, Open BeepBridge, Quit. Closing the window keeps the app in the tray. The
 tray icon is the logo, greyed when paused and with an amber dot when attention is needed.
 Without a tray (GNOME without AppIndicator) closing the window minimizes it instead, so
 the app stays reachable.
 
 Window sections:
 
-1. **Status**: connected phones, typing state and reason, queue length, recent typed
+1. **Status**: a banner for every release counting down (phone, number of scans, seconds
+   left, the window in focus, and Cancel); connected phones, typing state and reason, queue
+   length, recent typed
    scans (phone, profile, time, status; code values masked by default, reveal on click),
    uncertain scans, scan log state and "Open scan log folder".
 2. **Phones**: pair (QR + manual data + countdown), paired devices with fingerprint,

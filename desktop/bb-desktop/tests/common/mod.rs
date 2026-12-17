@@ -84,6 +84,11 @@ impl Pc {
         snap.pairing.expect("pairing open").code
     }
 
+    /// Moves the fake clock forward.
+    pub fn advance(&self, ms: i64) {
+        self.clock.fetch_add(ms, Ordering::SeqCst);
+    }
+
     pub fn typed(&self) -> String {
         self.inj.with(|s| s.typed_text())
     }
@@ -269,6 +274,34 @@ impl Phone {
             release: None,
         }))
         .await;
+    }
+
+    /// A scan sent as part of a backlog release.
+    pub async fn scan_in(&mut self, seq: u64, code: &str, release: &str) {
+        self.send(&PhoneMsg::Scan(Scan {
+            seq,
+            code: code.into(),
+            fmt: "ean13".into(),
+            at: "2026-12-15T10:20:30.123+01:00".into(),
+            profile: "default".into(),
+            fields: BTreeMap::new(),
+            release: Some(release.into()),
+        }))
+        .await;
+    }
+
+    /// Reads until the next `countdown`, returning it together with the acks seen before it.
+    pub async fn countdown(&mut self) -> (u32, Option<String>, Vec<Ack>) {
+        let mut acks = Vec::new();
+        loop {
+            match self.recv().await {
+                Some(PcMsg::Countdown {
+                    seconds, target, ..
+                }) => return (seconds, target, acks),
+                Some(PcMsg::Ack(a)) => acks.push(a),
+                other => panic!("expected countdown or ack, got {other:?}"),
+            }
+        }
     }
 
     pub async fn ack(&mut self) -> Ack {

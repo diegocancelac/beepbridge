@@ -284,6 +284,10 @@ impl Injector for X11Injector {
         String::from_utf8(r.value).ok().filter(|s| !s.is_empty())
     }
 
+    fn focus_id(&mut self) -> Option<String> {
+        self.active_window().map(|w| format!("{w:x}"))
+    }
+
     fn type_actions(&mut self, actions: &[Action], char_delay_ms: u32) -> Result<(), InjectError> {
         let delay = Duration::from_millis(u64::from(char_delay_ms));
         for a in actions {

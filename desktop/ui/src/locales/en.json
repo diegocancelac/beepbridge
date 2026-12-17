@@ -206,5 +206,17 @@
   "profiles.error.not_found": "That profile no longer exists",
   "profiles.error.io": "The profiles file could not be written",
   "profiles.error.import_format": "That text is not a profile",
-  "profiles.error.cannot_test": "Cannot test now"
+  "profiles.error.cannot_test": "Cannot test now",
+
+  "tray.cancel_typing": "Cancel scheduled typing",
+  "release.focused_window": "the window in focus",
+  "release.notice": "Typing {n} scan(s) from {phone} in {s} s into: {target}. Cancel from the tray menu, the BeepBridge window or the phone.",
+  "release.banner": "Typing {n} scan(s) from {phone} in {s} s into:",
+  "release.cancel": "Cancel",
+  "release.no_watch": "This system gives no window title: the countdown is the only guard, so click the window you want now.",
+  "release.focus_help": "If you click another window, the scans are typed into that one when the countdown ends.",
+  "settings.countdown": "Countdown before a released backlog is typed (seconds)",
+  "settings.countdown_help": "From 3 to 15 seconds. It gives you time to click the right window or cancel.",
+  "reason.focus_changed": "the window in focus changed",
+  "reason.release_cancelled": "the release was cancelled"
 }

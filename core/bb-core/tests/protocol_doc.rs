@@ -49,7 +49,17 @@ fn render() -> String {
         ),
         (
             "Withdraw a scan not yet typed.",
-            PhoneMsg::Cancel { seq: 43 },
+            PhoneMsg::Cancel {
+                seq: Some(43),
+                release: None,
+            },
+        ),
+        (
+            "Withdraw every scan of a backlog release that is not typed yet (protocol 1.1).",
+            PhoneMsg::Cancel {
+                seq: None,
+                release: Some("r-5".into()),
+            },
         ),
         (
             "Phone display name changed.",
@@ -136,7 +146,12 @@ fn render() -> String {
 
     let mut out = String::new();
     let w = &mut out;
-    writeln!(w, "# BeepBridge wire protocol 1.0").unwrap();
+    writeln!(
+        w,
+        "# BeepBridge wire protocol {}.{}",
+        PROTOCOL_VERSION.major, PROTOCOL_VERSION.minor
+    )
+    .unwrap();
     writeln!(w).unwrap();
     writeln!(
         w,

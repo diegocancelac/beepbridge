@@ -4,6 +4,17 @@
 
   let { snap }: { snap: Snapshot } = $props();
   let revealed = $state<Record<string, boolean>>({});
+  let now = $state(Date.now());
+
+  // The countdown is drawn from the end time, so it needs a clock only while one runs.
+  $effect(() => {
+    if (snap.releases.length === 0) return;
+    now = Date.now();
+    const timer = setInterval(() => (now = Date.now()), 250);
+    return () => clearInterval(timer);
+  });
+
+  const seconds = (due: number) => Math.max(0, Math.ceil((due - now) / 1000));
 
   const connected = $derived(snap.phones.filter((p) => p.connected));
   const icon: Record<string, string> = { armed: "●", paused: "❚❚", unavailable: "✕" };
@@ -20,6 +31,23 @@
   };
   const key = (s: { device_id: string; seq: number }) => `${s.device_id}:${s.seq}`;
 </script>
+
+{#each snap.releases as r (r.due + r.phone)}
+  <section class="card attention" role="alert" aria-live="assertive">
+    <div class="row">
+      <div>
+        <h2>
+          <span aria-hidden="true">⏳</span>
+          {t("release.banner", { n: r.count, phone: r.phone, s: seconds(r.due) })}
+        </h2>
+        <div class="target">{r.target ?? t("release.focused_window")}</div>
+        <div class="muted">{r.target ? t("release.focus_help") : t("release.no_watch")}</div>
+      </div>
+      <div class="spacer"></div>
+      <button class="primary" onclick={() => void api.cancelReleases()}>{t("release.cancel")}</button>
+    </div>
+  </section>
+{/each}
 
 <section class="card" class:attention={snap.typing !== "armed"}>
   <div class="row">
@@ -114,3 +142,10 @@
   <div class="muted">{t("status.fingerprint")}: <span class="mono">{snap.fingerprint}</span></div>
   <div class="muted">{t("status.listening", { addresses: snap.addresses.join(", ") || "—", port: snap.port })}</div>
 </section>
+
+<style>
+  .target {
+    font-weight: 600;
+    word-break: break-word;
+  }
+</style>

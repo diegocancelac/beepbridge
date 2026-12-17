@@ -255,7 +255,12 @@ async fn cancel_before_typing_is_final() {
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     phone.scan(1, "A").await;
     assert_eq!(phone.final_ack(1).await.0, Status::Deferred);
-    phone.send(&bb_core::msg::PhoneMsg::Cancel { seq: 1 }).await;
+    phone
+        .send(&bb_core::msg::PhoneMsg::Cancel {
+            seq: Some(1),
+            release: None,
+        })
+        .await;
     assert_eq!(phone.final_ack(1).await, (Status::Cancelled, None));
     pc.handle.send(Command::SetPaused(false));
     phone.scan(1, "A").await;

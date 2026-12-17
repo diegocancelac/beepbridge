@@ -29,6 +29,16 @@ export interface Settings {
   portal_restore_token: string | null;
 }
 
+/** A backlog release counting down (SPEC §6.6). */
+export interface ReleaseView {
+  phone: string;
+  count: number;
+  started: number;
+  due: number;
+  /** Title of the window in focus now; null where the system gives none (Wayland). */
+  target: string | null;
+}
+
 export interface PhoneView {
   id: string;
   name: string;
@@ -80,6 +90,7 @@ export interface Snapshot {
   warnings: string[];
   profiles: ProfileSet;
   profile_test: ProfileTest | null;
+  releases: ReleaseView[];
 }
 
 export type Modifier = "ctrl" | "alt" | "shift" | "meta";
@@ -159,6 +170,7 @@ export const api = {
   saveSettings: (settings: Settings) => invoke<void>("save_settings", { settings }),
   prepareInjector: () => invoke<void>("prepare_injector"),
   resetPortalPermission: () => invoke<void>("reset_portal_permission"),
+  cancelReleases: () => invoke<void>("cancel_releases"),
   saveProfile: (profile: Profile) => invoke<string>("save_profile", { profile }),
   deleteProfile: (id: string) => invoke<void>("delete_profile", { id }),
   importProfiles: (json: string) => invoke<number>("import_profiles", { json }),

@@ -184,6 +184,12 @@ impl Injector for WindowsInjector {
         }
     }
 
+    fn focus_id(&mut self) -> Option<String> {
+        // SAFETY: trivial Win32 call.
+        let w = unsafe { GetForegroundWindow() };
+        (!w.is_null()).then(|| format!("{:x}", w as usize))
+    }
+
     fn type_actions(&mut self, actions: &[Action], char_delay_ms: u32) -> Result<(), InjectError> {
         let delay = Duration::from_millis(u64::from(char_delay_ms));
         for a in actions {

@@ -469,7 +469,19 @@ impl PhoneLink {
     }
 
     pub fn cancel(&mut self, seq_: i64) -> Result<Vec<u8>, LinkError> {
-        self.send(PhoneMsg::Cancel { seq: seq(seq_)? })
+        self.send(PhoneMsg::Cancel {
+            seq: Some(seq(seq_)?),
+            release: None,
+        })
+    }
+
+    /// Withdraws every scan of a release that is not typed yet. Only for PCs that speak
+    /// protocol 1.1 or later (`welcome.v`); the caller checks.
+    pub fn cancel_release(&mut self, release: String) -> Result<Vec<u8>, LinkError> {
+        self.send(PhoneMsg::Cancel {
+            seq: None,
+            release: Some(release),
+        })
     }
 
     pub fn rename(&mut self, name: String) -> Result<Vec<u8>, LinkError> {

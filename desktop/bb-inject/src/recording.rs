@@ -13,6 +13,12 @@ pub struct Recorded {
     pub self_focused: bool,
     pub modifiers_held: bool,
     pub unavailable: Option<Unavailable>,
+    /// The focused window as `(id, title)`. Change it to simulate the user switching window;
+    /// `None` is a platform that exposes no focus (Wayland).
+    pub focus: Option<(String, String)>,
+    /// After this many `type_actions` calls, the focus moves to the given window: the user
+    /// switching window in the middle of a release.
+    pub switch_focus_after: Option<(usize, (String, String))>,
     /// Make the next `type_actions` fail.
     pub fail_next: bool,
     /// Panic inside the next `type_actions`, to simulate a crash mid-injection.
@@ -41,7 +47,9 @@ pub struct RecordingInjector {
 
 impl RecordingInjector {
     pub fn new() -> Self {
-        Self::default()
+        let me = Self::default();
+        me.with(|s| s.focus = Some(("win-1".into(), "Recording".into())));
+        me
     }
 
     pub fn with<R>(&self, f: impl FnOnce(&mut Recorded) -> R) -> R {
@@ -75,7 +83,11 @@ impl Injector for RecordingInjector {
     }
 
     fn focused_title(&mut self) -> Option<String> {
-        Some("Recording".into())
+        self.with(|s| s.focus.as_ref().map(|f| f.1.clone()))
+    }
+
+    fn focus_id(&mut self) -> Option<String> {
+        self.with(|s| s.focus.as_ref().map(|f| f.0.clone()))
     }
 
     fn type_actions(&mut self, actions: &[Action], _char_delay_ms: u32) -> Result<(), InjectError> {
@@ -91,7 +103,15 @@ impl Injector for RecordingInjector {
         if fail {
             return Err(InjectError("simulated failure".into()));
         }
-        self.with(|s| s.calls.push(actions.to_vec()));
+        self.with(|s| {
+            s.calls.push(actions.to_vec());
+            if let Some((n, to)) = s.switch_focus_after.clone()
+                && s.calls.len() >= n
+            {
+                s.focus = Some(to);
+                s.switch_focus_after = None;
+            }
+        });
         Ok(())
     }
 }

@@ -59,6 +59,45 @@ also shows the merged notice).
    label in the middle of the frame is ignored (or one at the edge is accepted), note the
    phone model and orientation: the rule has a rotation parameter to fix it.
 
+## B3 — Release engine on the PC
+
+No phone app support yet (that is B4): drive it with the command-line phone. Pair it once
+(`cargo run -p bb-desktop --example fake_phone -- pair '<link from the Phones section>'`);
+`release A B C` sends a release, `release --cancel-after 2 A B C` cancels it after 2 s.
+The Windows build can use the same tool from another machine pointed at its address
+(copy `fake-phone.json` and change `addr`), or wait for B4 and use the phone.
+
+**Linux (Wayland) + fake phone**
+
+1. Open a text editor, run `release A B C`, click the editor before the 5 s end. The PC
+   shows a system notice and the Status banner "Typing 3 scans … into: the window in
+   focus" (Wayland gives no title) and the tray icon has the amber dot. After 5 s the
+   editor gets `A`, `B`, `C`, each followed by Enter.
+2. `release A B C` and press *Cancel* in the banner: nothing is typed, the tool prints
+   the three scans as `Deferred Some(ReleaseCancelled)`. Repeat cancelling from the tray
+   menu ("Cancel scheduled typing"), and with `--cancel-after 2`.
+3. `release A B C` and press *Pause typing* during the countdown: the scans are handed
+   back as deferred (paused). Lock the screen during the countdown: deferred
+   (screen locked).
+4. Settings → countdown: change to 3 s and repeat: the countdown message says 3.
+5. Close the BeepBridge window (it lives in the tray) and repeat step 1: the notice still
+   appears.
+
+**Windows + fake phone**
+
+1. Notepad focused: `release A B C` shows the title ("Untitled - Notepad") in the notice
+   and banner. During the countdown click a browser text field: within a second the
+   banner changes to that window's title. At the end the text goes to the browser, not
+   Notepad.
+2. Start a long release (`release` with 15–20 codes, with "delay between characters"
+   raised in Settings so it takes a while) and click another window while it types: it
+   stops, the rest are handed back as `Deferred Some(FocusChanged)`, and nothing is typed
+   in the new window.
+3. Win+L during the countdown: nothing is typed, deferred (screen locked).
+4. Cancel from the tray menu and from the banner.
+5. Check that the toast appears and that its text names the window; the buttons are not
+   expected on this system.
+
 ## Pending
 
 - **iOS**: not tested in phase 2. Scanner behaviour (aim window corner coordinates) and the
