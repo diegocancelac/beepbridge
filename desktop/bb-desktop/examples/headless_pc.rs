@@ -5,7 +5,8 @@
 //! `pair` → `CODE <6 digits>`, `typed` → `TYPED <JSON string>`, `lock` / `unlock`
 //! (screen lock refusal), `profile <JSON>` (save one profile → `PROFILE <id>` or
 //! `PROFILE_ERROR <code>`), `delete-profile <id>` (→ `DELETED` or `PROFILE_ERROR <code>`),
-//! `quit`.
+//! `countdown <3-15>` (backlog countdown in seconds → `COUNTDOWN`), `cancel-releases` (the
+//! tray's "Cancel scheduled typing" → `CANCELLED`), `quit`.
 
 use std::io::BufRead;
 
@@ -64,7 +65,25 @@ async fn main() {
             }
             continue;
         }
+        if let Some(n) = line.strip_prefix("countdown ") {
+            if let (Some(mut s), Ok(n)) = (
+                handle.snapshot().await.map(|s| s.settings),
+                n.trim().parse::<u32>(),
+            ) {
+                s.backlog_countdown_s = n;
+                handle.send(Command::UpdateSettings(Box::new(s)));
+                // The snapshot below only answers after the hub handled the command.
+                let _ = handle.snapshot().await;
+                println!("COUNTDOWN");
+            }
+            continue;
+        }
         match line.trim() {
+            "cancel-releases" => {
+                handle.send(Command::CancelReleases);
+                let _ = handle.snapshot().await;
+                println!("CANCELLED");
+            }
             "pair" => {
                 handle.send(Command::OpenPairing);
                 let code = handle

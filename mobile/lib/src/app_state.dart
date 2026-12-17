@@ -65,7 +65,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     if (!reload && book?.pc.id == id) return;
     _disposeActive();
     final pc = pcs.firstWhere((p) => p.id == id);
-    final b = ScanBook(store, pc);
+    final b = ScanBook(store, pc, graceWindow: () => Duration(seconds: settings.graceS));
     await b.load();
     final c = connectionFactory?.call(b) ??
         Connection(book: b, store: store, secret: identity.secret, device: device);

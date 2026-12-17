@@ -314,6 +314,7 @@ void main() {
       expect(s!.code, 'OLD');
       expect(s.profile, 'inv');
       expect(s.batch, 0, reason: 'scans from before batches belong to none');
+      expect(s.resentOf, isNull);
       await upgraded.close();
     });
   });

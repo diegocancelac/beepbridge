@@ -123,6 +123,18 @@ class SettingsScreen extends StatelessWidget {
                 onChanged: (v) => s.set('duplicate_cooldown_s', v),
               ),
             ),
+          ListTile(
+            title: Text(l.graceWindow),
+            subtitle: Text(l.graceHelp),
+            trailing: DropdownButton<int>(
+              value: s.graceS,
+              items: [
+                for (final n in {0, 5, 10, 20, 30, 60, s.graceS}.toList()..sort())
+                  DropdownMenuItem(value: n, child: Text(l.seconds(n))),
+              ],
+              onChanged: (v) => s.set('grace_s', v),
+            ),
+          ),
           ExpansionTile(
             title: Text(l.formatsTitle),
             subtitle: Text(l.formatsHelp),

@@ -245,6 +245,100 @@ void main() {
     await store.close();
   }, skip: skip);
 
+  group('backlog release', () {
+    late Store store;
+    late ScanBook book;
+    late Connection conn;
+    late ffi.Identity me;
+
+    Future<void> pairedBacklog(List<String> codes) async {
+      me = ffi.generateIdentity();
+      final paired = await pairWithPc(
+        addresses: ['127.0.0.1'],
+        port: pc.port,
+        code: await pc.ask('pair'),
+        secret: me.secret,
+        device: device,
+      );
+      store = await Store.open(factory: databaseFactoryFfi, path: inMemoryDatabasePath);
+      await store.savePc(paired);
+      // No grace window: whatever was captured while offline is backlog.
+      book = ScanBook(store, paired, graceWindow: () => Duration.zero);
+      await book.load();
+      for (final c in codes) {
+        await book.capture(c, 'qr');
+      }
+      conn = Connection(book: book, store: store, secret: me.secret, device: device)..start();
+      await until(() => conn.status == LinkStatus.online);
+      expect(await pc.typed(), '', reason: 'nothing is typed by reconnecting');
+      expect(book.backlog, hasLength(codes.length));
+    }
+
+    tearDown(() async {
+      conn.dispose();
+      book.dispose();
+      await store.close();
+    });
+
+    test('Send: countdown on both sides, then typed in order as one block', () async {
+      await pc.ask('countdown 3');
+      await pairedBacklog(['A', 'B', 'C']);
+      final run = (await book.release())!;
+      await until(() => book.countingDown.isNotEmpty);
+      expect(book.countingDown.single.id, run.id);
+      expect(book.countingDown.single.target, isNotEmpty, reason: 'the PC names the window');
+      expect(await pc.typed(), '', reason: 'still counting down');
+      await until(() => book.open.isEmpty, timeout: const Duration(seconds: 15));
+      expect(await pc.typed(), 'A<Enter>B<Enter>C<Enter>');
+      expect(book.recent.every((s) => s.state == ScanState.typed), isTrue);
+      expect(book.countingDown, isEmpty);
+    });
+
+    test('Cancel from the phone: nothing is typed and the scans are backlog again', () async {
+      await pc.ask('countdown 5');
+      await pairedBacklog(['A', 'B']);
+      final run = (await book.release())!;
+      await until(() => book.countingDown.isNotEmpty);
+      expect(book.canCancelRelease, isTrue);
+      expect(book.cancelRelease(run), isTrue);
+      await until(() => book.backlog.length == 2);
+      expect(book.backlog.every((s) => s.reason == 'release_cancelled'), isTrue);
+      expect(book.countingDown, isEmpty);
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      expect(await pc.typed(), '');
+
+      // The same scans, same seq, can be sent again and are typed this time.
+      final seqs = book.backlog.map((s) => s.seq).toList();
+      await pc.ask('countdown 3');
+      await book.release();
+      await until(() => book.open.isEmpty, timeout: const Duration(seconds: 15));
+      expect(await pc.typed(), 'A<Enter>B<Enter>');
+      expect(book.recent.map((s) => s.seq).toSet(), seqs.toSet());
+    });
+
+    test('Cancel from the PC hands the scans back to the phone', () async {
+      await pc.ask('countdown 5');
+      await pairedBacklog(['A']);
+      await book.release();
+      await until(() => book.countingDown.isNotEmpty);
+      expect(await pc.ask('cancel-releases'), 'CANCELLED');
+      await until(() => book.backlog.length == 1);
+      expect(book.backlog.single.reason, 'release_cancelled');
+      expect(await pc.typed(), '');
+    });
+
+    test('a scan captured during the countdown joins it and keeps the order', () async {
+      await pc.ask('countdown 4');
+      await pairedBacklog(['A']);
+      await book.release();
+      await until(() => book.countingDown.isNotEmpty);
+      final b = await book.capture('B', 'qr');
+      expect(b.state, ScanState.sent);
+      await until(() => book.open.isEmpty, timeout: const Duration(seconds: 15));
+      expect(await pc.typed(), 'A<Enter>B<Enter>');
+    });
+  });
+
   test('a wrong code never pairs', () async {
     final me = ffi.generateIdentity();
     final code = await pc.ask('pair');

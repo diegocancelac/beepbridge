@@ -172,7 +172,7 @@ class LEs extends L {
 
   @override
   String backlogBanner(int count, String pc) {
-    return '$count escaneos sin enviar a $pc. En esta versión solo se pueden descartar; los nuevos esperan detrás.';
+    return '$count escaneos sin enviar a $pc. No se teclea nada hasta que los envíes; los nuevos esperan detrás.';
   }
 
   @override
@@ -469,4 +469,111 @@ class LEs extends L {
   @override
   String get formatsHelp =>
       'Menos formatos, menos lecturas erróneas. Siempre queda al menos uno activo.';
+
+  @override
+  String get reasonFocusChanged => 'cambió la ventana enfocada';
+
+  @override
+  String get reasonReleaseCancelled => 'se canceló el tecleo';
+
+  @override
+  String get reasonMarkedTyped => 'marcado como tecleado por ti';
+
+  @override
+  String get review => 'Revisar';
+
+  @override
+  String countdownBanner(int count, int seconds, String target) {
+    return 'Tecleando $count escaneos en $seconds s en: $target';
+  }
+
+  @override
+  String countdownBannerNoTarget(int count, int seconds) {
+    return 'Tecleando $count escaneos en $seconds s en la ventana enfocada';
+  }
+
+  @override
+  String typedSummary(int count) {
+    return '$count tecleados';
+  }
+
+  @override
+  String cannotSend(String reason) {
+    return 'No se puede enviar ahora: $reason';
+  }
+
+  @override
+  String get pendingTitle => 'Escaneos pendientes';
+
+  @override
+  String get pendingEmpty => 'No hay nada pendiente.';
+
+  @override
+  String sectionBacklog(int count) {
+    return 'Retenidos en este móvil ($count)';
+  }
+
+  @override
+  String get backlogHelp =>
+      'No se teclea nada hasta que lo envíes. El PC hace una cuenta atrás antes y puedes cancelar.';
+
+  @override
+  String sectionInFlight(int count) {
+    return 'Esperando al PC ($count)';
+  }
+
+  @override
+  String sectionUncertain(int count) {
+    return 'Puede que se tecleara o no ($count)';
+  }
+
+  @override
+  String get uncertainHelp =>
+      'El PC no pudo saber si se tecleó. Mira la aplicación de destino: si el texto está, márcalo como tecleado; si no, reenvíalo como un escaneo nuevo.';
+
+  @override
+  String get sendAll => 'Enviar todo';
+
+  @override
+  String sendSelected(int count) {
+    return 'Enviar $count seleccionados';
+  }
+
+  @override
+  String get resend => 'Reenviar';
+
+  @override
+  String get markTyped => 'Marcar como tecleado';
+
+  @override
+  String ageSeconds(int n) {
+    return 'hace $n s';
+  }
+
+  @override
+  String ageMinutes(int n) {
+    return 'hace $n min';
+  }
+
+  @override
+  String ageHours(int n) {
+    return 'hace $n h';
+  }
+
+  @override
+  String get graceWindow => 'Periodo de gracia';
+
+  @override
+  String get graceHelp =>
+      'Tras un corte breve, los escaneos retenidos menos tiempo que esto se reenvían solos. 0 lo desactiva.';
+
+  @override
+  String seconds(int n) {
+    return '$n s';
+  }
+
+  @override
+  String uncertainBanner(int count) {
+    return '$count escaneos pueden haberse tecleado o no.';
+  }
 }

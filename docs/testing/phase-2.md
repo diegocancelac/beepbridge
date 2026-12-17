@@ -98,6 +98,40 @@ The Windows build can use the same tool from another machine pointed at its addr
 5. Check that the toast appears and that its text names the window; the buttons are not
    expected on this system.
 
+## B4 — Grace window, backlog and release on the phone
+
+Needs the PC app and the Android app. Raise the PC's backlog countdown to 10 s in Settings
+to have time to look. In the phone's Settings the *Grace window* is 10 s.
+
+**Linux (Wayland) + Android** (and the same on **Windows + Android**: use Notepad, and look
+at the title shown in both countdowns)
+
+1. Scan in burst mode, turn the phone's Wi-Fi off for about 3 s and on again. Scans taken
+   meanwhile are sent by themselves when it returns, once each, in order, with no pending
+   banner left behind.
+2. Turn Wi-Fi off, scan 5 codes, wait over 15 s (more than the grace window), turn it on.
+   Nothing is typed. The scanner shows "5 scans not sent" with Review / Send / Discard,
+   and the badge says 5. New scans taken now join the end of the backlog.
+3. Tap *Review*: the five are listed with age and reason. Tick two and press *Send 2
+   selected*: the PC shows its countdown (notice, banner, tray) and the phone shows
+   "Typing 2 scans in N s into: …" with *Cancel*. After the countdown the two are typed in
+   order and the phone shows one "2 typed" notice and one beep.
+4. Press *Send all* for the rest, then *Cancel* on the phone during the countdown:
+   nothing is typed and all go back to the list, as "typing was cancelled". Send again and
+   this time cancel from the PC (banner button, tray): the same. Neither is ever resent by
+   itself, even if you reconnect within 10 s.
+5. During a countdown scan one more code: it is typed after the others, not before.
+6. During a countdown click another window on the PC: the target in the PC's notice and
+   in the phone's banner changes within about a second (Windows and X11; on Wayland the
+   text says "the window in focus"). The scans are typed into the new window.
+7. Send a long release (20 codes) and click another window while it types: the typing
+   stops and the rest return to the list as "the window in focus changed". (Windows.)
+8. Send a release and kill the PC app (Task Manager on Windows, `kill` on Linux) during
+   the countdown or typing. Restart the PC and let the phone reconnect: scans that were
+   being typed show under *May or may not be typed*; press *Resend* on one: it is sent as
+   a new scan with the countdown. Press *Mark as typed* on another: it just disappears.
+9. Set the grace window to 0 in Settings and repeat step 1: now the scans are backlog.
+
 ## Pending
 
 - **iOS**: not tested in phase 2. Scanner behaviour (aim window corner coordinates) and the

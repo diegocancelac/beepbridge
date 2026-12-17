@@ -13,7 +13,7 @@ class Store {
 
   final Database _db;
 
-  static const _version = 3;
+  static const _version = 4;
 
   static Future<Store> open({DatabaseFactory? factory, String? path}) async {
     final f = factory ?? databaseFactory;
@@ -30,6 +30,9 @@ class Store {
           }
           if (from < 3) {
             await db.execute('ALTER TABLE scans ADD COLUMN batch INTEGER NOT NULL DEFAULT 0');
+          }
+          if (from < 4) {
+            await db.execute('ALTER TABLE scans ADD COLUMN resent_of INTEGER');
           }
         },
         onConfigure: (db) async {
@@ -67,6 +70,7 @@ class Store {
               updated_at INTEGER NOT NULL,
               profile TEXT NOT NULL DEFAULT 'default',
               batch INTEGER NOT NULL DEFAULT 0,
+              resent_of INTEGER,
               PRIMARY KEY (pc_id, seq)
             )''');
           await db.execute('CREATE INDEX scans_state ON scans (pc_id, state)');
@@ -193,6 +197,7 @@ class Store {
     DateTime at, {
     String profile = defaultProfileId,
     int batch = 0,
+    int? resentOf,
   }) =>
       _db.transaction((t) async {
         final rows = await t.query('pcs', columns: ['next_seq'], where: 'id = ?', whereArgs: [pcId]);
@@ -207,6 +212,7 @@ class Store {
           state: ScanState.unsent,
           profile: profile,
           batch: batch,
+          resentOf: resentOf,
         );
         await t.insert('scans', _scanRow(s));
         await t.update('pcs', {'next_seq': seq + 1}, where: 'id = ?', whereArgs: [pcId]);
@@ -272,6 +278,19 @@ class Store {
     return rows.map(_scanFrom).toList();
   }
 
+  /// Uncertain scans the user has not dealt with: not resent and not marked as typed. Oldest
+  /// first. They stay `uncertain` (final) in storage; resending creates a new scan that
+  /// points back to them with `resent_of`.
+  Future<List<ScanRecord>> openUncertain(String pcId) async {
+    final rows = await _db.rawQuery(
+      "SELECT * FROM scans s WHERE s.pc_id = ? AND s.state = 'uncertain' "
+      'AND NOT EXISTS (SELECT 1 FROM scans n WHERE n.pc_id = s.pc_id AND n.resent_of = s.seq) '
+      'ORDER BY s.seq',
+      [pcId],
+    );
+    return rows.map(_scanFrom).toList();
+  }
+
   Map<String, Object?> _scanRow(ScanRecord s) => {
         'pc_id': s.pcId,
         'seq': s.seq,
@@ -283,6 +302,7 @@ class Store {
         'updated_at': s.updatedAt.millisecondsSinceEpoch,
         'profile': s.profile,
         'batch': s.batch,
+        'resent_of': s.resentOf,
       };
 
   ScanRecord _scanFrom(Map<String, Object?> r) => ScanRecord(
@@ -296,5 +316,6 @@ class Store {
         updatedAt: DateTime.fromMillisecondsSinceEpoch(r['updated_at']! as int),
         profile: r['profile']! as String,
         batch: r['batch']! as int,
+        resentOf: r['resent_of'] as int?,
       );
 }

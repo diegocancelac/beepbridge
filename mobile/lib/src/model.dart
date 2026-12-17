@@ -50,6 +50,7 @@ class ScanRecord {
     DateTime? updatedAt,
     this.profile = defaultProfileId,
     this.batch = 0,
+    this.resentOf,
   }) : updatedAt = updatedAt ?? capturedAt;
 
   final String pcId;
@@ -63,6 +64,9 @@ class ScanRecord {
 
   /// Batch number the scan was captured in (0 for scans from before batches).
   final int batch;
+
+  /// `seq` of the uncertain scan this one was created from ("Resend"), if any.
+  final int? resentOf;
   ScanState state;
 
   /// Protocol reason (`paused`, `screen_locked`…) or a phone-side one (`offline`,
@@ -81,6 +85,7 @@ class ScanRecord {
         updatedAt: updatedAt,
         profile: profile,
         batch: batch,
+        resentOf: resentOf,
       );
 }
 

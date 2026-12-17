@@ -247,7 +247,10 @@ class Connection extends ChangeNotifier {
         await book.applyStatuses(_items(ev));
         if (gen != _generation) return;
         _attempt = 0;
-        book.linkReady(_sendScan);
+        final link = _live(gen);
+        if (link == null) return;
+        // `cancel` by release exists from protocol 1.1; an older PC has no countdown either.
+        book.linkReady(_sendScan, canceller: link.canCancelRelease() ? _cancelRelease : null);
         _startPing(gen);
         _set(LinkStatus.online);
       case ffi.PcEventKind.ack:
@@ -270,6 +273,9 @@ class Connection extends ChangeNotifier {
         }
         _lost(gen);
       case ffi.PcEventKind.countdown:
+        final id = ev.countdownRelease;
+        final seconds = ev.countdownSeconds;
+        if (id != null && seconds != null) book.countdown(id, seconds, ev.countdownTarget);
       case ffi.PcEventKind.pong:
       case ffi.PcEventKind.ignored:
         break;
@@ -284,7 +290,7 @@ class Connection extends ChangeNotifier {
   List<(int, String, String?)> _items(ffi.PcEvent ev) =>
       [for (final s in ev.statuses) (s.seq, s.status, s.reason)];
 
-  bool _sendScan(ScanRecord s) {
+  bool _sendScan(ScanRecord s, {String? release}) {
     final link = _link;
     if (link == null || _socket == null) return false;
     try {
@@ -294,7 +300,19 @@ class Connection extends ChangeNotifier {
         format: s.format,
         atMs: s.capturedAt.millisecondsSinceEpoch,
         profile: s.profile,
+        release: release,
       ));
+      return true;
+    } on ffi.LinkError {
+      return false;
+    }
+  }
+
+  bool _cancelRelease(String release) {
+    final link = _link;
+    if (link == null || _socket == null) return false;
+    try {
+      _write(link.cancelRelease(release: release));
       return true;
     } on ffi.LinkError {
       return false;

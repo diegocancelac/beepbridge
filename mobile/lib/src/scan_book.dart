@@ -2,6 +2,7 @@
 // The connection feeds it; it never touches sockets itself, so it is tested directly.
 
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
@@ -11,7 +12,13 @@ import 'store.dart';
 
 /// One feedback event for the UI and the sound/haptic player.
 class FeedbackEvent {
-  const FeedbackEvent(this.outcome, {this.scan, this.reason, this.pendingCount = 0});
+  const FeedbackEvent(
+    this.outcome, {
+    this.scan,
+    this.reason,
+    this.pendingCount = 0,
+    this.typedCount = 0,
+  });
 
   final Outcome outcome;
   final ScanRecord? scan;
@@ -19,10 +26,58 @@ class FeedbackEvent {
 
   /// Scans held by the phone for this PC after this event.
   final int pendingCount;
+
+  /// For a [Outcome.sent] that sums up several scans (a finished release, or a `sync` that
+  /// reported many): how many were typed. 0 for a single scan.
+  final int typedCount;
 }
 
-/// Writes one scan to the live connection. Returns `false` when nothing could be written.
-typedef ScanWriter = bool Function(ScanRecord scan);
+/// Writes one scan to the live connection, as part of backlog release [release] if given.
+/// Returns `false` when nothing could be written.
+typedef ScanWriter = bool Function(ScanRecord scan, {String? release});
+
+/// Asks the PC to give back every scan of a release that is not typed yet. Returns `false`
+/// when nothing could be written.
+typedef ReleaseCanceller = bool Function(String release);
+
+/// Most scans one release carries (SPEC §6.6 rule 5).
+const maxRelease = 200;
+
+/// Unsent reasons that mean "the user (or a window change) stopped this one": the grace
+/// window never sends them again by itself.
+const heldReasons = {'release_cancelled', 'focus_changed'};
+
+/// A backlog release this phone sent, from the first scan to the last status.
+class ReleaseRun {
+  ReleaseRun(this.id, this.startedAt);
+
+  final String id;
+  final DateTime startedAt;
+  final Set<int> seqs = {};
+
+  /// When the PC will start typing, from its latest `countdown`. `null` until it answers.
+  DateTime? endsAt;
+
+  /// Where the PC says the scans will go (a window title), if it knows.
+  String? target;
+
+  /// Scans of this release the PC reported typed so far.
+  int typed = 0;
+
+  int get count => seqs.length;
+
+  Duration left(DateTime now) {
+    final e = endsAt;
+    return e == null || !e.isAfter(now) ? Duration.zero : e.difference(now);
+  }
+
+  bool counting(DateTime now) => endsAt != null && endsAt!.isAfter(now);
+}
+
+String newReleaseId() {
+  final r = Random.secure();
+  return [for (var i = 0; i < 16; i++) r.nextInt(256).toRadixString(16).padLeft(2, '0')].join();
+}
 
 class ScanBook extends ChangeNotifier {
   ScanBook(
@@ -30,19 +85,33 @@ class ScanBook extends ChangeNotifier {
     this.pc, {
     DateTime Function()? clock,
     this.receivedTimeout = const Duration(seconds: 3),
-  }) : _clock = clock ?? DateTime.now;
+    Duration Function()? graceWindow,
+    String Function()? releaseId,
+  })  : _clock = clock ?? DateTime.now,
+        _grace = graceWindow ?? (() => const Duration(seconds: 10)),
+        _newReleaseId = releaseId ?? newReleaseId;
 
   final Store store;
   final PcRecord pc;
   final DateTime Function() _clock;
   final Duration receivedTimeout;
+  final Duration Function() _grace;
+  final String Function() _newReleaseId;
 
   final _feedback = StreamController<FeedbackEvent>.broadcast();
   final _profileGone = StreamController<String>.broadcast();
   final Map<int, Timer> _waitingReceived = {};
+  final Map<String, ReleaseRun> _releases = {};
+  final Map<int, String> _releaseOf = {};
+  Timer? _heldNotice;
+  String? _heldReason;
+  Future<void> _serial = Future.value();
 
   List<ScanRecord> recent = [];
   List<ScanRecord> open = [];
+
+  /// Uncertain scans the user has not resent or marked yet.
+  List<ScanRecord> uncertain = [];
 
   // Link facts, set by the connection.
   bool ready = false;
@@ -52,6 +121,7 @@ class ScanBook extends ChangeNotifier {
   List<String> warnings = const [];
   bool suspect = false;
   ScanWriter? _writer;
+  ReleaseCanceller? _canceller;
 
   Stream<FeedbackEvent> get feedback => _feedback.stream;
 
@@ -74,6 +144,22 @@ class ScanBook extends ChangeNotifier {
 
   List<int> get unconfirmed => unconfirmedSeqs(open);
 
+  /// The scans only the phone holds, oldest first.
+  List<ScanRecord> get backlog =>
+      [for (final s in open) if (s.state == ScanState.unsent) s]..sort((a, b) => a.seq - b.seq);
+
+  /// Scans written to the PC with no final status yet.
+  List<ScanRecord> get inFlight => [for (final s in open) if (s.state.isSentUnconfirmed) s];
+
+  /// Releases whose countdown is running, soonest first.
+  List<ReleaseRun> get countingDown => [
+        for (final r in _releases.values)
+          if (r.counting(_clock())) r,
+      ]..sort((a, b) => a.endsAt!.compareTo(b.endsAt!));
+
+  /// Whether the PC understands "cancel this release" (protocol 1.1).
+  bool get canCancelRelease => _canceller != null;
+
   LinkView get view => LinkView(
         ready: ready && _writer != null,
         typing: typing,
@@ -91,43 +177,61 @@ class ScanBook extends ChangeNotifier {
     }
     final stored = (await store.readSettings())[Store.batchKey(pc.id)];
     batch = int.tryParse(stored ?? '') ?? 1;
-    open = await store.openScans(pc.id);
-    recent = await store.recent(pc.id);
-    notifyListeners();
+    await _reload();
+  }
+
+  /// Runs [f] after everything queued before it: captures and sends that touch the same
+  /// scans never overlap, so the order of `seq` is the order on the wire.
+  Future<T> _locked<T>(Future<T> Function() f) {
+    final run = _serial.then((_) => f());
+    _serial = run.then<void>((_) {}, onError: (Object _) {});
+    return run;
   }
 
   // Connection events --------------------------------------------------------------------
 
-  /// `welcome` and `sync` processed: new scans can go live.
-  void linkReady(ScanWriter writer) {
+  /// `welcome` and `sync` processed: new scans can go live. Scans held from before are sent
+  /// again by themselves only if every one is within the grace window (SPEC §6.6 rule 2).
+  void linkReady(ScanWriter writer, {ReleaseCanceller? canceller}) {
     _writer = writer;
+    _canceller = canceller;
     ready = true;
     suspect = false;
     notifyListeners();
+    unawaited(_applyGrace());
   }
 
   void linkState(String typing, String? reason, int queue, List<String> warnings) {
+    final wasArmed = this.typing == 'armed';
     this.typing = typing;
     typingReason = reason;
     pcQueue = queue;
     this.warnings = warnings;
     notifyListeners();
+    // The PC is typing again after a pause or an unavailable spell.
+    if (ready && !wasArmed && typing == 'armed') unawaited(_applyGrace());
   }
 
   void linkLost() {
     _writer = null;
+    _canceller = null;
     ready = false;
     suspect = false;
     for (final t in _waitingReceived.values) {
       t.cancel();
     }
     _waitingReceived.clear();
+    // The PC cancels a countdown when the phone drops; `sync` says what became of the scans.
+    _releases.clear();
+    _releaseOf.clear();
     notifyListeners();
   }
 
   /// Applies `ack` and `sync` items.
   Future<void> applyStatuses(List<(int, String, String?)> items) async {
     final outcomes = <(Outcome, ScanRecord)>[];
+    final touched = <String>{};
+    var typedInRelease = 0;
     for (final (seq, status, reason) in items) {
       if (status == 'received' || status == 'typing') {
         _waitingReceived.remove(seq)?.cancel();
@@ -145,12 +249,71 @@ class ScanBook extends ChangeNotifier {
         ..reason = t.reason
         ..updatedAt = _clock();
       await store.updateScan(s);
-      if (t.outcome != null) outcomes.add((t.outcome!, s));
+      final rid = _releaseOf[seq];
+      final run = rid == null ? null : _releases[rid];
+      if (run != null) touched.add(run.id);
+      if (t.outcome == Outcome.sent && run != null) {
+        // One summary when the release ends, not one beep per scan.
+        run.typed++;
+        typedInRelease++;
+      } else if (t.outcome == Outcome.pending && heldReasons.contains(t.reason)) {
+        _noteHeld(t.reason!);
+      } else if (t.outcome != null) {
+        outcomes.add((t.outcome!, s));
+      }
     }
     await _reload();
+    // Many scans typed in one report (a `sync` after a reconnect): one beep, one summary.
+    final sent = [for (final (o, _) in outcomes) if (o == Outcome.sent) o];
+    var summarised = false;
     for (final (o, s) in outcomes) {
+      if (o == Outcome.sent && sent.length > 1) {
+        if (!summarised) {
+          summarised = true;
+          _emit(Outcome.sent, typedCount: sent.length);
+        }
+        continue;
+      }
       _emit(o, scan: s, reason: s.reason);
     }
+    if (typedInRelease > 0 || touched.isNotEmpty) _finishReleases(touched);
+  }
+
+  /// Scans handed back because a release was cancelled or the window changed give one
+  /// notice for the lot, a moment after the first one arrives, with the count by then.
+  void _noteHeld(String reason) {
+    _heldReason ??= reason;
+    _heldNotice ??= Timer(const Duration(milliseconds: 400), () {
+      final r = _heldReason;
+      _heldNotice = null;
+      _heldReason = null;
+      if (r != null) _emit(Outcome.pending, reason: r);
+    });
+  }
+
+  void _finishReleases(Set<String> ids) {
+    for (final id in ids) {
+      final run = _releases[id];
+      if (run == null) continue;
+      final waiting = run.seqs.any((q) => _find(q)?.state.isSentUnconfirmed ?? false);
+      if (waiting) continue;
+      _releases.remove(id);
+      for (final q in run.seqs) {
+        _releaseOf.remove(q);
+      }
+      if (run.typed > 0) _emit(Outcome.sent, typedCount: run.typed);
+    }
+    notifyListeners();
+  }
+
+  /// The PC announced (or refreshed) the countdown of [release].
+  void countdown(String release, int seconds, String? target) {
+    final run = _releases[release];
+    if (run == null) return;
+    run
+      ..endsAt = _clock().add(Duration(seconds: seconds))
+      ..target = target;
+    notifyListeners();
   }
 
   /// Starts a new batch: `never-in-batch` scans everything again.
@@ -194,42 +357,155 @@ class ScanBook extends ChangeNotifier {
   // User actions -------------------------------------------------------------------------
 
   /// A code was read (or typed by hand). Stored with its `seq` first, then sent or kept.
-  Future<ScanRecord> capture(String code, String format) async {
-    final s = await store.capture(
-      pc.id,
-      code,
-      format,
-      _clock(),
-      profile: profile.id,
-      batch: batch,
-    );
-    _emit(Outcome.captured, scan: s);
-    final reason = pendingReason(view, typingReason: typingReason);
-    final writer = _writer;
-    if (reason == null && writer != null) {
-      // Persist `sent` before writing: once bytes may have left, the scan must never be
-      // discardable again until the PC says what happened.
-      s
-        ..state = ScanState.sent
-        ..updatedAt = _clock();
-      await store.updateScan(s);
-      final ok = writer(s);
-      if (ok) {
-        _waitingReceived[s.seq] = Timer(receivedTimeout, () => _noReceived(s.seq));
-      } else {
-        _emit(Outcome.pending, scan: s, reason: 'offline');
-      }
-    } else {
-      s
-        ..reason = reason
-        ..updatedAt = _clock();
-      await store.updateScan(s);
-      await _reload();
-      _emit(Outcome.pending, scan: s, reason: reason);
-      return s;
+  Future<ScanRecord> capture(String code, String format) => _locked(() async {
+        final s = await store.capture(
+          pc.id,
+          code,
+          format,
+          _clock(),
+          profile: profile.id,
+          batch: batch,
+        );
+        _emit(Outcome.captured, scan: s);
+        final reason = pendingReason(view, typingReason: typingReason);
+        if (reason == null && _writer != null) {
+          // While a countdown runs the PC types in order only if this scan joins it: a live
+          // scan would be typed before the ones it counts down.
+          final join = _joinable();
+          join?.seqs.add(s.seq);
+          await _dispatch(s, release: join?.id);
+        } else {
+          s
+            ..reason = reason
+            ..updatedAt = _clock();
+          await store.updateScan(s);
+          await _reload();
+          _emit(Outcome.pending, scan: s, reason: reason);
+          return s;
+        }
+        await _reload();
+        return s;
+      });
+
+  /// The release a new scan should join: one whose countdown is still running with time to
+  /// spare, or that was sent a moment ago and has not been answered yet.
+  ReleaseRun? _joinable() {
+    final now = _clock();
+    ReleaseRun? best;
+    for (final r in _releases.values) {
+      final end = r.endsAt;
+      final open = end == null
+          ? now.difference(r.startedAt) < const Duration(seconds: 2)
+          : end.isAfter(now.add(const Duration(milliseconds: 500)));
+      if (open && (best == null || r.startedAt.isAfter(best.startedAt))) best = r;
     }
+    return best;
+  }
+
+  /// Writes [s] to the PC. Persists `sent` before writing: once bytes may have left, the scan
+  /// must never be discardable again until the PC says what happened.
+  Future<bool> _dispatch(ScanRecord s, {String? release}) async {
+    final writer = _writer;
+    if (writer == null) return false;
+    s
+      ..state = ScanState.sent
+      ..reason = null
+      ..updatedAt = _clock();
+    await store.updateScan(s);
+    if (release != null) _releaseOf[s.seq] = release;
+    final ok = writer(s, release: release);
+    if (ok) {
+      _waitingReceived[s.seq] = Timer(receivedTimeout, () => _noReceived(s.seq));
+    } else {
+      _emit(Outcome.pending, scan: s, reason: 'offline');
+    }
+    return ok;
+  }
+
+  /// Sends again, by themselves, the scans held while the link was down or the PC paused, if
+  /// every one of them is younger than the grace window (SPEC §6.6 rule 2). Otherwise they
+  /// stay as backlog until the user sends them.
+  Future<void> _applyGrace() => _locked(() async {
+        if (!ready || _writer == null || typing != 'armed' || suspect) return;
+        final held = backlog;
+        if (held.isEmpty) return;
+        final grace = _grace();
+        final now = _clock();
+        final brief = grace > Duration.zero &&
+            held.every((s) => now.difference(s.capturedAt) < grace && !heldReasons.contains(s.reason));
+        if (!brief) {
+          notifyListeners();
+          return;
+        }
+        for (final s in held) {
+          if (!await _dispatch(s)) break;
+        }
+        await _reload();
+      });
+
+  /// Why a release cannot start now, or `null` when it can.
+  String? get sendBlockedReason {
+    if (!ready || _writer == null) return 'offline';
+    if (typing != 'armed') return typingReason ?? typing;
+    if (suspect) return 'no_reply';
+    return null;
+  }
+
+  /// "Send": releases the backlog (or the scans in [seqs]) to be typed after the PC's
+  /// countdown, at most [maxRelease] of them, oldest first. Returns `null` when nothing was
+  /// sent.
+  Future<ReleaseRun?> release({Iterable<int>? seqs}) => _locked(() async {
+        if (sendBlockedReason != null) return null;
+        final wanted = seqs?.toSet();
+        var list = [for (final s in backlog) if (wanted == null || wanted.contains(s.seq)) s];
+        if (list.length > maxRelease) list = list.sublist(0, maxRelease);
+        if (list.isEmpty) return null;
+        final run = ReleaseRun(_newReleaseId(), _clock())..seqs.addAll(list.map((s) => s.seq));
+        _releases[run.id] = run;
+        for (final s in list) {
+          if (!await _dispatch(s, release: run.id)) break;
+        }
+        await _reload();
+        return run;
+      });
+
+  /// Asks the PC to give back the scans of [run] that are not typed yet. They return to the
+  /// backlog (as `deferred`) with the same `seq`.
+  bool cancelRelease(ReleaseRun run) => _canceller?.call(run.id) ?? false;
+
+  /// "Resend" for an uncertain scan: a new scan with a new `seq` and the same code, in the
+  /// backlog. The old one is never sent again (SPEC §6.5).
+  Future<ScanRecord?> resend(int seq) => _locked(() async {
+        final old = await store.scan(pc.id, seq);
+        if (old == null || old.state != ScanState.uncertain) return null;
+        final s = await store.capture(
+          pc.id,
+          old.code,
+          old.format,
+          _clock(),
+          profile: old.profile,
+          batch: batch,
+          resentOf: seq,
+        );
+        s
+          ..reason = 'backlog'
+          ..updatedAt = _clock();
+        await store.updateScan(s);
+        await _reload();
+        return s;
+      });
+
+  /// "Mark as typed": the user checked the target and it is there.
+  Future<bool> markTyped(int seq) async {
+    final s = await store.scan(pc.id, seq);
+    if (s == null || s.state != ScanState.uncertain) return false;
+    s
+      ..state = ScanState.typed
+      ..reason = 'marked_typed'
+      ..updatedAt = _clock();
+    await store.updateScan(s);
     await _reload();
-    return s;
+    return true;
   }
 
   void _noReceived(int seq) {
@@ -270,19 +546,31 @@ class ScanBook extends ChangeNotifier {
   Future<void> _reload() async {
     open = await store.openScans(pc.id);
     recent = await store.recent(pc.id);
+    uncertain = await store.openUncertain(pc.id);
     notifyListeners();
   }
 
-  void _emit(Outcome o, {ScanRecord? scan, String? reason}) {
+  void _emit(Outcome o, {ScanRecord? scan, String? reason, int typedCount = 0}) {
     if (_feedback.isClosed) return;
-    _feedback.add(FeedbackEvent(o, scan: scan, reason: reason, pendingCount: pendingCount));
+    _feedback.add(FeedbackEvent(o,
+        scan: scan, reason: reason, pendingCount: pendingCount, typedCount: typedCount));
+  }
+
+  bool _disposed = false;
+
+  /// A late event of a closing connection must not trip over a disposed book.
+  @override
+  void notifyListeners() {
+    if (!_disposed) super.notifyListeners();
   }
 
   @override
   void dispose() {
+    _heldNotice?.cancel();
     linkLost();
     _feedback.close();
     _profileGone.close();
+    _disposed = true;
     super.dispose();
   }
 }

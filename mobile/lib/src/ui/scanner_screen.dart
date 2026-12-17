@@ -11,7 +11,9 @@ import '../connection.dart';
 import '../model.dart';
 import '../rules.dart';
 import '../scan_book.dart';
+import 'banner.dart';
 import 'pc_detail_screen.dart';
+import 'pending_screen.dart';
 import 'pcs_screen.dart';
 import 'settings_screen.dart';
 import 'texts.dart';
@@ -156,7 +158,18 @@ class _ScannerScreenState extends State<ScannerScreen> {
           if (mounted) setState(() => _flash = false);
         });
       case Outcome.sent:
-        break;
+        // A finished release (or a `sync` with many) is one notice, not one per scan.
+        if (e.typedCount > 0) {
+          messenger.hideCurrentSnackBar();
+          messenger.showSnackBar(SnackBar(
+            content: Row(children: [
+              const Icon(Icons.check_circle),
+              const SizedBox(width: 12),
+              Expanded(child: Text(l.typedSummary(e.typedCount))),
+            ]),
+            duration: const Duration(seconds: 4),
+          ));
+        }
       case Outcome.pending:
         // Consecutive pending notices merge: the new one replaces the old, with the count.
         messenger.hideCurrentSnackBar();
@@ -318,11 +331,12 @@ class _ScannerScreenState extends State<ScannerScreen> {
               if (book.pendingCount > 0)
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 4),
-                  child: Chip(
+                  child: ActionChip(
                     avatar: const Icon(Icons.schedule, size: 16, color: Attention.pendingFg),
                     backgroundColor: Attention.pendingBg,
                     label: Text(l.pendingBadge(book.pendingCount),
                         style: const TextStyle(color: Attention.pendingFg)),
+                    onPressed: () => _review(book),
                   ),
                 ),
               IconButton(
@@ -448,31 +462,55 @@ class _ScannerScreenState extends State<ScannerScreen> {
         'version' => l.errorVersion,
         _ => l.errorNotPaired,
       };
-      out.add(_Banner(icon: Icons.error, text: text, error: true));
+      out.add(AttentionBanner(icon: Icons.error, text: text, error: true));
     }
     if (book.ready && book.typing == 'paused') {
-      out.add(_Banner(icon: Icons.pause_circle, text: l.pcPaused));
+      out.add(AttentionBanner(icon: Icons.pause_circle, text: l.pcPaused));
     } else if (book.ready && book.typing == 'unavailable') {
-      out.add(_Banner(
+      out.add(AttentionBanner(
           icon: Icons.keyboard_hide, text: l.pcUnavailable(reasonText(l, book.typingReason))));
     }
     if (book.warnings.contains('scan_log_failing')) {
-      out.add(_Banner(icon: Icons.warning, text: l.warningScanLog));
+      out.add(AttentionBanner(icon: Icons.warning, text: l.warningScanLog));
     }
+    out.add(CountdownBanners(book: book));
     if (book.unsentCount > 0) {
-      out.add(_Banner(
+      out.add(AttentionBanner(
         icon: Icons.schedule,
         text: l.backlogBanner(book.unsentCount, book.pc.displayName),
-        action: TextButton(
-          onPressed: () => _confirmDiscard(book),
-          child: Text(l.discardAll, style: const TextStyle(color: Attention.pendingFg)),
-        ),
+        actions: [
+          BannerButton(label: l.review, onPressed: () => _review(book)),
+          BannerButton(label: l.send, onPressed: () => _sendBacklog(book)),
+          BannerButton(label: l.discardAll, onPressed: () => _confirmDiscard(book)),
+        ],
       ));
     }
     if (book.unconfirmedCount > 0 && conn.status != LinkStatus.online) {
-      out.add(_Banner(icon: Icons.sync_problem, text: l.unconfirmedBanner(book.unconfirmedCount)));
+      out.add(AttentionBanner(
+          icon: Icons.sync_problem, text: l.unconfirmedBanner(book.unconfirmedCount)));
+    }
+    if (book.uncertain.isNotEmpty) {
+      out.add(AttentionBanner(
+        icon: Icons.help,
+        text: l.uncertainBanner(book.uncertain.length),
+        actions: [BannerButton(label: l.review, onPressed: () => _review(book))],
+      ));
     }
     return out;
+  }
+
+  void _review(ScanBook book) => Navigator.push(
+      context, MaterialPageRoute<void>(builder: (_) => PendingScreen(book: book)));
+
+  Future<void> _sendBacklog(ScanBook book) async {
+    final l = L.of(context);
+    final blocked = book.sendBlockedReason;
+    if (blocked != null) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(l.cannotSend(reasonText(l, blocked)))));
+      return;
+    }
+    await book.release();
   }
 
   Future<void> _confirmDiscard(ScanBook book) async {
@@ -489,33 +527,6 @@ class _ScannerScreenState extends State<ScannerScreen> {
       ),
     );
     if (ok ?? false) await book.discardAllUnsent();
-  }
-}
-
-class _Banner extends StatelessWidget {
-  const _Banner({required this.icon, required this.text, this.action, this.error = false});
-
-  final IconData icon;
-  final String text;
-  final Widget? action;
-  final bool error;
-
-  @override
-  Widget build(BuildContext context) {
-    final bg = error ? Attention.failedBg(context) : Attention.pendingBg;
-    final fg = error ? Attention.failedFg(context) : Attention.pendingFg;
-    return Material(
-      color: bg,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        child: Row(children: [
-          Icon(icon, color: fg),
-          const SizedBox(width: 12),
-          Expanded(child: Text(text, style: TextStyle(color: fg))),
-          ?action,
-        ]),
-      ),
-    );
   }
 }
 

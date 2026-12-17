@@ -85,6 +85,8 @@ pub struct _PcEvent {
     pub profiles_rev: Option<i64>,
     pub profiles_json: Option<String>,
     pub countdown_seconds: Option<u32>,
+    pub countdown_release: Option<String>,
+    pub countdown_target: Option<String>,
     pub error_code: Option<String>,
     pub error_msg: Option<String>,
 }
@@ -222,8 +224,9 @@ impl Link {
         format: String,
         at_ms: i64,
         profile: String,
+        release: Option<String>,
     ) -> Result<Vec<u8>, LinkError> {
-        self.0.scan(seq, code, format, at_ms, profile)
+        self.0.scan(seq, code, format, at_ms, profile, release)
     }
 
     #[frb(sync)]
@@ -234,6 +237,17 @@ impl Link {
     #[frb(sync)]
     pub fn cancel(&mut self, seq: i64) -> Result<Vec<u8>, LinkError> {
         self.0.cancel(seq)
+    }
+
+    /// Whether the PC understands `cancel` by release (protocol 1.1 or later).
+    #[frb(sync)]
+    pub fn can_cancel_release(&self) -> bool {
+        self.0.can_cancel_release()
+    }
+
+    #[frb(sync)]
+    pub fn cancel_release(&mut self, release: String) -> Result<Vec<u8>, LinkError> {
+        self.0.cancel_release(release)
     }
 
     #[frb(sync)]

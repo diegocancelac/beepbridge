@@ -427,9 +427,12 @@ it can type now, which bounds how stale anything it types can be.
 
 1. **Live**: while connected and the PC is `armed`, scans are sent immediately and
    typed in order.
-2. **Brief drop**: on reconnect, if every pending scan is younger than the **grace
-   window** (default 10 s, setting 0–60 s), they are resent automatically. This covers
-   Wi-Fi roaming hiccups during a burst.
+2. **Brief drop**: on reconnect (or when a paused PC is armed again), if every scan the
+   phone holds is younger than the **grace window** (default 10 s, setting 0–60 s, age
+   counted from capture), they are resent automatically, in `seq` order, as live scans.
+   This covers Wi-Fi roaming hiccups during a burst. 0 turns it off. A scan the PC handed
+   back as `release_cancelled` or `focus_changed` is never resent by this rule: someone
+   stopped it on purpose, so it is backlog whatever its age.
 3. **Backlog**: otherwise the pending scans become backlog. Nothing is typed. The phone
    shows a banner: "12 pending scans for Office-PC — Review / Send / Discard".
 4. While a backlog exists, **new scans join the end of the backlog** instead of being
@@ -437,7 +440,9 @@ it can type now, which bounds how stale anything it types can be.
 5. **Release**: "Send" on the phone (all or a selection) sends the items with a common
    `release` ID (at most 200 per release; the queue limit of §6.7 counts them). The first
    scan of a new ID opens a **countdown** (default 5 s, setting 3–15 s) and the PC answers
-   `countdown`; scans that arrive with the same ID while it runs join it. The PC shows a
+   `countdown`; scans that arrive with the same ID while it runs join it, and the phone
+   uses that: a scan captured while its own countdown still has time left carries the same
+   release ID, so it is typed after the ones it follows, not before them. The PC shows a
    notice, a banner in its window and a tray menu entry "Cancel scheduled typing", and the
    phone shows its own with "Cancel": "Typing 12 scans in 5 s into: *window title*". When
    it ends, the scans enter the global FIFO as one contiguous block and are typed one
@@ -623,7 +628,9 @@ by eye whether a scan reached the PC:
 - In burst mode, consecutive pending notices merge into one ("5 pending"); each scan
   still plays its sound.
 - When a backlog release finishes, one summary notice ("12 typed") with one sent beep,
-  not twelve.
+  not twelve. The same goes for a `sync` that reports many scans typed at once. Scans
+  handed back by a cancelled release or a focus change give one pending notice for the
+  lot.
 - Sounds are bundled short WAV files with distinct pitch and rhythm (not only volume);
   haptics use Flutter's built-in `HapticFeedback`.
 
@@ -726,10 +733,15 @@ default** and can be switched off in Settings.
 5. **Field prompt**: bottom sheet after a scan for `each` fields; numeric keypad for
    numbers; remembers the last value as a suggestion. Batch start sheet for `batch`
    fields.
-6. **Pending**: backlog with age and reason; Send all / Send selected / Discard;
-   for `uncertain`: "Resend" (new scan, new `seq`) or "Mark as typed". Discard applies
-   only to unsent scans; sent-unconfirmed ones show why they cannot be discarded (§9.2).
-   Phase 1 only had a banner on the scanner with "Discard unsent" and per-scan details.
+6. **Pending**: three lists. *Held by this phone* (backlog, with age and reason, tick boxes):
+   Send all / Send selected (at most 200 per release) / Discard unsent; "Send" is refused
+   with the reason while the PC is offline, paused or unavailable. *Waiting for the PC*
+   (sent, unconfirmed): listed with the reason they cannot be discarded (§9.2). *May or may
+   not be typed* (`uncertain`): "Resend" makes a new scan with a new `seq` (stored with
+   `resent_of`; the old one is never sent again) and releases it with the countdown, or
+   "Mark as typed" when the user checked the target. The scanner shows a banner with
+   Review / Send / Discard for the backlog, one for uncertain scans, and a countdown banner
+   with Cancel while a release counts down; the pending badge opens this screen.
 7. **History**: batches and scans; filter; export CSV; clear.
 8. **PC detail**: rename locally, choose profile (one active profile per PC; the choice
    is kept when the PC is paired again), fingerprint, forget (warns with the
@@ -892,7 +904,8 @@ Each phase ends with a usable build and updated docs.
 ### Phase 2 — Burst, queue, profiles, several phones, macOS
 
 - Burst mode, aim window, duplicate guard.
-- Offline queue, grace window, backlog with release and 5 s countdown, focus watch.
+- Offline queue, grace window, backlog with release and 5 s countdown, focus watch
+  (protocol 1.1).
 - Profiles editor on the PC (text, key and delay tokens, code rules, live preview, test,
   import/export), sync to phones, active profile per PC. Fields come in phase 3.
 - Several phones with the global FIFO. `uinput` manual backend.

@@ -170,7 +170,7 @@ class LEn extends L {
 
   @override
   String backlogBanner(int count, String pc) {
-    return '$count scans not sent to $pc. In this version they can only be discarded; new scans wait behind them.';
+    return '$count scans not sent to $pc. Nothing is typed until you send them; new scans wait behind them.';
   }
 
   @override
@@ -465,4 +465,111 @@ class LEn extends L {
   @override
   String get formatsHelp =>
       'Fewer formats mean fewer misreads. At least one stays on.';
+
+  @override
+  String get reasonFocusChanged => 'the window in focus changed';
+
+  @override
+  String get reasonReleaseCancelled => 'typing was cancelled';
+
+  @override
+  String get reasonMarkedTyped => 'marked as typed by you';
+
+  @override
+  String get review => 'Review';
+
+  @override
+  String countdownBanner(int count, int seconds, String target) {
+    return 'Typing $count scans in $seconds s into: $target';
+  }
+
+  @override
+  String countdownBannerNoTarget(int count, int seconds) {
+    return 'Typing $count scans in $seconds s into the window in focus';
+  }
+
+  @override
+  String typedSummary(int count) {
+    return '$count typed';
+  }
+
+  @override
+  String cannotSend(String reason) {
+    return 'Cannot send now: $reason';
+  }
+
+  @override
+  String get pendingTitle => 'Pending scans';
+
+  @override
+  String get pendingEmpty => 'Nothing is pending.';
+
+  @override
+  String sectionBacklog(int count) {
+    return 'Held by this phone ($count)';
+  }
+
+  @override
+  String get backlogHelp =>
+      'Nothing is typed until you send it. The PC counts down first, and you can cancel.';
+
+  @override
+  String sectionInFlight(int count) {
+    return 'Waiting for the PC ($count)';
+  }
+
+  @override
+  String sectionUncertain(int count) {
+    return 'May or may not be typed ($count)';
+  }
+
+  @override
+  String get uncertainHelp =>
+      'The PC could not tell whether these were typed. Look at the target app: if the text is there, mark it as typed; if not, resend it as a new scan.';
+
+  @override
+  String get sendAll => 'Send all';
+
+  @override
+  String sendSelected(int count) {
+    return 'Send $count selected';
+  }
+
+  @override
+  String get resend => 'Resend';
+
+  @override
+  String get markTyped => 'Mark as typed';
+
+  @override
+  String ageSeconds(int n) {
+    return '$n s ago';
+  }
+
+  @override
+  String ageMinutes(int n) {
+    return '$n min ago';
+  }
+
+  @override
+  String ageHours(int n) {
+    return '$n h ago';
+  }
+
+  @override
+  String get graceWindow => 'Grace window';
+
+  @override
+  String get graceHelp =>
+      'After a short drop, scans held for less than this are sent again by themselves. 0 turns it off.';
+
+  @override
+  String seconds(int n) {
+    return '$n s';
+  }
+
+  @override
+  String uncertainBanner(int count) {
+    return '$count scans may or may not have been typed.';
+  }
 }

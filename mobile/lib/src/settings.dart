@@ -49,6 +49,10 @@ class Settings extends ChangeNotifier {
   DuplicateMode duplicateMode = DuplicateMode.afterLeavingFrame;
   int duplicateCooldownS = 5;
 
+  /// Seconds a scan held by the phone may wait and still be sent again by itself after a
+  /// short drop (SPEC §6.6 rule 2). 0 turns it off: everything held becomes backlog.
+  int graceS = 10;
+
   /// Enabled barcode formats, by the names the scanner screen maps (`scanFormatNames`).
   List<String> formats = List.of(defaultFormats);
   String? activePc;
@@ -66,6 +70,7 @@ class Settings extends ChangeNotifier {
     duplicateMode = DuplicateMode.parse(m['duplicate_mode']);
     duplicateCooldownS = (int.tryParse(m['duplicate_cooldown_s'] ?? '') ?? 5).clamp(1, 600);
     formats = parseFormats(m['formats']);
+    graceS = (int.tryParse(m['grace_s'] ?? '') ?? 10).clamp(0, 60);
     final a = m['active_pc'];
     activePc = (a == null || a.isEmpty) ? null : a;
     phoneName = m['phone_name'] ?? phoneName;
@@ -98,6 +103,9 @@ class Settings extends ChangeNotifier {
       case 'duplicate_cooldown_s':
         duplicateCooldownS = (value! as int).clamp(1, 600);
         value = duplicateCooldownS;
+      case 'grace_s':
+        graceS = (value! as int).clamp(0, 60);
+        value = graceS;
       case 'formats':
         formats = parseFormats((value! as List<String>).join(','));
         value = formats.join(',');
