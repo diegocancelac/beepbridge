@@ -335,6 +335,10 @@ PC → phone:
 | `pong` | `n` | Keepalive reply. |
 | `error` | `code`, `msg` | Fatal; the PC closes the connection. |
 
+The PC caps `target` in `state` and `countdown` at 1,024 Unicode characters. Receivers
+reject a longer `countdown.target`. On macOS, the Accessibility title is capped at 256
+Unicode characters at the source.
+
 Scan statuses: `received` (in the PC queue, persisted), `typing`, `typed` (final),
 `deferred` (PC handed it back; phone holds it), `rejected` (final, invalid for the
 profile), `failed` (final, injection error), `uncertain` (final: the PC cannot tell

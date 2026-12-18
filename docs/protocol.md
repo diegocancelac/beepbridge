@@ -90,6 +90,9 @@ Fatal; the PC closes the connection.
 
     {"t":"error","code":"version","msg":"protocol major 2 is not supported"}
 
+The PC caps `target` in `state` and `countdown` at 1024 Unicode characters. A longer
+`countdown.target` fails validation.
+
 ## Statuses
 
 - `received`

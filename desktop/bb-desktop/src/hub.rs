@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 use bb_core::ident::{DeviceId, KEY_LEN, StaticKey};
 use bb_core::ledger::Lookup;
 use bb_core::msg::{
-    Ack, Hello, PROTOCOL_VERSION, PcMsg, PcState, PhoneMsg, Reason, Scan, Status, SyncItem, Typing,
-    Welcome, error_code,
+    Ack, Hello, MAX_TARGET_CHARS, PROTOCOL_VERSION, PcMsg, PcState, PhoneMsg, Reason, Scan, Status,
+    SyncItem, Typing, Welcome, error_code,
 };
 use bb_core::noise::PeerInfo;
 use bb_core::pair_uri::{self, PairUri};
@@ -1327,8 +1327,13 @@ impl Hub {
 
     /// A focus read arrived: launch the releases whose countdown is over (into the window that
     /// has focus now) and tell the phones where the rest would be typed (SPEC §6.6).
-    fn on_focus(&mut self, read: FocusRead) {
+    fn on_focus(&mut self, mut read: FocusRead) {
         self.focus_pending = false;
+        if let Some(title) = &mut read.title
+            && let Some((end, _)) = title.char_indices().nth(MAX_TARGET_CHARS)
+        {
+            title.truncate(end);
+        }
         self.focus = read;
         let now = (self.clock)();
         let received_at = Instant::now();

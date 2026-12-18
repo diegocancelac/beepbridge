@@ -550,6 +550,37 @@ async fn without_focus_information_the_countdown_is_the_only_guard() {
 }
 
 #[tokio::test]
+async fn a_huge_window_title_fits_in_countdown_and_state_frames() {
+    let dir = tempfile::tempdir().unwrap();
+    let pc = Pc::start(dir.path()).await;
+    let mut phone = pc.paired_phone(1).await;
+    pc.inj.with(|s| {
+        s.focus = Some(("win-2".into(), "😀".repeat(20_000)));
+    });
+
+    let target = release(&mut phone, 1, "r-1", &["A"]).await;
+    assert_eq!(target, Some("😀".repeat(1024)));
+    let target = tokio::time::timeout(T, async {
+        loop {
+            let frame = phone.io.read().await.unwrap().expect("session stays open");
+            let plain = phone.t.decrypt(&frame).unwrap();
+            if let bb_core::msg::Decoded::Msg(PcMsg::State(state)) =
+                PcMsg::decode(&plain, Some(bb_core::msg::PROTOCOL_VERSION)).unwrap()
+                && let Some(target) = state.target
+            {
+                break target;
+            }
+        }
+    })
+    .await
+    .expect("state with the focused target");
+    assert_eq!(target, "😀".repeat(1024));
+
+    pc.advance(5_100);
+    assert_eq!(answers(&mut phone, 1).await, vec![(1, Status::Typed, None)]);
+}
+
+#[tokio::test]
 async fn the_state_shows_the_target_only_while_a_countdown_runs() {
     let dir = tempfile::tempdir().unwrap();
     let pc = Pc::start(dir.path()).await;

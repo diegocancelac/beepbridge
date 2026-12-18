@@ -221,6 +221,11 @@ fn render() -> String {
     for (what, m) in &pc {
         writeln!(w, "{what}\n\n    {}\n", json(&m.encode())).unwrap();
     }
+    writeln!(
+        w,
+        "The PC caps `target` in `state` and `countdown` at {MAX_TARGET_CHARS} Unicode characters. A longer\n`countdown.target` fails validation.\n"
+    )
+    .unwrap();
     writeln!(w, "## Statuses\n").unwrap();
     for s in [
         Status::Received,

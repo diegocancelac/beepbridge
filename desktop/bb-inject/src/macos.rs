@@ -26,6 +26,8 @@ use crate::{Action, BackendKind, InjectError, Injector, Unavailable};
 
 type CFTypeRef = *const c_void;
 
+const MAX_TITLE_CHARS: usize = 256;
+
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
     fn AXIsProcessTrusted() -> u8;
@@ -129,7 +131,12 @@ fn focus() -> Option<Focus> {
         ),
         None => (0, None),
     };
-    let title = title.or_else(|| text_attribute(app.as_CFTypeRef(), "AXTitle"));
+    let mut title = title.or_else(|| text_attribute(app.as_CFTypeRef(), "AXTitle"));
+    if let Some(title) = &mut title
+        && let Some((end, _)) = title.char_indices().nth(MAX_TITLE_CHARS)
+    {
+        title.truncate(end);
+    }
     Some(Focus {
         pid,
         window: hash,

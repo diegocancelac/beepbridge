@@ -33,6 +33,9 @@ pub const MAX_UNCONFIRMED: usize = 10_000;
 pub const MAX_SEQ: u64 = (1 << 53) - 1;
 /// Cap for short identifiers (profile IDs, field IDs, formats, release IDs, codes).
 pub const MAX_ID_CHARS: usize = 64;
+/// Cap for window titles in countdown and state messages. This accommodates the X11
+/// property read (up to 1024 bytes) and leaves room for JSON escaping in a Noise frame.
+pub const MAX_TARGET_CHARS: usize = 1024;
 
 /// Protocol version, `[major, minor]` on the wire.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -502,7 +505,16 @@ impl PcMsg {
                     detail,
                 })
             }),
-            PcMsg::State(_) | PcMsg::Countdown { .. } | PcMsg::Pong { .. } => Ok(()),
+            PcMsg::Countdown { target, .. } => {
+                if target
+                    .as_ref()
+                    .is_some_and(|s| s.char_indices().nth(MAX_TARGET_CHARS).is_some())
+                {
+                    return invalid("countdown.target", "too long");
+                }
+                Ok(())
+            }
+            PcMsg::State(_) | PcMsg::Pong { .. } => Ok(()),
             PcMsg::Error { .. } => Ok(()),
         }
     }
@@ -573,6 +585,24 @@ mod tests {
         assert_eq!(v["seq"], 7);
         assert!(v.get("release").is_none());
         assert_eq!(PhoneMsg::decode(&bytes, None).unwrap(), Decoded::Msg(m));
+    }
+
+    #[test]
+    fn countdown_targets_are_limited_in_characters() {
+        let countdown = |n| PcMsg::Countdown {
+            release: "r-1".into(),
+            seconds: 5,
+            target: Some("😀".repeat(n)),
+        };
+        let limit = countdown(1024);
+        assert_eq!(
+            PcMsg::decode(&limit.encode(), Some(PROTOCOL_VERSION)),
+            Ok(Decoded::Msg(limit))
+        );
+        assert_eq!(
+            PcMsg::decode(&countdown(1025).encode(), Some(PROTOCOL_VERSION)),
+            invalid("countdown.target", "too long")
+        );
     }
 
     #[test]
