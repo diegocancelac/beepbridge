@@ -67,6 +67,14 @@ pub enum BackendKind {
 }
 
 impl BackendKind {
+    /// Whether this backend can identify the focused window.
+    pub fn watches_focus(self) -> bool {
+        matches!(
+            self,
+            Self::Windows | Self::X11 | Self::Macos | Self::Recording
+        )
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             BackendKind::Windows => "windows",
@@ -118,7 +126,7 @@ pub trait Injector: Send {
         None
     }
 
-    /// Stable identity of the focused window, where the OS gives one (Windows, X11): an
+    /// Stable identity of the focused window, where the OS gives one: an
     /// opaque token that is equal for the same window and does not change when its title
     /// does. `None` where the OS exposes no focus (Wayland), or when no window has focus.
     /// Used to stop a release when the user switches window (SPEC §6.6); never logged.

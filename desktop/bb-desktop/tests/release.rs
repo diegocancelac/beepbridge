@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use bb_core::msg::{PcMsg, PhoneMsg, Reason, Status};
 use bb_desktop::Command;
+use bb_inject::{BackendKind, recording::RecordingInjector};
 use common::*;
 
 async fn settle() {
@@ -475,11 +476,70 @@ async fn a_release_counts_toward_the_queue_limit() {
 }
 
 #[tokio::test]
+async fn missing_focus_at_the_deadline_hands_back_the_whole_block_after_retrying() {
+    let dir = tempfile::tempdir().unwrap();
+    let pc = Pc::start(dir.path()).await;
+    let mut phone = pc.paired_phone(1).await;
+    release(&mut phone, 1, "r-1", &["A", "B"]).await;
+
+    let before = pc.inj.with(|s| {
+        s.focus = None;
+        s.focus_reads
+    });
+    pc.advance(5_100);
+    assert_eq!(
+        answers(&mut phone, 2).await,
+        vec![
+            (1, Status::Deferred, Some(Reason::FocusChanged)),
+            (2, Status::Deferred, Some(Reason::FocusChanged)),
+        ]
+    );
+    assert!(pc.inj.with(|s| s.focus_reads >= before + 2));
+    assert_eq!(pc.calls(), 0);
+    assert!(pc.handle.snapshot().await.unwrap().releases.is_empty());
+}
+
+#[tokio::test]
+async fn missing_focus_at_the_deadline_can_recover_and_guard_the_release() {
+    let dir = tempfile::tempdir().unwrap();
+    let pc = Pc::start(dir.path()).await;
+    let mut phone = pc.paired_phone(1).await;
+    release(&mut phone, 1, "r-1", &["A", "B"]).await;
+
+    let before = pc.inj.with(|s| {
+        s.focus = None;
+        s.focus_reads
+    });
+    pc.advance(5_100);
+    tokio::time::timeout(T, async {
+        while pc.inj.with(|s| s.focus_reads == before) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("focus read at the deadline");
+    pc.inj.with(|s| {
+        s.focus = Some(("win-2".into(), "Recovered".into()));
+        s.switch_focus_after = Some((1, ("win-3".into(), "Other".into())));
+    });
+
+    assert_eq!(
+        answers(&mut phone, 2).await,
+        vec![
+            (1, Status::Typed, None),
+            (2, Status::Deferred, Some(Reason::FocusChanged)),
+        ]
+    );
+    assert_eq!(pc.typed(), "A<Enter>");
+}
+
+#[tokio::test]
 async fn without_focus_information_the_countdown_is_the_only_guard() {
     // Wayland: the OS exposes no focused window, so there is no title and no focus watch.
     let dir = tempfile::tempdir().unwrap();
-    let pc = Pc::start(dir.path()).await;
-    pc.inj.with(|s| s.focus = None);
+    let inj = RecordingInjector::default();
+    inj.with(|s| s.backend = Some(BackendKind::Portal));
+    let pc = Pc::start_with(dir.path(), inj, start_clock()).await;
     let mut phone = pc.paired_phone(1).await;
     let target = release(&mut phone, 1, "r-1", &["A", "B"]).await;
     assert_eq!(target, None);

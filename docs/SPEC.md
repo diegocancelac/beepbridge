@@ -345,8 +345,8 @@ Reasons: `paused`, `injection_unavailable`, `permission_missing`, `screen_locked
 `self_focused`, `secure_input`, `modifiers_held` (a physical modifier stayed pressed
 past the 2 s wait), `profile_missing`, `missing_field`,
 `charset`, `too_long`, `binary`, `queue_full`, `crashed` and `purged` (both only with
-`uncertain`). Protocol 1.1 adds `focus_changed` (the window in focus is not the one the
-countdown showed; nothing of the scan was typed) and `release_cancelled`, both with
+`uncertain`). Protocol 1.1 adds `focus_changed` (the focused window changed or could not
+be verified where focus is watched) and `release_cancelled`, both with
 `deferred`. A peer that does not know a reason reads it as `other`.
 
 ### 6.3 Protocol versioning
@@ -465,8 +465,10 @@ it can type now, which bounds how stale anything it types can be.
      says what happened when the phone returns.
 6. During a release the PC watches the focused window where the OS gives a stable window
    identity (Windows window handle, X11 window ID; on macOS the process and its focused
-   window element, not the title, which changes as the user types). The identity read when
-   the countdown ends is attached to every scan of the block, and **before each scan** the
+   window element, not the title, which changes as the user types). If the PC cannot read
+   the identity when the countdown ends, it retries briefly and hands back the whole
+   block as `deferred` / `focus_changed` if it still cannot read it. The identity read at
+   the end of the countdown is attached to every scan of the block, and **before each scan** the
    PC checks it still has focus. If it does not (the user, or the application, moved to
    another window), nothing of that scan is typed, it and the rest of that release are
    handed back as `deferred` / `focus_changed`, and the phone shows them as backlog again.
@@ -477,7 +479,8 @@ it can type now, which bounds how stale anything it types can be.
    age. A restart of the PC hands back everything that was waiting (`received` becomes
    `deferred` on start, §6.5).
 
-Wayland gives no focused-window information; there, the countdown is the only guard.
+The Wayland portal and uinput backends give no focused-window information. They use the
+countdown without a focus watch.
 
 ### 6.7 Several phones
 

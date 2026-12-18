@@ -266,6 +266,11 @@ fn render() -> String {
     writeln!(w, "{}.", list.join(", ")).unwrap();
     writeln!(
         w,
+        "\nProtocol 1.1 adds `release_cancelled` and `focus_changed` for `deferred` scans. On a\nbackend that watches focus, an unreadable focused window at the end of a countdown is\nretried briefly. If it is still unreadable, the whole release is deferred with\n`focus_changed`."
+    )
+    .unwrap();
+    writeln!(
+        w,
         "\nUnknown reasons from a newer peer are accepted and shown as generic."
     )
     .unwrap();

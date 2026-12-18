@@ -6,7 +6,7 @@ use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bb_core::ident::{DeviceId, KEY_LEN, StaticKey};
 use bb_core::ledger::Lookup;
@@ -41,6 +41,8 @@ const RECENT_LIMIT: usize = 50;
 const PURGE_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 /// Housekeeping period. A release re-reads the focused window every second tick.
 const TICK: Duration = Duration::from_millis(250);
+/// Allow a transient focus read failure to recover over the next housekeeping ticks.
+const FOCUS_RETRY: Duration = Duration::from_millis(350);
 
 /// Messages for a connection task.
 #[derive(Debug)]
@@ -317,6 +319,7 @@ struct Release {
     device: DeviceId,
     started: i64,
     deadline: i64,
+    focus_retry_until: Option<Instant>,
     scans: Vec<Queued>,
     /// The target the phone was last told about; `None` before the first focus read.
     shown: Option<Option<String>>,
@@ -1239,6 +1242,7 @@ impl Hub {
             device,
             started,
             deadline,
+            focus_retry_until: None,
             scans: vec![q],
             shown: None,
         });
@@ -1327,6 +1331,8 @@ impl Hub {
         self.focus_pending = false;
         self.focus = read;
         let now = (self.clock)();
+        let received_at = Instant::now();
+        let focus_missing = self.backend.watches_focus() && self.focus.id.is_none();
         let mut due: Vec<Release> = Vec::new();
         let mut waiting = Vec::new();
         for r in self.releases.drain(..) {
@@ -1338,8 +1344,17 @@ impl Hub {
         }
         self.releases = waiting;
         due.sort_by_key(|r| r.deadline);
-        for r in due {
-            if let Some(reason) = self.typing_blocked() {
+        for mut r in due {
+            let mut reason = self.typing_blocked();
+            if reason.is_none() && focus_missing {
+                let retry_until = r.focus_retry_until.get_or_insert(received_at + FOCUS_RETRY);
+                if received_at < *retry_until {
+                    self.releases.push(r);
+                    continue;
+                }
+                reason = Some(Reason::FocusChanged);
+            }
+            if let Some(reason) = reason {
                 for q in r.scans {
                     self.finish_without_typing(&q.device, q.seq, Status::Deferred, Some(reason));
                 }
@@ -1352,7 +1367,7 @@ impl Hub {
         }
         let target = self.focus.title.clone();
         for r in &mut self.releases {
-            if r.shown.as_ref() != Some(&target) {
+            if now < r.deadline && r.shown.as_ref() != Some(&target) {
                 r.shown = Some(target.clone());
                 let seconds = ((r.deadline - now).max(0) + 999) / 1000;
                 if let Some(s) = self.sessions.get(&r.device) {

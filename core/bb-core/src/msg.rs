@@ -133,8 +133,8 @@ pub enum Reason {
     QueueFull,
     Crashed,
     Purged,
-    /// Protocol 1.1: the focused window changed between the countdown and the typing (or
-    /// while a release was being typed); nothing of this scan was typed.
+    /// Protocol 1.1: the focused window changed or could not be verified where focus is
+    /// watched; nothing of this scan was typed.
     FocusChanged,
     /// Protocol 1.1: the release was cancelled (on the phone or on the PC) before this scan
     /// was typed.

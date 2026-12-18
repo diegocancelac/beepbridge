@@ -15,8 +15,11 @@ pub struct Recorded {
     pub modifiers_held: bool,
     pub modifier_checks: usize,
     pub unavailable: Option<Unavailable>,
+    /// Simulates another backend's capabilities when the hub starts.
+    pub backend: Option<BackendKind>,
+    pub focus_reads: usize,
     /// The focused window as `(id, title)`. Change it to simulate the user switching window;
-    /// `None` is a platform that exposes no focus (Wayland).
+    /// `None` means the backend has no window to report.
     pub focus: Option<(String, String)>,
     /// After this many `type_actions` calls, the focus moves to the given window: the user
     /// switching window in the middle of a release.
@@ -61,7 +64,7 @@ impl RecordingInjector {
 
 impl Injector for RecordingInjector {
     fn kind(&self) -> BackendKind {
-        BackendKind::Recording
+        self.with(|s| s.backend.unwrap_or(BackendKind::Recording))
     }
 
     fn prepare(&mut self) -> Result<(), Unavailable> {
@@ -96,7 +99,10 @@ impl Injector for RecordingInjector {
     }
 
     fn focus_id(&mut self) -> Option<String> {
-        self.with(|s| s.focus.as_ref().map(|f| f.0.clone()))
+        self.with(|s| {
+            s.focus_reads += 1;
+            s.focus.as_ref().map(|f| f.0.clone())
+        })
     }
 
     fn type_actions(&mut self, actions: &[Action], _char_delay_ms: u32) -> Result<(), InjectError> {

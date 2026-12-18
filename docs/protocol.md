@@ -106,4 +106,9 @@ Fatal; the PC closes the connection.
 
 `paused`, `injection_unavailable`, `permission_missing`, `screen_locked`, `self_focused`, `secure_input`, `modifiers_held`, `profile_missing`, `missing_field`, `charset`, `too_long`, `binary`, `queue_full`, `crashed`, `purged`.
 
+Protocol 1.1 adds `release_cancelled` and `focus_changed` for `deferred` scans. On a
+backend that watches focus, an unreadable focused window at the end of a countdown is
+retried briefly. If it is still unreadable, the whole release is deferred with
+`focus_changed`.
+
 Unknown reasons from a newer peer are accepted and shown as generic.
