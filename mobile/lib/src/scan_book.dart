@@ -387,16 +387,15 @@ class ScanBook extends ChangeNotifier {
         return s;
       });
 
-  /// The release a new scan should join: one whose countdown is still running with time to
-  /// spare, or that was sent a moment ago and has not been answered yet.
+  /// The release a new scan should join: one whose countdown is still running, or that
+  /// was sent a moment ago and has not been answered yet.
   ReleaseRun? _joinable() {
     final now = _clock();
     ReleaseRun? best;
     for (final r in _releases.values) {
-      final end = r.endsAt;
-      final open = end == null
+      final open = r.endsAt == null
           ? now.difference(r.startedAt) < const Duration(seconds: 2)
-          : end.isAfter(now.add(const Duration(milliseconds: 500)));
+          : r.counting(now);
       if (open && (best == null || r.startedAt.isAfter(best.startedAt))) best = r;
     }
     return best;

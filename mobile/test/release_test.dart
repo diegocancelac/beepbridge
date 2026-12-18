@@ -265,12 +265,17 @@ void main() {
       expect(book.countingDown.single.count, 3);
     });
 
-    test('with almost no time left, a new scan is live instead of joining', () async {
+    test('a new scan joins until the local countdown expires', () async {
       final run = await started(['A']);
       book.countdown(run.id, 5, null);
       now = now.add(const Duration(milliseconds: 4800));
       await book.capture('B', 'qr');
-      expect(wire.sent.last, (2, null));
+      expect(wire.sent.last, (2, run.id));
+      expect(book.countingDown.single.count, 2);
+
+      now = now.add(const Duration(milliseconds: 200));
+      await book.capture('C', 'qr');
+      expect(wire.sent.last, (3, null));
     });
 
     test('cancel asks the PC, which hands the scans back; they stay backlog with one notice',
