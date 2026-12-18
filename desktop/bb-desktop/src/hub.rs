@@ -6,17 +6,17 @@ use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bb_core::ident::{DeviceId, KEY_LEN, StaticKey};
 use bb_core::ledger::Lookup;
 use bb_core::msg::{
-    Ack, Hello, PROTOCOL_VERSION, PcMsg, PcState, PhoneMsg, Reason, Scan, Status, SyncItem, Typing,
-    Welcome, error_code,
+    Ack, Hello, MAX_TARGET_CHARS, PROTOCOL_VERSION, PcMsg, PcState, PhoneMsg, Reason, Scan, Status,
+    SyncItem, Typing, Welcome, error_code,
 };
 use bb_core::noise::PeerInfo;
 use bb_core::pair_uri::{self, PairUri};
-use bb_core::profile::ProfileSet;
+use bb_core::profile::{Profile, ProfileSet};
 use bb_core::rng::SharedRng;
 use bb_core::time::rfc3339_utc;
 use bb_inject::{BackendKind, Injector, Unavailable};
@@ -27,9 +27,10 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 use crate::conn::{self, ConnCtx, PairTicket};
 use crate::ledger::Ledger;
 use crate::net::{is_private, local_addresses};
+use crate::profiles::{ProfileError, Profiles};
 use crate::render;
 use crate::store::{self, Devices, Dirs, Settings};
-use crate::typist::{self, Clock, Job, Outcome, Typist, TypistEvent};
+use crate::typist::{self, Clock, FocusRead, Job, Outcome, ScanControl, Typist, TypistEvent};
 
 /// Global FIFO limit (SPEC §6.7).
 pub const QUEUE_LIMIT: usize = 200;
@@ -38,6 +39,10 @@ pub const PAIRING_WINDOW_MS: i64 = 5 * 60 * 1000;
 pub const PAIRING_MAX_FAILURES: u32 = 3;
 const RECENT_LIMIT: usize = 50;
 const PURGE_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
+/// Housekeeping period. A release re-reads the focused window every second tick.
+const TICK: Duration = Duration::from_millis(250);
+/// Allow a transient focus read failure to recover over the next housekeeping ticks.
+const FOCUS_RETRY: Duration = Duration::from_millis(350);
 
 /// Messages for a connection task.
 #[derive(Debug)]
@@ -92,6 +97,16 @@ pub enum Command {
     PrepareInjector,
     /// Forget the Wayland permission; the next prepare shows the system dialog again.
     ResetInjectorPermission,
+    /// Creates (empty `id`) or replaces a profile; replies with its id.
+    SaveProfile(Box<Profile>, oneshot::Sender<Result<String, ProfileError>>),
+    DeleteProfile(String, oneshot::Sender<Result<(), ProfileError>>),
+    /// Imports a profile, a list of profiles or a profile set from JSON text.
+    ImportProfiles(String, oneshot::Sender<Result<usize, ProfileError>>),
+    /// "Test in 5 s": types `code` rendered with the profile once the delay is over.
+    TestProfile(String, String, oneshot::Sender<Result<(), ProfileError>>),
+    /// Cancels every release that is counting down or waiting to be typed (the tray menu and
+    /// the banner). What is already being typed is not interrupted.
+    CancelReleases,
     /// The injector produced a new Wayland restore token (or cleared it).
     SetPortalToken(Option<String>),
     Shutdown(oneshot::Sender<()>),
@@ -161,6 +176,41 @@ pub struct Snapshot {
     pub uncertain: Vec<ScanView>,
     pub settings: Settings,
     pub warnings: Vec<String>,
+    pub profiles: ProfileSet,
+    pub profile_test: Option<ProfileTestView>,
+    /// Backlog releases counting down, oldest first.
+    pub releases: Vec<ReleaseView>,
+}
+
+/// A backlog release that has not started typing yet (SPEC §6.6).
+#[derive(Debug, Clone, Serialize)]
+pub struct ReleaseView {
+    pub phone: String,
+    pub count: usize,
+    /// When the countdown started and when typing starts, in ms since the epoch.
+    pub started: i64,
+    pub due: i64,
+    /// Title of the window that has focus now, if the OS says. Local only: it is not logged.
+    pub target: Option<String>,
+}
+
+/// State of the editor's "Test in 5 s".
+#[derive(Debug, Clone, Serialize)]
+pub struct ProfileTestView {
+    /// `waiting`, `typing`, `typed`, `failed` or `refused`.
+    pub state: &'static str,
+    pub reason: Option<Reason>,
+    /// When the test types (or typed), in ms since the epoch.
+    pub due: i64,
+}
+
+/// Seconds between pressing "Test" and the keystrokes, so the user can focus the target.
+pub const PROFILE_TEST_DELAY_MS: i64 = 5_000;
+const PROFILE_TEST_SHOWN_MS: i64 = 15_000;
+
+struct PendingTest {
+    due: i64,
+    rendered: render::Rendered,
 }
 
 /// Start-up configuration.
@@ -205,6 +255,34 @@ impl Handle {
         self.self_focused.store(focused, Ordering::SeqCst);
     }
 
+    async fn ask<T>(
+        &self,
+        make: impl FnOnce(oneshot::Sender<Result<T, ProfileError>>) -> Command,
+    ) -> Result<T, ProfileError> {
+        let (tx, rx) = oneshot::channel();
+        self.cmd
+            .send(make(tx))
+            .map_err(|_| ProfileError::Io("core stopped".into()))?;
+        rx.await
+            .map_err(|_| ProfileError::Io("core stopped".into()))?
+    }
+
+    pub async fn save_profile(&self, p: Profile) -> Result<String, ProfileError> {
+        self.ask(|tx| Command::SaveProfile(Box::new(p), tx)).await
+    }
+
+    pub async fn delete_profile(&self, id: String) -> Result<(), ProfileError> {
+        self.ask(|tx| Command::DeleteProfile(id, tx)).await
+    }
+
+    pub async fn import_profiles(&self, json: String) -> Result<usize, ProfileError> {
+        self.ask(|tx| Command::ImportProfiles(json, tx)).await
+    }
+
+    pub async fn test_profile(&self, id: String, code: String) -> Result<(), ProfileError> {
+        self.ask(|tx| Command::TestProfile(id, code, tx)).await
+    }
+
     pub async fn shutdown(&self) {
         let (tx, rx) = oneshot::channel();
         if self.cmd.send(Command::Shutdown(tx)).is_ok() {
@@ -224,6 +302,27 @@ struct Queued {
     seq: u64,
     rendered: render::Rendered,
     code: String,
+    /// The release it came with, if any.
+    release: Option<String>,
+    /// Focused window it must be typed into (set when its countdown ends).
+    expect_focus: Option<String>,
+}
+
+struct Inflight {
+    scan: Queued,
+    control: Arc<ScanControl>,
+}
+
+/// A backlog release collecting scans and counting down (SPEC §6.6 rule 5).
+struct Release {
+    id: String,
+    device: DeviceId,
+    started: i64,
+    deadline: i64,
+    focus_retry_until: Option<Instant>,
+    scans: Vec<Queued>,
+    /// The target the phone was last told about; `None` before the first focus read.
+    shown: Option<Option<String>>,
 }
 
 struct Pairing {
@@ -238,13 +337,20 @@ struct Hub {
     dirs: Dirs,
     settings: Settings,
     devices: Devices,
-    profiles: ProfileSet,
+    profiles: Profiles,
+    pending_test: Option<PendingTest>,
+    profile_test: Option<ProfileTestView>,
     key: StaticKey,
     rng: SharedRng,
     ledger: Arc<Mutex<Ledger>>,
     sessions: HashMap<DeviceId, Session>,
     queue: VecDeque<Queued>,
-    inflight: Option<Queued>,
+    inflight: Option<Inflight>,
+    releases: Vec<Release>,
+    /// Last focus read, refreshed while a countdown runs.
+    focus: FocusRead,
+    focus_pending: bool,
+    ticks: u64,
     paused: bool,
     availability: Result<(), Unavailable>,
     backend: BackendKind,
@@ -290,6 +396,7 @@ pub async fn start(cfg: Config) -> std::io::Result<Handle> {
     let mut settings: Settings = store::read_json(&cfg.dirs.settings())?;
     settings.clamp();
     let devices: Devices = store::read_json(&cfg.dirs.devices())?;
+    let profiles = Profiles::load(cfg.dirs.profiles())?;
     let key = store::load_or_create_identity(&cfg.dirs.identity(), &cfg.rng)?;
     let mut ledger = Ledger::open(&cfg.dirs.ledger()).map_err(std::io::Error::other)?;
     let recovered = ledger
@@ -326,13 +433,19 @@ pub async fn start(cfg: Config) -> std::io::Result<Handle> {
         dirs: cfg.dirs,
         settings,
         devices,
-        profiles: ProfileSet::default(),
+        profiles,
+        pending_test: None,
+        profile_test: None,
         key: key.clone(),
         rng: cfg.rng.clone(),
         ledger,
         sessions: HashMap::new(),
         queue: VecDeque::new(),
         inflight: None,
+        releases: Vec::new(),
+        focus: FocusRead::default(),
+        focus_pending: false,
+        ticks: 0,
         paused: false,
         availability: Err(Unavailable::PermissionMissing),
         backend,
@@ -401,7 +514,7 @@ impl Hub {
         mut typist: mpsc::UnboundedReceiver<TypistEvent>,
         allow_public: Arc<AtomicBool>,
     ) {
-        let mut tick = tokio::time::interval(Duration::from_secs(1));
+        let mut tick = tokio::time::interval(TICK);
         let mut purge = tokio::time::interval(PURGE_EVERY);
         purge.tick().await;
         loop {
@@ -444,10 +557,23 @@ impl Hub {
         PcState {
             typing,
             reason,
-            queue: (self.queue.len() + usize::from(self.inflight.is_some())) as u32,
-            target: None,
+            queue: self.pending_total() as u32,
+            // While a countdown runs, where the scans would go if it ended now.
+            target: if self.releases.is_empty() {
+                None
+            } else {
+                self.focus.title.clone()
+            },
             warnings: vec![],
         }
+    }
+
+    /// Scans accepted and not typed yet: the FIFO, the one being typed and the releases
+    /// still counting down.
+    fn pending_total(&self) -> usize {
+        self.queue.len()
+            + usize::from(self.inflight.is_some())
+            + self.releases.iter().map(|r| r.scans.len()).sum::<usize>()
     }
 
     fn broadcast_state(&mut self) {
@@ -534,9 +660,15 @@ impl Hub {
                 self.pairing = None;
                 self.pairing_result = None;
             }
+            Command::CancelReleases => {
+                self.cancel_releases(None, Reason::ReleaseCancelled);
+            }
             Command::SetPaused(p) => {
                 self.paused = p;
                 if p {
+                    if let Some(inflight) = &self.inflight {
+                        inflight.control.stop(Reason::Paused);
+                    }
                     self.defer_queue(Reason::Paused);
                 } else {
                     self.pump();
@@ -547,6 +679,7 @@ impl Hub {
                     self.save_devices();
                 }
                 self.queue.retain(|q| q.device != id);
+                self.releases.retain(|r| r.device != id);
                 if let Err(e) = self
                     .ledger
                     .lock()
@@ -588,6 +721,30 @@ impl Hub {
                     self.mdns_wanted = self.settings.mdns;
                     self.update_mdns();
                 }
+            }
+            Command::SaveProfile(p, reply) => {
+                let r = self.profiles.save(*p, &self.rng);
+                if r.is_ok() {
+                    self.push_profiles();
+                }
+                let _ = reply.send(r);
+            }
+            Command::DeleteProfile(id, reply) => {
+                let r = self.profiles.delete(&id);
+                if r.is_ok() {
+                    self.push_profiles();
+                }
+                let _ = reply.send(r);
+            }
+            Command::ImportProfiles(json, reply) => {
+                let r = self.profiles.import(&json, &self.rng);
+                if r.is_ok() {
+                    self.push_profiles();
+                }
+                let _ = reply.send(r);
+            }
+            Command::TestProfile(id, code, reply) => {
+                let _ = reply.send(self.start_profile_test(&id, &code));
             }
             Command::PrepareInjector => self.typist.prepare(),
             Command::ResetInjectorPermission => self.typist.reset_permission(),
@@ -673,10 +830,99 @@ impl Hub {
             uncertain,
             settings: self.settings.clone(),
             warnings: state.warnings,
+            profiles: self.profiles.set().clone(),
+            profile_test: self.profile_test.clone(),
+            releases: self
+                .releases
+                .iter()
+                .map(|r| ReleaseView {
+                    phone: self.phone_name(&r.device),
+                    count: r.scans.len(),
+                    started: r.started,
+                    due: r.deadline,
+                    target: self.focus.title.clone(),
+                })
+                .collect(),
+        }
+    }
+
+    fn profiles_msg(&self) -> PcMsg {
+        PcMsg::Profiles {
+            rev: self.profiles.rev(),
+            items: self.profiles.set().items.clone(),
+        }
+    }
+
+    /// Sends the full profile set to every phone that has said hello (SPEC §6.2).
+    fn push_profiles(&self) {
+        let msg = self.profiles_msg();
+        for sess in self.sessions.values().filter(|s| s.hello) {
+            let _ = sess.tx.send(ToConn::Send(msg.clone()));
+        }
+    }
+
+    fn start_profile_test(&mut self, id: &str, code: &str) -> Result<(), ProfileError> {
+        let profile = self.profiles.set().get(id).ok_or(ProfileError::NotFound)?;
+        let rendered = render::render_sample(profile, code)
+            .map_err(|r| ProfileError::CannotTest(r.as_str().into()))?;
+        if let Some(r) = self.typing_blocked() {
+            return Err(ProfileError::CannotTest(r.as_str().into()));
+        }
+        let due = (self.clock)() + PROFILE_TEST_DELAY_MS;
+        self.pending_test = Some(PendingTest { due, rendered });
+        self.profile_test = Some(ProfileTestView {
+            state: "waiting",
+            reason: None,
+            due,
+        });
+        Ok(())
+    }
+
+    /// Why the PC will not type right now, if it will not (paused or no injector).
+    fn typing_blocked(&self) -> Option<Reason> {
+        match (self.availability, self.paused) {
+            (Err(u), _) => Some(typist::unavailable_reason(u)),
+            (Ok(()), true) => Some(Reason::Paused),
+            _ => None,
         }
     }
 
     fn on_tick(&mut self) {
+        let now = (self.clock)();
+        self.ticks += 1;
+        // While a countdown runs, look at the focused window twice a second, and once more
+        // when it ends: that last read is the window the scans are typed into.
+        if self.releases.iter().any(|r| now >= r.deadline)
+            || (!self.releases.is_empty() && self.ticks.is_multiple_of(2))
+        {
+            self.request_focus();
+        }
+        let test_due = self.pending_test.as_ref().is_some_and(|t| now >= t.due);
+        if test_due && let Some(t) = self.pending_test.take() {
+            if let Some(reason) = self.typing_blocked() {
+                self.profile_test = Some(ProfileTestView {
+                    state: "refused",
+                    reason: Some(reason),
+                    due: now,
+                });
+            } else {
+                self.typist
+                    .type_test(t.rendered, self.settings.char_delay_ms);
+                self.profile_test = Some(ProfileTestView {
+                    state: "typing",
+                    reason: None,
+                    due: t.due,
+                });
+            }
+            self.changed();
+        }
+        if let Some(v) = &self.profile_test
+            && !matches!(v.state, "waiting" | "typing")
+            && now - v.due > PROFILE_TEST_SHOWN_MS
+        {
+            self.profile_test = None;
+            self.changed();
+        }
         if let Some(p) = &self.pairing
             && p.active_conn.is_none()
             && (self.clock)() >= p.expires_at
@@ -742,6 +988,7 @@ impl Hub {
                             return;
                         }
                         self.queue.retain(|q| q.device != id);
+                        self.releases.retain(|r| r.device != id);
                         self.devices.upsert(&public, &info, (self.clock)());
                         self.save_devices();
                         self.pairing = None;
@@ -778,6 +1025,12 @@ impl Hub {
                     })));
                     return;
                 }
+                // The phone that asked for a countdown is being replaced: the new session does
+                // not know about it and could not cancel it. Same as a dropped connection, and
+                // done first so the answers go to the old session, not before the new welcome.
+                if self.sessions.contains_key(&device) {
+                    self.cancel_releases(Some(&device), Reason::ReleaseCancelled);
+                }
                 if let Some(old) = self.sessions.insert(
                     device,
                     Session {
@@ -795,6 +1048,8 @@ impl Hub {
             FromConn::Detach { conn, device } => {
                 if self.sessions.get(&device).is_some_and(|s| s.conn == conn) {
                     self.sessions.remove(&device);
+                    // A release that has not started typing needs the phone to cancel it.
+                    self.cancel_releases(Some(&device), Reason::ReleaseCancelled);
                     self.changed();
                 }
             }
@@ -808,7 +1063,11 @@ impl Hub {
                 match msg {
                     PhoneMsg::Hello(h) => self.on_hello(device, h),
                     PhoneMsg::Scan(s) => self.on_scan(device, s),
-                    PhoneMsg::Cancel { seq } => self.on_cancel(device, seq),
+                    PhoneMsg::Cancel { seq: Some(seq), .. } => self.on_cancel(device, seq),
+                    PhoneMsg::Cancel {
+                        release: Some(id), ..
+                    } => self.cancel_release_of(&device, &id),
+                    PhoneMsg::Cancel { .. } => {}
                     PhoneMsg::Rename { name } => {
                         if let Some(d) = self.devices.items.iter_mut().find(|d| d.id == device) {
                             d.name = name;
@@ -839,7 +1098,7 @@ impl Hub {
                 name: self.settings.display_name(),
                 id: self.key.device_id().to_hex(),
                 state,
-                profiles_rev: self.profiles.rev,
+                profiles_rev: self.profiles.rev(),
             }),
         );
         let items = {
@@ -863,14 +1122,8 @@ impl Hub {
                 .collect()
         };
         self.send_to(&device, PcMsg::Sync { items });
-        if h.profiles_rev != self.profiles.rev {
-            self.send_to(
-                &device,
-                PcMsg::Profiles {
-                    rev: self.profiles.rev,
-                    items: self.profiles.items.clone(),
-                },
-            );
+        if h.profiles_rev != self.profiles.rev() {
+            self.send_to(&device, self.profiles_msg());
         }
         if let Some(s) = self.sessions.get_mut(&device) {
             s.hello = true;
@@ -930,7 +1183,7 @@ impl Hub {
             );
             return;
         }
-        let rendered = match render::render(&self.profiles, &scan) {
+        let rendered = match render::render(self.profiles.set(), &scan) {
             Ok(r) => r,
             Err(reason) => {
                 self.finish_without_typing(&device, seq, Status::Rejected, Some(reason));
@@ -942,7 +1195,9 @@ impl Hub {
         let blocked = match (self.availability, self.paused) {
             (Err(u), _) => Some(typist::unavailable_reason(u)),
             (Ok(()), true) => Some(Reason::Paused),
-            _ if self.queue.len() >= QUEUE_LIMIT => Some(Reason::QueueFull),
+            _ if self.pending_total() - usize::from(self.inflight.is_some()) >= QUEUE_LIMIT => {
+                Some(Reason::QueueFull)
+            }
             _ => None,
         };
         if let Some(reason) = blocked {
@@ -950,15 +1205,186 @@ impl Hub {
             self.changed();
             return;
         }
-        self.queue.push_back(Queued {
+        let queued = Queued {
             device,
             seq,
             rendered,
             code: scan.code,
-        });
+            release: scan.release,
+            expect_focus: None,
+        };
         self.ack(&device, seq, Status::Received, None);
-        self.pump();
+        match queued.release.clone() {
+            // Backlog released by the phone: wait for the countdown, then type as one block.
+            Some(id) => self.join_release(device, id, queued),
+            None => {
+                self.queue.push_back(queued);
+                self.pump();
+            }
+        }
         self.changed();
+    }
+
+    /// Adds a scan to its release, opening the countdown for the first one (SPEC §6.6 rule 5).
+    fn join_release(&mut self, device: DeviceId, id: String, q: Queued) {
+        if let Some(r) = self
+            .releases
+            .iter_mut()
+            .find(|r| r.device == device && r.id == id)
+        {
+            r.scans.push(q);
+            return;
+        }
+        let started = (self.clock)();
+        let deadline = started + i64::from(self.settings.backlog_countdown_s) * 1000;
+        self.releases.push(Release {
+            id,
+            device,
+            started,
+            deadline,
+            focus_retry_until: None,
+            scans: vec![q],
+            shown: None,
+        });
+        // The first focus read shows the target and is the start of the focus watch.
+        self.request_focus();
+    }
+
+    fn request_focus(&mut self) {
+        if !self.focus_pending {
+            self.focus_pending = true;
+            self.typist.read_focus();
+        }
+    }
+
+    /// Hands back the scans of the releases that match, as `deferred` with [`reason`]. `None`
+    /// means every device. Scans of a release that already entered the FIFO but are not being
+    /// typed are handed back too; the one being typed finishes.
+    fn cancel_releases(&mut self, device: Option<&DeviceId>, reason: Reason) {
+        let mut back: Vec<(DeviceId, u64)> = Vec::new();
+        let mut keep = Vec::new();
+        for r in self.releases.drain(..) {
+            if device.is_none_or(|d| *d == r.device) {
+                back.extend(r.scans.iter().map(|q| (q.device, q.seq)));
+            } else {
+                keep.push(r);
+            }
+        }
+        self.releases = keep;
+        // Only scans that were released by the phone: live scans keep their place.
+        if device.is_none() {
+            if let Some(inflight) = &self.inflight
+                && inflight.scan.release.is_some()
+            {
+                inflight.control.stop(reason);
+            }
+            self.queue.retain(|q| {
+                let released = q.release.is_some();
+                if released {
+                    back.push((q.device, q.seq));
+                }
+                !released
+            });
+        }
+        for (d, seq) in back {
+            self.finish_without_typing(&d, seq, Status::Deferred, Some(reason));
+        }
+    }
+
+    /// The phone cancelled one release (protocol 1.1).
+    fn cancel_release_of(&mut self, device: &DeviceId, id: &str) {
+        if let Some(inflight) = &self.inflight
+            && inflight.scan.device == *device
+            && inflight.scan.release.as_deref() == Some(id)
+        {
+            inflight.control.stop(Reason::ReleaseCancelled);
+        }
+        self.cancel_release_rest(device, id, Reason::ReleaseCancelled);
+        self.changed();
+    }
+
+    /// Hands back what is left of one release, as `deferred` with [`reason`].
+    fn cancel_release_rest(&mut self, device: &DeviceId, id: &str, reason: Reason) {
+        let mut back: Vec<u64> = Vec::new();
+        self.releases.retain(|r| {
+            let hit = r.device == *device && r.id == id;
+            if hit {
+                back.extend(r.scans.iter().map(|q| q.seq));
+            }
+            !hit
+        });
+        self.queue.retain(|q| {
+            let hit = q.device == *device && q.release.as_deref() == Some(id);
+            if hit {
+                back.push(q.seq);
+            }
+            !hit
+        });
+        for seq in back {
+            self.finish_without_typing(device, seq, Status::Deferred, Some(reason));
+        }
+    }
+
+    /// A focus read arrived: launch the releases whose countdown is over (into the window that
+    /// has focus now) and tell the phones where the rest would be typed (SPEC §6.6).
+    fn on_focus(&mut self, mut read: FocusRead) {
+        self.focus_pending = false;
+        if let Some(title) = &mut read.title
+            && let Some((end, _)) = title.char_indices().nth(MAX_TARGET_CHARS)
+        {
+            title.truncate(end);
+        }
+        self.focus = read;
+        let now = (self.clock)();
+        let received_at = Instant::now();
+        let focus_missing = self.backend.watches_focus() && self.focus.id.is_none();
+        let mut due: Vec<Release> = Vec::new();
+        let mut waiting = Vec::new();
+        for r in self.releases.drain(..) {
+            if now >= r.deadline {
+                due.push(r);
+            } else {
+                waiting.push(r);
+            }
+        }
+        self.releases = waiting;
+        due.sort_by_key(|r| r.deadline);
+        for mut r in due {
+            let mut reason = self.typing_blocked();
+            if reason.is_none() && focus_missing {
+                let retry_until = r.focus_retry_until.get_or_insert(received_at + FOCUS_RETRY);
+                if received_at < *retry_until {
+                    self.releases.push(r);
+                    continue;
+                }
+                reason = Some(Reason::FocusChanged);
+            }
+            if let Some(reason) = reason {
+                for q in r.scans {
+                    self.finish_without_typing(&q.device, q.seq, Status::Deferred, Some(reason));
+                }
+                continue;
+            }
+            for mut q in r.scans {
+                q.expect_focus = self.focus.id.clone();
+                self.queue.push_back(q);
+            }
+        }
+        let target = self.focus.title.clone();
+        for r in &mut self.releases {
+            if now < r.deadline && r.shown.as_ref() != Some(&target) {
+                r.shown = Some(target.clone());
+                let seconds = ((r.deadline - now).max(0) + 999) / 1000;
+                if let Some(s) = self.sessions.get(&r.device) {
+                    let _ = s.tx.send(ToConn::Send(PcMsg::Countdown {
+                        release: r.id.clone(),
+                        seconds: seconds as u32,
+                        target: target.clone(),
+                    }));
+                }
+            }
+        }
+        self.pump();
     }
 
     /// Moves a `received` entry to a status that does not involve typing, and acks it.
@@ -981,6 +1407,18 @@ impl Hub {
     }
 
     fn on_cancel(&mut self, device: DeviceId, seq: u64) {
+        let in_release = self.releases.iter_mut().find_map(|r| {
+            r.scans
+                .iter()
+                .position(|q| q.device == device && q.seq == seq)
+                .map(|i| r.scans.remove(i))
+        });
+        if in_release.is_some() {
+            self.releases.retain(|r| !r.scans.is_empty());
+            self.finish_without_typing(&device, seq, Status::Cancelled, None);
+            self.changed();
+            return;
+        }
         let pos = self
             .queue
             .iter()
@@ -989,6 +1427,13 @@ impl Hub {
             self.queue.remove(pos);
             self.finish_without_typing(&device, seq, Status::Cancelled, None);
             self.changed();
+            return;
+        }
+        if let Some(inflight) = &self.inflight
+            && inflight.scan.device == device
+            && inflight.scan.seq == seq
+            && inflight.control.stop(Reason::ReleaseCancelled)
+        {
             return;
         }
         let entry = self
@@ -1007,7 +1452,10 @@ impl Hub {
 
     /// Hands every queued scan back as `deferred` (SPEC §6.6 rule 7).
     fn defer_queue(&mut self, reason: Reason) {
-        let queued: Vec<Queued> = self.queue.drain(..).collect();
+        let mut queued: Vec<Queued> = self.queue.drain(..).collect();
+        for r in self.releases.drain(..) {
+            queued.extend(r.scans);
+        }
         for q in queued {
             self.finish_without_typing(&q.device, q.seq, Status::Deferred, Some(reason));
         }
@@ -1020,14 +1468,17 @@ impl Hub {
         let Some(q) = self.queue.pop_front() else {
             return;
         };
+        let control = Arc::new(ScanControl::default());
         self.typist.type_scan(Job {
             device: q.device,
             seq: q.seq,
             rendered: q.rendered.clone(),
             char_delay_ms: self.settings.char_delay_ms,
             scan_delay_ms: self.settings.scan_delay_ms,
+            expect_focus: q.expect_focus.clone(),
+            control: control.clone(),
         });
-        self.inflight = Some(q);
+        self.inflight = Some(Inflight { scan: q, control });
     }
 
     fn push_recent(
@@ -1063,25 +1514,55 @@ impl Hub {
                 }
                 self.pump();
             }
+            TypistEvent::Focus(read) => self.on_focus(read),
+            TypistEvent::TestDone(outcome) => {
+                let (state, reason) = match outcome {
+                    Outcome::Typed => ("typed", None),
+                    Outcome::Failed | Outcome::Uncertain => ("failed", None),
+                    Outcome::Refused(r) => ("refused", Some(r)),
+                };
+                self.profile_test = Some(ProfileTestView {
+                    state,
+                    reason,
+                    due: (self.clock)(),
+                });
+            }
             TypistEvent::Done {
                 device,
                 seq,
                 outcome,
                 ..
             } => {
-                let q = self.inflight.take();
-                let code = q
-                    .filter(|q| q.device == device && q.seq == seq)
-                    .map(|q| q.code);
+                let inflight = self
+                    .inflight
+                    .take()
+                    .filter(|job| job.scan.device == device && job.scan.seq == seq);
                 match outcome {
                     Outcome::Refused(reason) => {
+                        let (reason, release) = match inflight {
+                            Some(job) => (
+                                job.control.stop_reason().unwrap_or(reason),
+                                job.scan.release,
+                            ),
+                            None => (reason, None),
+                        };
                         // Nothing was injected and `typing` was never written.
                         self.finish_without_typing(&device, seq, Status::Deferred, Some(reason));
-                        self.defer_queue(reason);
+                        match (reason, release) {
+                            // The user moved to another window: the rest of this release goes
+                            // back; scans of other phones are checked on their own.
+                            (Reason::FocusChanged, Some(id)) => {
+                                self.cancel_release_rest(&device, &id, Reason::FocusChanged);
+                            }
+                            // The hub already handed back the matching queued scans.
+                            (Reason::Paused | Reason::ReleaseCancelled, _) => {}
+                            _ => self.defer_queue(reason),
+                        }
                     }
                     _ => {
                         let (status, reason) = outcome.status();
                         self.ack(&device, seq, status, reason);
+                        let code = inflight.map(|job| job.scan.code);
                         self.push_recent(&device, seq, status, reason, code);
                     }
                 }

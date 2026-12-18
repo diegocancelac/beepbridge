@@ -40,7 +40,12 @@ PlatformInt64 maxSeq() => RustLib.instance.api.crateApiMaxSeq();
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Link>>
 abstract class Link implements RustOpaqueInterface {
+  /// Whether the PC understands `cancel` by release (protocol 1.1 or later).
+  bool canCancelRelease();
+
   Uint8List cancel({required PlatformInt64 seq});
+
+  Uint8List cancelRelease({required String release});
 
   Uint8List hello({
     required DeviceInfo info,
@@ -71,6 +76,7 @@ abstract class Link implements RustOpaqueInterface {
     required String format,
     required PlatformInt64 atMs,
     required String profile,
+    String? release,
   });
 
   static Link session({
@@ -232,6 +238,8 @@ class PcEvent {
   final PlatformInt64? profilesRev;
   final String? profilesJson;
   final int? countdownSeconds;
+  final String? countdownRelease;
+  final String? countdownTarget;
   final String? errorCode;
   final String? errorMsg;
 
@@ -246,6 +254,8 @@ class PcEvent {
     this.profilesRev,
     this.profilesJson,
     this.countdownSeconds,
+    this.countdownRelease,
+    this.countdownTarget,
     this.errorCode,
     this.errorMsg,
   });
@@ -262,6 +272,8 @@ class PcEvent {
       profilesRev.hashCode ^
       profilesJson.hashCode ^
       countdownSeconds.hashCode ^
+      countdownRelease.hashCode ^
+      countdownTarget.hashCode ^
       errorCode.hashCode ^
       errorMsg.hashCode;
 
@@ -280,6 +292,8 @@ class PcEvent {
           profilesRev == other.profilesRev &&
           profilesJson == other.profilesJson &&
           countdownSeconds == other.countdownSeconds &&
+          countdownRelease == other.countdownRelease &&
+          countdownTarget == other.countdownTarget &&
           errorCode == other.errorCode &&
           errorMsg == other.errorMsg;
 }

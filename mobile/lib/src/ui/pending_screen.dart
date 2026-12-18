@@ -1,0 +1,196 @@
+// Pending scans of the active PC (SPEC §11.1.6): what the phone holds, what waits for the
+// PC's answer, and what the PC could not vouch for.
+
+import 'package:material_ui/material_ui.dart';
+
+import '../../l10n/app_localizations.dart';
+import '../model.dart';
+import '../scan_book.dart';
+import 'banner.dart';
+import 'texts.dart';
+
+/// "5 s ago", "3 min ago", "2 h ago".
+String ageText(L l, DateTime at, DateTime now) {
+  final d = now.difference(at);
+  if (d.inSeconds < 60) return l.ageSeconds(d.inSeconds < 0 ? 0 : d.inSeconds);
+  if (d.inMinutes < 60) return l.ageMinutes(d.inMinutes);
+  return l.ageHours(d.inHours);
+}
+
+class PendingScreen extends StatefulWidget {
+  const PendingScreen({super.key, required this.book});
+
+  final ScanBook book;
+
+  @override
+  State<PendingScreen> createState() => _PendingScreenState();
+}
+
+class _PendingScreenState extends State<PendingScreen> {
+  final _selected = <int>{};
+
+  ScanBook get book => widget.book;
+
+  Future<void> _send(Iterable<int>? seqs) async {
+    final l = L.of(context);
+    final blocked = book.sendBlockedReason;
+    if (blocked != null) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(l.cannotSend(reasonText(l, blocked)))));
+      return;
+    }
+    setState(_selected.clear);
+    await book.release(seqs: seqs);
+  }
+
+  Future<void> _discardAll() async {
+    final l = L.of(context);
+    final n = book.unsentCount;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        content: Text(l.discardConfirm(n)),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l.cancel)),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(l.discard)),
+        ],
+      ),
+    );
+    if (ok ?? false) {
+      setState(_selected.clear);
+      await book.discardAllUnsent();
+    }
+  }
+
+  Future<void> _resend(ScanRecord s) async {
+    final fresh = await book.resend(s.seq);
+    if (fresh == null) return;
+    // Resending is an explicit "type this": it goes out as a release, with the countdown.
+    if (book.sendBlockedReason == null) await book.release(seqs: [fresh.seq]);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context);
+    return Scaffold(
+      appBar: AppBar(title: Text(l.pendingTitle)),
+      body: ListenableBuilder(
+        listenable: book,
+        builder: (context, _) {
+          final backlog = book.backlog;
+          _selected.removeWhere((q) => !backlog.any((s) => s.seq == q));
+          final inFlight = book.inFlight;
+          final uncertain = book.uncertain;
+          final now = DateTime.now();
+          if (backlog.isEmpty && inFlight.isEmpty && uncertain.isEmpty) {
+            return Column(children: [
+              CountdownBanners(book: book),
+              Expanded(child: Center(child: Text(l.pendingEmpty))),
+            ]);
+          }
+          return Column(children: [
+            CountdownBanners(book: book),
+            Expanded(
+              child: ListView(children: [
+                if (backlog.isNotEmpty) ...[
+                  _Header(l.sectionBacklog(backlog.length), help: l.backlogHelp),
+                  for (final s in backlog)
+                    CheckboxListTile(
+                      key: ValueKey('pending-${s.seq}'),
+                      value: _selected.contains(s.seq),
+                      onChanged: (on) => setState(
+                          () => (on ?? false) ? _selected.add(s.seq) : _selected.remove(s.seq)),
+                      secondary: Icon(stateIcon(s.state, online: true)),
+                      title: Text(s.code, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      subtitle: Text([
+                        ageText(l, s.capturedAt, now),
+                        if (s.reason != null) reasonText(l, s.reason),
+                      ].join(' · ')),
+                    ),
+                ],
+                if (inFlight.isNotEmpty) ...[
+                  _Header(l.sectionInFlight(inFlight.length), help: l.cannotDiscard),
+                  for (final s in inFlight)
+                    ListTile(
+                      key: ValueKey('pending-${s.seq}'),
+                      leading: Icon(stateIcon(s.state, online: book.ready)),
+                      title: Text(s.code, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      subtitle: Text([
+                        stateText(l, s.state, online: book.ready),
+                        ageText(l, s.capturedAt, now),
+                      ].join(' · ')),
+                    ),
+                ],
+                if (uncertain.isNotEmpty) ...[
+                  _Header(l.sectionUncertain(uncertain.length), help: l.uncertainHelp),
+                  for (final s in uncertain)
+                    ListTile(
+                      key: ValueKey('pending-${s.seq}'),
+                      leading: Icon(stateIcon(s.state, online: true)),
+                      title: Text(s.code, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      subtitle: Text([
+                        ageText(l, s.capturedAt, now),
+                        if (s.reason != null) reasonText(l, s.reason),
+                      ].join(' · ')),
+                      trailing: Wrap(spacing: 4, children: [
+                        TextButton(
+                          key: ValueKey('resend-${s.seq}'),
+                          onPressed: () => _resend(s),
+                          child: Text(l.resend),
+                        ),
+                        TextButton(
+                          key: ValueKey('mark-${s.seq}'),
+                          onPressed: () => book.markTyped(s.seq),
+                          child: Text(l.markTyped),
+                        ),
+                      ]),
+                    ),
+                ],
+              ]),
+            ),
+            if (backlog.isNotEmpty)
+              SafeArea(
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Wrap(spacing: 8, runSpacing: 8, alignment: WrapAlignment.end, children: [
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.delete),
+                      label: Text(l.discardAll),
+                      onPressed: _discardAll,
+                    ),
+                    FilledButton.icon(
+                      icon: const Icon(Icons.send),
+                      label: Text(_selected.isEmpty
+                          ? l.sendAll
+                          : l.sendSelected(_selected.length)),
+                      onPressed: () => _send(_selected.isEmpty ? null : _selected.toList()),
+                    ),
+                  ]),
+                ),
+              ),
+          ]);
+        },
+      ),
+    );
+  }
+}
+
+class _Header extends StatelessWidget {
+  const _Header(this.title, {required this.help});
+
+  final String title;
+  final String help;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(title, style: t.titleSmall),
+        const SizedBox(height: 2),
+        Text(help, style: t.bodySmall),
+      ]),
+    );
+  }
+}

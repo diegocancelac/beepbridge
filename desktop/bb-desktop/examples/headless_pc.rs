@@ -3,7 +3,10 @@
 //!
 //! Prints `READY <port>`, then answers one command per line on stdin:
 //! `pair` → `CODE <6 digits>`, `typed` → `TYPED <JSON string>`, `lock` / `unlock`
-//! (screen lock refusal), `quit`.
+//! (screen lock refusal), `profile <JSON>` (save one profile → `PROFILE <id>` or
+//! `PROFILE_ERROR <code>`), `delete-profile <id>` (→ `DELETED` or `PROFILE_ERROR <code>`),
+//! `countdown <3-15>` (backlog countdown in seconds → `COUNTDOWN`), `cancel-releases` (the
+//! tray's "Cancel scheduled typing" → `CANCELLED`), `quit`.
 
 use std::io::BufRead;
 
@@ -45,7 +48,42 @@ async fn main() {
         }
     });
     while let Some(line) = rx.recv().await {
+        if let Some(json) = line.strip_prefix("profile ") {
+            match serde_json::from_str::<bb_core::profile::Profile>(json) {
+                Ok(p) => match handle.save_profile(p).await {
+                    Ok(id) => println!("PROFILE {id}"),
+                    Err(e) => println!("PROFILE_ERROR {}", e.code()),
+                },
+                Err(_) => println!("PROFILE_ERROR import_format"),
+            }
+            continue;
+        }
+        if let Some(id) = line.strip_prefix("delete-profile ") {
+            match handle.delete_profile(id.trim().to_string()).await {
+                Ok(()) => println!("DELETED"),
+                Err(e) => println!("PROFILE_ERROR {}", e.code()),
+            }
+            continue;
+        }
+        if let Some(n) = line.strip_prefix("countdown ") {
+            if let (Some(mut s), Ok(n)) = (
+                handle.snapshot().await.map(|s| s.settings),
+                n.trim().parse::<u32>(),
+            ) {
+                s.backlog_countdown_s = n;
+                handle.send(Command::UpdateSettings(Box::new(s)));
+                // The snapshot below only answers after the hub handled the command.
+                let _ = handle.snapshot().await;
+                println!("COUNTDOWN");
+            }
+            continue;
+        }
         match line.trim() {
+            "cancel-releases" => {
+                handle.send(Command::CancelReleases);
+                let _ = handle.snapshot().await;
+                println!("CANCELLED");
+            }
             "pair" => {
                 handle.send(Command::OpenPairing);
                 let code = handle

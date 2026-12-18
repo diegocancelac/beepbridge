@@ -385,7 +385,7 @@ abstract class L {
   /// No description provided for @backlogBanner.
   ///
   /// In en, this message translates to:
-  /// **'{count} scans not sent to {pc}. In this version they can only be discarded; new scans wait behind them.'**
+  /// **'{count} scans not sent to {pc}. Nothing is typed until you send them; new scans wait behind them.'**
   String backlogBanner(int count, String pc);
 
   /// No description provided for @unconfirmedBanner.
@@ -789,6 +789,282 @@ abstract class L {
   /// In en, this message translates to:
   /// **'other reason'**
   String get reasonOther;
+
+  /// No description provided for @profileSection.
+  ///
+  /// In en, this message translates to:
+  /// **'Profile'**
+  String get profileSection;
+
+  /// No description provided for @profileHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'What the PC types around each code. Profiles are edited on the PC.'**
+  String get profileHelp;
+
+  /// No description provided for @profileNeedsFields.
+  ///
+  /// In en, this message translates to:
+  /// **'Uses fields, which this app version cannot fill in yet'**
+  String get profileNeedsFields;
+
+  /// No description provided for @profileGoneNotice.
+  ///
+  /// In en, this message translates to:
+  /// **'The PC no longer offers the profile “{name}”. Using Default.'**
+  String profileGoneNotice(String name);
+
+  /// No description provided for @modeSingle.
+  ///
+  /// In en, this message translates to:
+  /// **'Single'**
+  String get modeSingle;
+
+  /// No description provided for @modeBurst.
+  ///
+  /// In en, this message translates to:
+  /// **'Burst'**
+  String get modeBurst;
+
+  /// No description provided for @modeToBurst.
+  ///
+  /// In en, this message translates to:
+  /// **'Switch to burst mode (keeps scanning)'**
+  String get modeToBurst;
+
+  /// No description provided for @modeToSingle.
+  ///
+  /// In en, this message translates to:
+  /// **'Switch to single mode (one scan, then pause)'**
+  String get modeToSingle;
+
+  /// No description provided for @duplicateIgnored.
+  ///
+  /// In en, this message translates to:
+  /// **'Already scanned: {code}'**
+  String duplicateIgnored(String code);
+
+  /// No description provided for @newBatch.
+  ///
+  /// In en, this message translates to:
+  /// **'New batch'**
+  String get newBatch;
+
+  /// No description provided for @newBatchStarted.
+  ///
+  /// In en, this message translates to:
+  /// **'Batch {n} started'**
+  String newBatchStarted(int n);
+
+  /// No description provided for @scanningSection.
+  ///
+  /// In en, this message translates to:
+  /// **'Scanning'**
+  String get scanningSection;
+
+  /// No description provided for @defaultMode.
+  ///
+  /// In en, this message translates to:
+  /// **'Mode when the scanner opens'**
+  String get defaultMode;
+
+  /// No description provided for @duplicateGuard.
+  ///
+  /// In en, this message translates to:
+  /// **'Duplicate guard'**
+  String get duplicateGuard;
+
+  /// No description provided for @duplicateGuardLeaving.
+  ///
+  /// In en, this message translates to:
+  /// **'Same code again only after it left the frame'**
+  String get duplicateGuardLeaving;
+
+  /// No description provided for @duplicateGuardBatch.
+  ///
+  /// In en, this message translates to:
+  /// **'Each code once per batch'**
+  String get duplicateGuardBatch;
+
+  /// No description provided for @duplicateGuardCooldown.
+  ///
+  /// In en, this message translates to:
+  /// **'Same code again after a pause'**
+  String get duplicateGuardCooldown;
+
+  /// No description provided for @duplicateCooldownSeconds.
+  ///
+  /// In en, this message translates to:
+  /// **'Pause (seconds)'**
+  String get duplicateCooldownSeconds;
+
+  /// No description provided for @formatsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Barcode formats'**
+  String get formatsTitle;
+
+  /// No description provided for @formatsHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'Fewer formats mean fewer misreads. At least one stays on.'**
+  String get formatsHelp;
+
+  /// No description provided for @reasonFocusChanged.
+  ///
+  /// In en, this message translates to:
+  /// **'the window in focus changed'**
+  String get reasonFocusChanged;
+
+  /// No description provided for @reasonReleaseCancelled.
+  ///
+  /// In en, this message translates to:
+  /// **'typing was cancelled'**
+  String get reasonReleaseCancelled;
+
+  /// No description provided for @reasonMarkedTyped.
+  ///
+  /// In en, this message translates to:
+  /// **'marked as typed by you'**
+  String get reasonMarkedTyped;
+
+  /// No description provided for @review.
+  ///
+  /// In en, this message translates to:
+  /// **'Review'**
+  String get review;
+
+  /// No description provided for @countdownBanner.
+  ///
+  /// In en, this message translates to:
+  /// **'Typing {count} scans in {seconds} s into: {target}'**
+  String countdownBanner(int count, int seconds, String target);
+
+  /// No description provided for @countdownBannerNoTarget.
+  ///
+  /// In en, this message translates to:
+  /// **'Typing {count} scans in {seconds} s into the window in focus'**
+  String countdownBannerNoTarget(int count, int seconds);
+
+  /// No description provided for @typedSummary.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} typed'**
+  String typedSummary(int count);
+
+  /// No description provided for @cannotSend.
+  ///
+  /// In en, this message translates to:
+  /// **'Cannot send now: {reason}'**
+  String cannotSend(String reason);
+
+  /// No description provided for @pendingTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Pending scans'**
+  String get pendingTitle;
+
+  /// No description provided for @pendingEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing is pending.'**
+  String get pendingEmpty;
+
+  /// No description provided for @sectionBacklog.
+  ///
+  /// In en, this message translates to:
+  /// **'Held by this phone ({count})'**
+  String sectionBacklog(int count);
+
+  /// No description provided for @backlogHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing is typed until you send it. The PC counts down first, and you can cancel.'**
+  String get backlogHelp;
+
+  /// No description provided for @sectionInFlight.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting for the PC ({count})'**
+  String sectionInFlight(int count);
+
+  /// No description provided for @sectionUncertain.
+  ///
+  /// In en, this message translates to:
+  /// **'May or may not be typed ({count})'**
+  String sectionUncertain(int count);
+
+  /// No description provided for @uncertainHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'The PC could not tell whether these were typed. Look at the target app: if the text is there, mark it as typed; if not, resend it as a new scan.'**
+  String get uncertainHelp;
+
+  /// No description provided for @sendAll.
+  ///
+  /// In en, this message translates to:
+  /// **'Send all'**
+  String get sendAll;
+
+  /// No description provided for @sendSelected.
+  ///
+  /// In en, this message translates to:
+  /// **'Send {count} selected'**
+  String sendSelected(int count);
+
+  /// No description provided for @resend.
+  ///
+  /// In en, this message translates to:
+  /// **'Resend'**
+  String get resend;
+
+  /// No description provided for @markTyped.
+  ///
+  /// In en, this message translates to:
+  /// **'Mark as typed'**
+  String get markTyped;
+
+  /// No description provided for @ageSeconds.
+  ///
+  /// In en, this message translates to:
+  /// **'{n} s ago'**
+  String ageSeconds(int n);
+
+  /// No description provided for @ageMinutes.
+  ///
+  /// In en, this message translates to:
+  /// **'{n} min ago'**
+  String ageMinutes(int n);
+
+  /// No description provided for @ageHours.
+  ///
+  /// In en, this message translates to:
+  /// **'{n} h ago'**
+  String ageHours(int n);
+
+  /// No description provided for @graceWindow.
+  ///
+  /// In en, this message translates to:
+  /// **'Grace window'**
+  String get graceWindow;
+
+  /// No description provided for @graceHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'After a short drop, scans held for less than this are sent again by themselves. 0 turns it off.'**
+  String get graceHelp;
+
+  /// No description provided for @seconds.
+  ///
+  /// In en, this message translates to:
+  /// **'{n} s'**
+  String seconds(int n);
+
+  /// No description provided for @uncertainBanner.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} scans may or may not have been typed.'**
+  String uncertainBanner(int count);
 }
 
 class _LDelegate extends LocalizationsDelegate<L> {

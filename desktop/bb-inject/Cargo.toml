@@ -17,6 +17,15 @@ x11rb = { version = "0.14", default-features = false, features = ["xtest"] }
 ashpd = { version = "0.14", default-features = false, features = ["remote_desktop", "screencast", "tokio"] }
 zbus = { version = "6", default-features = false, features = ["tokio", "proxy"] }
 tokio = { workspace = true, features = ["rt", "time"] }
+# uinput: the ioctls of /dev/uinput, and the character table from the system keyboard layouts.
+libc = "0.2"
+xkbcommon = { version = "0.9", default-features = false }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# CGEvent to type, CFString and friends for the Accessibility API. Both are already in the
+# tree through Tauri.
+core-foundation = "0.10"
+core-graphics = "0.25"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [

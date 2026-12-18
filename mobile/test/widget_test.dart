@@ -43,7 +43,7 @@ void main() {
       book = ScanBook(store, pc());
       // seq 1: sent, then the link dropped before any status.
       book.linkState('armed', null, 0, const []);
-      book.linkReady((_) => true);
+      book.linkReady((_, {release}) => true);
       await book.capture('SENT-1', 'qr');
       // seq 2: typed.
       final typed = await book.capture('TYPED-2', 'qr');

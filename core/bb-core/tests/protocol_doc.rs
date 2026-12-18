@@ -48,8 +48,18 @@ fn render() -> String {
             }),
         ),
         (
-            "Withdraw a scan not yet typed.",
-            PhoneMsg::Cancel { seq: 43 },
+            "Withdraw a scan not yet typed.\nIf it is already waiting for physical modifiers to be released, the PC returns\n`deferred` with `release_cancelled`.",
+            PhoneMsg::Cancel {
+                seq: Some(43),
+                release: None,
+            },
+        ),
+        (
+            "Withdraw every scan of a backlog release that is not typed yet (protocol 1.1).",
+            PhoneMsg::Cancel {
+                seq: None,
+                release: Some("r-5".into()),
+            },
         ),
         (
             "Phone display name changed.",
@@ -136,7 +146,12 @@ fn render() -> String {
 
     let mut out = String::new();
     let w = &mut out;
-    writeln!(w, "# BeepBridge wire protocol 1.0").unwrap();
+    writeln!(
+        w,
+        "# BeepBridge wire protocol {}.{}",
+        PROTOCOL_VERSION.major, PROTOCOL_VERSION.minor
+    )
+    .unwrap();
     writeln!(w).unwrap();
     writeln!(
         w,
@@ -206,6 +221,11 @@ fn render() -> String {
     for (what, m) in &pc {
         writeln!(w, "{what}\n\n    {}\n", json(&m.encode())).unwrap();
     }
+    writeln!(
+        w,
+        "The PC caps `target` in `state` and `countdown` at {MAX_TARGET_CHARS} Unicode characters. A longer\n`countdown.target` fails validation.\n"
+    )
+    .unwrap();
     writeln!(w, "## Statuses\n").unwrap();
     for s in [
         Status::Received,
@@ -249,6 +269,11 @@ fn render() -> String {
         .map(|r| format!("`{}`", r.as_str()))
         .collect();
     writeln!(w, "{}.", list.join(", ")).unwrap();
+    writeln!(
+        w,
+        "\nProtocol 1.1 adds `release_cancelled` and `focus_changed` for `deferred` scans. On a\nbackend that watches focus, an unreadable focused window at the end of a countdown is\nretried briefly. If it is still unreadable, the whole release is deferred with\n`focus_changed`."
+    )
+    .unwrap();
     writeln!(
         w,
         "\nUnknown reasons from a newer peer are accepted and shown as generic."

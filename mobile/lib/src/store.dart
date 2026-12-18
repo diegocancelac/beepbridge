@@ -13,7 +13,7 @@ class Store {
 
   final Database _db;
 
-  static const _version = 1;
+  static const _version = 4;
 
   static Future<Store> open({DatabaseFactory? factory, String? path}) async {
     final f = factory ?? databaseFactory;
@@ -22,6 +22,19 @@ class Store {
       dbPath,
       options: OpenDatabaseOptions(
         version: _version,
+        onUpgrade: (db, from, to) async {
+          // One `if` per schema version.
+          if (from < 2) {
+            await db.execute("ALTER TABLE pcs ADD COLUMN active_profile TEXT NOT NULL DEFAULT 'default'");
+            await db.execute("ALTER TABLE scans ADD COLUMN profile TEXT NOT NULL DEFAULT 'default'");
+          }
+          if (from < 3) {
+            await db.execute('ALTER TABLE scans ADD COLUMN batch INTEGER NOT NULL DEFAULT 0');
+          }
+          if (from < 4) {
+            await db.execute('ALTER TABLE scans ADD COLUMN resent_of INTEGER');
+          }
+        },
         onConfigure: (db) async {
           // A scan state must survive a crash right after it is written (SPEC §6.5).
           await db.rawQuery('PRAGMA journal_mode=WAL');
@@ -42,7 +55,8 @@ class Store {
               paired_at INTEGER NOT NULL,
               next_seq INTEGER NOT NULL,
               profiles_rev INTEGER NOT NULL,
-              profiles_json TEXT
+              profiles_json TEXT,
+              active_profile TEXT NOT NULL DEFAULT 'default'
             )''');
           await db.execute('''
             CREATE TABLE scans (
@@ -54,6 +68,9 @@ class Store {
               state TEXT NOT NULL,
               reason TEXT,
               updated_at INTEGER NOT NULL,
+              profile TEXT NOT NULL DEFAULT 'default',
+              batch INTEGER NOT NULL DEFAULT 0,
+              resent_of INTEGER,
               PRIMARY KEY (pc_id, seq)
             )''');
           await db.execute('CREATE INDEX scans_state ON scans (pc_id, state)');
@@ -90,11 +107,13 @@ class Store {
   /// the PC forgets this phone's ledger when it pairs again, so it can no longer say
   /// whether they were typed (SPEC §6.5).
   Future<void> savePc(PcRecord pc) => _db.transaction((t) async {
-        final known =
-            await t.query('pcs', columns: ['next_seq'], where: 'id = ?', whereArgs: [pc.id]);
+        final known = await t.query('pcs',
+            columns: ['next_seq', 'active_profile'], where: 'id = ?', whereArgs: [pc.id]);
         var nextSeq = pc.nextSeq;
+        var activeProfile = pc.activeProfile;
         if (known.isNotEmpty) {
           nextSeq = known.first['next_seq']! as int;
+          activeProfile = known.first['active_profile']! as String;
           await t.update(
             'scans',
             {
@@ -121,6 +140,7 @@ class Store {
             'next_seq': nextSeq,
             'profiles_rev': pc.profilesRev,
             'profiles_json': pc.profilesJson,
+            'active_profile': activeProfile,
           },
           conflictAlgorithm: ConflictAlgorithm.replace,
         );
@@ -137,6 +157,7 @@ class Store {
           'last_address': pc.lastAddress,
           'profiles_rev': pc.profilesRev,
           'profiles_json': pc.profilesJson,
+          'active_profile': pc.activeProfile,
         },
         where: 'id = ?',
         whereArgs: [pc.id],
@@ -146,6 +167,7 @@ class Store {
   Future<void> forgetPc(String id) => _db.transaction((t) async {
         await t.delete('scans', where: 'pc_id = ?', whereArgs: [id]);
         await t.delete('pcs', where: 'id = ?', whereArgs: [id]);
+        await t.delete('kv', where: 'key = ?', whereArgs: [batchKey(id)]);
       });
 
   PcRecord _pcFrom(Map<String, Object?> r) => PcRecord(
@@ -161,6 +183,7 @@ class Store {
         nextSeq: r['next_seq']! as int,
         profilesRev: r['profiles_rev']! as int,
         profilesJson: r['profiles_json'] as String?,
+        activeProfile: r['active_profile']! as String,
       );
 
   // Scans --------------------------------------------------------------------------------
@@ -171,8 +194,11 @@ class Store {
     String pcId,
     String code,
     String format,
-    DateTime at,
-  ) =>
+    DateTime at, {
+    String profile = defaultProfileId,
+    int batch = 0,
+    int? resentOf,
+  }) =>
       _db.transaction((t) async {
         final rows = await t.query('pcs', columns: ['next_seq'], where: 'id = ?', whereArgs: [pcId]);
         if (rows.isEmpty) throw StateError('unknown PC');
@@ -184,11 +210,29 @@ class Store {
           format: format,
           capturedAt: at,
           state: ScanState.unsent,
+          profile: profile,
+          batch: batch,
+          resentOf: resentOf,
         );
         await t.insert('scans', _scanRow(s));
         await t.update('pcs', {'next_seq': seq + 1}, where: 'id = ?', whereArgs: [pcId]);
         return s;
       });
+
+  /// `kv` key of the current batch number of a PC.
+  static String batchKey(String pcId) => 'batch:$pcId';
+
+  /// Codes scanned in [batch] of this PC, for the `never-in-batch` duplicate guard. Scans the
+  /// user discarded do not count: they were never typed.
+  Future<Set<String>> codesInBatch(String pcId, int batch) async {
+    final rows = await _db.query(
+      'scans',
+      columns: ['code'],
+      where: "pc_id = ? AND batch = ? AND state != 'discarded'",
+      whereArgs: [pcId, batch],
+    );
+    return {for (final r in rows) r['code']! as String};
+  }
 
   Future<int> nextSeq(String pcId) async {
     final rows = await _db.query('pcs', columns: ['next_seq'], where: 'id = ?', whereArgs: [pcId]);
@@ -234,6 +278,19 @@ class Store {
     return rows.map(_scanFrom).toList();
   }
 
+  /// Uncertain scans the user has not dealt with: not resent and not marked as typed. Oldest
+  /// first. They stay `uncertain` (final) in storage; resending creates a new scan that
+  /// points back to them with `resent_of`.
+  Future<List<ScanRecord>> openUncertain(String pcId) async {
+    final rows = await _db.rawQuery(
+      "SELECT * FROM scans s WHERE s.pc_id = ? AND s.state = 'uncertain' "
+      'AND NOT EXISTS (SELECT 1 FROM scans n WHERE n.pc_id = s.pc_id AND n.resent_of = s.seq) '
+      'ORDER BY s.seq',
+      [pcId],
+    );
+    return rows.map(_scanFrom).toList();
+  }
+
   Map<String, Object?> _scanRow(ScanRecord s) => {
         'pc_id': s.pcId,
         'seq': s.seq,
@@ -243,6 +300,9 @@ class Store {
         'state': s.state.name,
         'reason': s.reason,
         'updated_at': s.updatedAt.millisecondsSinceEpoch,
+        'profile': s.profile,
+        'batch': s.batch,
+        'resent_of': s.resentOf,
       };
 
   ScanRecord _scanFrom(Map<String, Object?> r) => ScanRecord(
@@ -254,5 +314,8 @@ class Store {
         state: ScanState.parse(r['state']! as String),
         reason: r['reason'] as String?,
         updatedAt: DateTime.fromMillisecondsSinceEpoch(r['updated_at']! as int),
+        profile: r['profile']! as String,
+        batch: r['batch']! as int,
+        resentOf: r['resent_of'] as int?,
       );
 }

@@ -25,6 +25,7 @@ pub struct Tray {
     icon: TrayIcon,
     status: MenuItem<tauri::Wry>,
     toggle: MenuItem<tauri::Wry>,
+    cancel: MenuItem<tauri::Wry>,
     pair: MenuItem<tauri::Wry>,
     open: MenuItem<tauri::Wry>,
     quit: MenuItem<tauri::Wry>,
@@ -69,6 +70,7 @@ impl Tray {
     pub fn build(app: &AppHandle) -> tauri::Result<Self> {
         let status = MenuItem::with_id(app, "status", "BeepBridge", false, None::<&str>)?;
         let toggle = MenuItem::with_id(app, "toggle", "Pause", true, None::<&str>)?;
+        let cancel = MenuItem::with_id(app, "cancel", "Cancel", false, None::<&str>)?;
         let pair = MenuItem::with_id(app, "pair", "Pair", true, None::<&str>)?;
         let open = MenuItem::with_id(app, "open", "Open", true, None::<&str>)?;
         let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
@@ -78,6 +80,7 @@ impl Tray {
                 &status,
                 &PredefinedMenuItem::separator(app)?,
                 &toggle,
+                &cancel,
                 &pair,
                 &open,
                 &PredefinedMenuItem::separator(app)?,
@@ -95,6 +98,7 @@ impl Tray {
             icon,
             status,
             toggle,
+            cancel,
             pair,
             open,
             quit,
@@ -116,6 +120,7 @@ fn on_menu(app: &AppHandle, id: &str) {
                 .unwrap_or(false);
             state.handle.send(Command::SetPaused(!paused));
         }
+        "cancel" => state.handle.send(Command::CancelReleases),
         "pair" => {
             state.handle.send(Command::OpenPairing);
             show_window(app, Some("phones"));
@@ -154,7 +159,8 @@ pub async fn refresh(app: &AppHandle) {
         Typing::Armed if connected == 0 => i18n::t(lang, "tray.idle", &[]),
         Typing::Armed => i18n::t(lang, "tray.connected", &[("n", connected.to_string())]),
     };
-    let look = if snap.typing == Typing::Unavailable || !snap.uncertain.is_empty() {
+    let counting = !snap.releases.is_empty();
+    let look = if snap.typing == Typing::Unavailable || !snap.uncertain.is_empty() || counting {
         Look::Attention
     } else if snap.typing == Typing::Paused {
         Look::Grey
@@ -177,6 +183,10 @@ pub async fn refresh(app: &AppHandle) {
     let _ = tray
         .toggle
         .set_enabled(snap.typing != Typing::Unavailable || paused);
+    let _ = tray
+        .cancel
+        .set_text(i18n::t(lang, "tray.cancel_typing", &[]));
+    let _ = tray.cancel.set_enabled(counting);
     let _ = tray.pair.set_text(i18n::t(lang, "tray.pair", &[]));
     let _ = tray.open.set_text(i18n::t(lang, "tray.open", &[]));
     let _ = tray.quit.set_text(i18n::t(lang, "tray.quit", &[]));

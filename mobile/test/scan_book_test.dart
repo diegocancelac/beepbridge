@@ -25,13 +25,17 @@ void main() {
   late List<FeedbackEvent> events;
   late List<ScanRecord> written;
   late StreamSubscription<FeedbackEvent> sub;
+  // These tests are about the phase 1 rules; the grace window has its own tests.
+  var grace = Duration.zero;
 
   Future<void> settle() => Future<void>.delayed(Duration.zero);
 
   setUp(() async {
     store = await Store.open(factory: databaseFactoryFfi, path: inMemoryDatabasePath);
     await store.savePc(pc());
-    book = ScanBook(store, pc(), receivedTimeout: const Duration(milliseconds: 50));
+    grace = Duration.zero;
+    book = ScanBook(store, pc(),
+        receivedTimeout: const Duration(milliseconds: 50), graceWindow: () => grace);
     await book.load();
     events = [];
     written = [];
@@ -46,7 +50,7 @@ void main() {
 
   Future<void> goOnline() async {
     book.linkState('armed', null, 0, const []);
-    book.linkReady((s) {
+    book.linkReady((s, {release}) {
       written.add(s.copy());
       return true;
     });
@@ -76,7 +80,7 @@ void main() {
     // The app dies right after the bytes leave: the record must already say "sent", so
     // the scan is never offered for discard while the PC may type it.
     book.linkState('armed', null, 0, const []);
-    book.linkReady((s) {
+    book.linkReady((s, {release}) {
       written.add(s.copy());
       throw StateError('crash right after writing');
     });

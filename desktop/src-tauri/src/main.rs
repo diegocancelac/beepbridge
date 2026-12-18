@@ -9,6 +9,7 @@ mod commands;
 mod i18n;
 mod links;
 mod logs;
+mod notify;
 mod tray;
 
 use std::sync::Mutex;
@@ -112,7 +113,10 @@ fn main() {
             LinuxBackend::Auto => bb_inject::Preference::Auto,
             LinuxBackend::X11 => bb_inject::Preference::X11,
             LinuxBackend::Portal => bb_inject::Preference::Portal,
+            LinuxBackend::Uinput => bb_inject::Preference::Uinput,
         },
+        uinput_layout: settings.uinput_layout.clone(),
+        uinput_variant: settings.uinput_variant.clone(),
         portal_restore_token: settings.portal_restore_token.clone(),
         on_portal_token: Box::new(move |t| {
             let _ = token_tx.send(t);
@@ -120,6 +124,7 @@ fn main() {
     });
 
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_window(app, None);
         }))
@@ -166,6 +171,7 @@ fn main() {
                         Ok(Event::Changed) | Ok(Event::Paired(_)) => {
                             let _ = app_handle.emit("bb://changed", ());
                             tray::refresh(&app_handle).await;
+                            notify::release_started(&app_handle).await;
                         }
                         Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
                             let _ = app_handle.emit("bb://changed", ());
@@ -196,12 +202,19 @@ fn main() {
             commands::open_pairing,
             commands::close_pairing,
             commands::set_paused,
+            commands::cancel_releases,
             commands::revoke_device,
             commands::rename_device,
             commands::save_settings,
             commands::prepare_injector,
             commands::reset_portal_permission,
+            commands::detected_layout,
             commands::open_link,
+            commands::save_profile,
+            commands::delete_profile,
+            commands::import_profiles,
+            commands::test_profile,
+            commands::preview_profile,
         ])
         .build(tauri::generate_context!());
 

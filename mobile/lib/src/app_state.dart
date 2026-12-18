@@ -65,7 +65,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     if (!reload && book?.pc.id == id) return;
     _disposeActive();
     final pc = pcs.firstWhere((p) => p.id == id);
-    final b = ScanBook(store, pc);
+    final b = ScanBook(store, pc, graceWindow: () => Duration(seconds: settings.graceS));
     await b.load();
     final c = connectionFactory?.call(b) ??
         Connection(book: b, store: store, secret: identity.secret, device: device);
@@ -74,6 +74,21 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     await settings.set('active_pc', id);
     c.start();
     notifyListeners();
+  }
+
+  /// Picks the profile new scans use for [pc]. Returns `false` if it is not usable.
+  Future<bool> selectProfile(PcRecord pc, String id) async {
+    final b = book;
+    if (b != null && b.pc.id == pc.id) {
+      final ok = await b.selectProfile(id);
+      if (ok) notifyListeners();
+      return ok;
+    }
+    if (!pc.profiles.any((p) => p.id == id && p.selectable)) return false;
+    pc.activeProfile = id;
+    await store.updatePcInfo(pc);
+    notifyListeners();
+    return true;
   }
 
   Future<void> renamePc(PcRecord pc, String localName) async {

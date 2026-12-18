@@ -23,6 +23,37 @@ use crate::render::Rendered;
 /// How long to wait for physical modifier keys to be released (SPEC §7).
 pub const MODIFIER_WAIT: Duration = Duration::from_secs(2);
 
+#[derive(Debug, Default)]
+enum ScanStart {
+    #[default]
+    Pending,
+    Stopped(Reason),
+    Typing,
+}
+
+/// Serializes a stop request with the durable transition to `typing`.
+#[derive(Debug, Default)]
+pub(crate) struct ScanControl(Mutex<ScanStart>);
+
+impl ScanControl {
+    pub fn stop(&self, reason: Reason) -> bool {
+        let mut start = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        match *start {
+            ScanStart::Pending => *start = ScanStart::Stopped(reason),
+            ScanStart::Stopped(_) => {}
+            ScanStart::Typing => return false,
+        }
+        true
+    }
+
+    pub fn stop_reason(&self) -> Option<Reason> {
+        match *self.0.lock().unwrap_or_else(|e| e.into_inner()) {
+            ScanStart::Stopped(reason) => Some(reason),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Job {
     pub device: DeviceId,
@@ -31,6 +62,18 @@ pub struct Job {
     /// Global minimum delay between characters (Settings), combined with the profile's.
     pub char_delay_ms: u32,
     pub scan_delay_ms: u32,
+    /// Focused window the scan was released into (SPEC §6.6 rule 6). If the window in focus
+    /// is not this one when its turn comes, it is refused with `focus_changed`. `None` for
+    /// live scans and where the OS exposes no focus.
+    pub expect_focus: Option<String>,
+    pub(crate) control: Arc<ScanControl>,
+}
+
+/// The focused window as the injector sees it. Never logged: titles can hold anything.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct FocusRead {
+    pub id: Option<String>,
+    pub title: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,12 +107,19 @@ pub enum TypistEvent {
         target: Option<String>,
     },
     Availability(Result<(), Unavailable>),
+    /// Result of a profile test typed from the editor (no ledger entry involved).
+    TestDone(Outcome),
+    /// Answer to [`Typist::read_focus`].
+    Focus(FocusRead),
 }
 
 enum Cmd {
     Type(Box<Job>),
+    /// "Test in 5 s" of the profile editor: same safety checks, no ledger.
+    Test(Box<Rendered>, u32),
     Prepare,
     ResetPermission,
+    ReadFocus,
     Stop,
 }
 
@@ -132,6 +182,23 @@ impl Typist {
                                 }
                             }
                         }
+                        Cmd::Test(rendered, char_delay) => {
+                            let outcome = run_test(
+                                &mut *injector,
+                                &self_focused,
+                                &rendered,
+                                char_delay,
+                                &events,
+                            );
+                            let _ = events.send(TypistEvent::TestDone(outcome));
+                        }
+                        Cmd::ReadFocus => {
+                            let read = FocusRead {
+                                id: injector.focus_id(),
+                                title: injector.focused_title(),
+                            };
+                            let _ = events.send(TypistEvent::Focus(read));
+                        }
                         Cmd::Stop => break,
                     }
                 }
@@ -145,6 +212,17 @@ impl Typist {
 
     pub fn type_scan(&self, job: Job) {
         let _ = self.tx.send(Cmd::Type(Box::new(job)));
+    }
+
+    /// Types a profile test. Refused like any scan when typing is unsafe.
+    pub fn type_test(&self, rendered: Rendered, char_delay_ms: u32) {
+        let _ = self.tx.send(Cmd::Test(Box::new(rendered), char_delay_ms));
+    }
+
+    /// Asks for the focused window; the answer comes as [`TypistEvent::Focus`], after any
+    /// scan being typed.
+    pub fn read_focus(&self) {
+        let _ = self.tx.send(Cmd::ReadFocus);
     }
 
     pub fn prepare(&self) {
@@ -165,6 +243,63 @@ impl Drop for Typist {
     }
 }
 
+/// The safety checks of SPEC P6, in order. `Ok` carries the focused window title (not on
+/// Wayland); `Err` is the reason to refuse, and nothing was injected.
+fn preflight(
+    inj: &mut dyn Injector,
+    self_focused: &AtomicBool,
+    events: &UnboundedSender<TypistEvent>,
+    stop_reason: impl Fn() -> Option<Reason>,
+) -> Result<Option<String>, Reason> {
+    if let Err(u) = inj.ready() {
+        let _ = events.send(TypistEvent::Availability(Err(u)));
+        return Err(unavailable_reason(u));
+    }
+    if inj.screen_locked() {
+        return Err(Reason::ScreenLocked);
+    }
+    if inj.secure_input() {
+        return Err(Reason::SecureInput);
+    }
+    if self_focused.load(Ordering::SeqCst) || inj.foreground_is_self() {
+        return Err(Reason::SelfFocused);
+    }
+    let start = Instant::now();
+    loop {
+        if let Some(reason) = stop_reason() {
+            return Err(reason);
+        }
+        if !inj.modifiers_held() {
+            break;
+        }
+        if start.elapsed() >= MODIFIER_WAIT {
+            return Err(Reason::ModifiersHeld);
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    Ok(inj.focused_title())
+}
+
+fn run_test(
+    inj: &mut dyn Injector,
+    self_focused: &AtomicBool,
+    rendered: &Rendered,
+    char_delay_ms: u32,
+    events: &UnboundedSender<TypistEvent>,
+) -> Outcome {
+    if let Err(reason) = preflight(inj, self_focused, events, || None) {
+        return Outcome::Refused(reason);
+    }
+    let char_delay = char_delay_ms.max(rendered.char_delay_ms);
+    match catch_unwind(AssertUnwindSafe(|| {
+        inj.type_actions(&rendered.actions, char_delay)
+    })) {
+        Ok(Ok(())) => Outcome::Typed,
+        Ok(Err(_)) => Outcome::Failed,
+        Err(_) => Outcome::Uncertain,
+    }
+}
+
 fn run(
     inj: &mut dyn Injector,
     ledger: &Mutex<Ledger>,
@@ -173,32 +308,30 @@ fn run(
     clock: &Clock,
     events: &UnboundedSender<TypistEvent>,
 ) -> (Outcome, Option<String>) {
-    if let Err(u) = inj.ready() {
-        let _ = events.send(TypistEvent::Availability(Err(u)));
-        return (Outcome::Refused(unavailable_reason(u)), None);
+    let target = match preflight(inj, self_focused, events, || job.control.stop_reason()) {
+        Ok(t) => t,
+        Err(reason) => return (Outcome::Refused(reason), None),
+    };
+    // A released scan goes only to the window the countdown showed. Nothing is written to
+    // the ledger and nothing is injected if the user has moved on.
+    if let Some(expected) = &job.expect_focus
+        && inj.focus_id().as_deref() != Some(expected.as_str())
+    {
+        return (Outcome::Refused(Reason::FocusChanged), None);
     }
-    if inj.screen_locked() {
-        return (Outcome::Refused(Reason::ScreenLocked), None);
-    }
-    if self_focused.load(Ordering::SeqCst) || inj.foreground_is_self() {
-        return (Outcome::Refused(Reason::SelfFocused), None);
-    }
-    let start = Instant::now();
-    while inj.modifiers_held() {
-        if start.elapsed() >= MODIFIER_WAIT {
-            return (Outcome::Refused(Reason::ModifiersHeld), None);
-        }
-        thread::sleep(Duration::from_millis(50));
-    }
-    let target = inj.focused_title();
 
     // Durable `typing` before the first keystroke. If it cannot be written, do not type.
     {
+        let mut start = job.control.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let ScanStart::Stopped(reason) = *start {
+            return (Outcome::Refused(reason), None);
+        }
         let mut l = ledger.lock().unwrap_or_else(|e| e.into_inner());
         if let Err(e) = l.set_status(&job.device, job.seq, Status::Typing, None, clock()) {
             tracing::error!("cannot record typing for seq {}: {e}", job.seq);
             return (Outcome::Refused(Reason::InjectionUnavailable), target);
         }
+        *start = ScanStart::Typing;
     }
 
     let char_delay = job.char_delay_ms.max(job.rendered.char_delay_ms);

@@ -8,7 +8,8 @@ use bb_core::frame::{self, FrameDecoder};
 use bb_core::ident::{DeviceId, KEY_LEN, StaticKey};
 use bb_core::intro::{Intro, Mode};
 use bb_core::msg::{
-    Ack, Decoded, Hello, PROTOCOL_VERSION, PcMsg, PcState, PhoneMsg, Scan, SyncItem, Version,
+    Ack, CANCEL_RELEASE_SINCE, Decoded, Hello, PROTOCOL_VERSION, PcMsg, PcState, PhoneMsg, Scan,
+    SyncItem, Version,
 };
 use bb_core::noise::{HandshakeError, PeerInfo, Transport};
 use bb_core::pairing::PhonePairing;
@@ -131,6 +132,10 @@ pub struct PcEvent {
     /// `profiles.items` as JSON, kept by the phone as a read-only cache.
     pub profiles_json: Option<String>,
     pub countdown_seconds: Option<u32>,
+    /// The release the countdown belongs to.
+    pub countdown_release: Option<String>,
+    /// Window the scans will be typed into, if the PC knows it. Shown to the user only.
+    pub countdown_target: Option<String>,
     pub error_code: Option<String>,
     pub error_msg: Option<String>,
 }
@@ -148,6 +153,8 @@ impl PcEvent {
             profiles_rev: None,
             profiles_json: None,
             countdown_seconds: None,
+            countdown_release: None,
+            countdown_target: None,
             error_code: None,
             error_msg: None,
         }
@@ -395,9 +402,15 @@ impl PhoneLink {
                 ev.state = Some(state_info(&s));
                 ev
             }
-            PcMsg::Countdown { seconds, .. } => {
+            PcMsg::Countdown {
+                release,
+                seconds,
+                target,
+            } => {
                 let mut ev = PcEvent::of(PcEventKind::Countdown);
                 ev.countdown_seconds = Some(seconds);
+                ev.countdown_release = Some(release);
+                ev.countdown_target = target;
                 ev
             }
             PcMsg::Pong { .. } => PcEvent::of(PcEventKind::Pong),
@@ -442,7 +455,8 @@ impl PhoneLink {
         }))
     }
 
-    /// `scan` with the code only (phase 1 profiles have no fields).
+    /// `scan` with the code only (profiles with fields come in phase 3). `release` is the ID
+    /// of the backlog release the scan is part of.
     pub fn scan(
         &mut self,
         seq_: i64,
@@ -450,6 +464,7 @@ impl PhoneLink {
         fmt: String,
         at_ms: i64,
         profile: String,
+        release: Option<String>,
     ) -> Result<Vec<u8>, LinkError> {
         self.send(PhoneMsg::Scan(Scan {
             seq: seq(seq_)?,
@@ -458,7 +473,7 @@ impl PhoneLink {
             at: bb_core::time::rfc3339_utc(at_ms),
             profile,
             fields: Default::default(),
-            release: None,
+            release,
         }))
     }
 
@@ -469,7 +484,31 @@ impl PhoneLink {
     }
 
     pub fn cancel(&mut self, seq_: i64) -> Result<Vec<u8>, LinkError> {
-        self.send(PhoneMsg::Cancel { seq: seq(seq_)? })
+        self.send(PhoneMsg::Cancel {
+            seq: Some(seq(seq_)?),
+            release: None,
+        })
+    }
+
+    /// Whether the PC understands `cancel` by release (protocol 1.1 or later, from its
+    /// `welcome`).
+    pub fn can_cancel_release(&self) -> bool {
+        self.peer_version.is_some_and(|v| v >= CANCEL_RELEASE_SINCE)
+    }
+
+    /// Withdraws every scan of a release that is not typed yet. Refused for an older PC,
+    /// which would not know the message.
+    pub fn cancel_release(&mut self, release: String) -> Result<Vec<u8>, LinkError> {
+        if !self.can_cancel_release() {
+            return Err(LinkError::new(
+                LinkErrorKind::Invalid,
+                "this PC cannot cancel a release",
+            ));
+        }
+        self.send(PhoneMsg::Cancel {
+            seq: None,
+            release: Some(release),
+        })
     }
 
     pub fn rename(&mut self, name: String) -> Result<Vec<u8>, LinkError> {
@@ -722,6 +761,7 @@ mod tests {
                 "ean13".into(),
                 1_797_326_430_123,
                 "default".into(),
+                None,
             )
             .unwrap();
         match pc.recv(&scan) {
@@ -761,17 +801,69 @@ mod tests {
     }
 
     #[test]
+    fn a_release_scan_carries_its_id_and_cancel_by_release_needs_a_1_1_pc() {
+        let (mut link, pcs, _) = session(None);
+        let (msg2, t) = pcs.accept().unwrap();
+        let mut pc = Pc { t };
+        link.push(&framed(&msg2).unwrap()).unwrap();
+        // Before the PC's welcome nothing is known about it.
+        assert!(!link.can_cancel_release());
+        assert_eq!(
+            link.cancel_release("r-1".into()).err().unwrap().kind,
+            LinkErrorKind::Invalid
+        );
+
+        let p = link.push(&pc.send(&welcome())).unwrap();
+        assert_eq!(p.events[0].kind, PcEventKind::Welcome);
+        assert!(link.can_cancel_release(), "this build's PC speaks 1.1");
+
+        let bytes = link
+            .scan(
+                5,
+                "A".into(),
+                "qr".into(),
+                0,
+                "default".into(),
+                Some("r-1".into()),
+            )
+            .unwrap();
+        match pc.recv(&bytes) {
+            PhoneMsg::Scan(s) => assert_eq!(s.release.as_deref(), Some("r-1")),
+            _ => panic!(),
+        }
+        let bytes = link.cancel_release("r-1".into()).unwrap();
+        match pc.recv(&bytes) {
+            PhoneMsg::Cancel { seq, release } => {
+                assert_eq!((seq, release.as_deref()), (None, Some("r-1")));
+            }
+            _ => panic!(),
+        }
+        let p = link
+            .push(&pc.send(&PcMsg::Countdown {
+                release: "r-1".into(),
+                seconds: 4,
+                target: Some("Notepad".into()),
+            }))
+            .unwrap();
+        let ev = &p.events[0];
+        assert_eq!(ev.kind, PcEventKind::Countdown);
+        assert_eq!(ev.countdown_seconds, Some(4));
+        assert_eq!(ev.countdown_release.as_deref(), Some("r-1"));
+        assert_eq!(ev.countdown_target.as_deref(), Some("Notepad"));
+    }
+
+    #[test]
     fn invalid_scans_are_refused_locally() {
         let (mut link, pcs, _) = session(None);
         let (msg2, _) = pcs.accept().unwrap();
         link.push(&framed(&msg2).unwrap()).unwrap();
         let e = link
-            .scan(0, "x".into(), "qr".into(), 0, "default".into())
+            .scan(0, "x".into(), "qr".into(), 0, "default".into(), None)
             .err()
             .unwrap();
         assert_eq!(e.kind, LinkErrorKind::Invalid);
         let e = link
-            .scan(-1, "x".into(), "qr".into(), 0, "default".into())
+            .scan(-1, "x".into(), "qr".into(), 0, "default".into(), None)
             .err()
             .unwrap();
         assert_eq!(e.kind, LinkErrorKind::Invalid);

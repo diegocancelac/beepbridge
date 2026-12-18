@@ -6,6 +6,7 @@ pub mod hub;
 pub mod ledger;
 pub mod mdns;
 pub mod net;
+pub mod profiles;
 pub mod qr;
 pub mod render;
 pub mod store;

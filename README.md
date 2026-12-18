@@ -14,8 +14,10 @@ The specification is [`docs/SPEC.md`](docs/SPEC.md); the wire format is
 
 ## Status
 
-Phase 1: pair, scan, type, confirm on Linux (Wayland portal and X11) and Windows, with
-an Android app. Not released yet; test builds come from CI.
+Phases 1 and 2: pair, scan, type, confirm on Linux (Wayland portal, X11 and an opt-in
+`uinput` backend), Windows and macOS, with an Android app. Phase 2 adds burst scanning,
+the offline queue with a grace window, backlog release with a countdown, profiles edited on
+the PC and several phones at once. Not released yet; test builds come from CI.
 
 A scan is shown as sent on the phone only when the PC reports it **typed**. The PC
 keeps a ledger so a scan is typed at most once; when it cannot tell (a crash in the
@@ -31,6 +33,12 @@ workflow → run → Artifacts, kept 3 days):
 - `beepbridge-windows-x64-<sha>.exe`: portable, unsigned. SmartScreen warns about
   unknown publishers: "More info" → "Run anyway". Allow it on **private** networks when
   the firewall asks.
+- `beepbridge-macos-universal-<sha>.zip`: `BeepBridge.app` for Apple silicon and Intel,
+  signed ad hoc and not notarized. Gatekeeper refuses it at first: System Settings →
+  Privacy & Security → "Open Anyway" (or `xattr -dr com.apple.quarantine
+  /Applications/BeepBridge.app`). Grant it Accessibility in Privacy & Security; after
+  installing a newer build, remove it from that list and add it again, because macOS ties
+  the permission to the exact build. Allow local network access when asked.
 
 Linux: build it (below). On GNOME, tray icons need the AppIndicator extension; without
 it, closing the window minimizes it instead. On Wayland the system asks once for
@@ -60,7 +68,8 @@ flutter build apk --release --target-platform android-arm64
 ```
 
 Manual checks for each keyboard backend are in
-[`docs/testing/manual-injectors.md`](docs/testing/manual-injectors.md). For protocol work
+[`docs/testing/manual-injectors.md`](docs/testing/manual-injectors.md), and the phase 2
+checklist per block and system is in [`docs/testing/phase-2.md`](docs/testing/phase-2.md). For protocol work
 without a phone: `cargo run -p bb-desktop --example fake_phone` and
 `--example headless_pc`.
 

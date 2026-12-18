@@ -13,6 +13,12 @@ pub const HARD_MAX_LEN: u32 = 4096;
 pub const MAX_ID_BYTES: usize = 64;
 /// Largest allowed delay token or per-character delay, in milliseconds.
 pub const MAX_DELAY_MS: u32 = 10_000;
+/// Longest profile name, in characters.
+pub const MAX_NAME_CHARS: usize = 64;
+/// Most tokens in `before` or in `after`.
+pub const MAX_TOKENS: usize = 64;
+/// Longest `text` token, in characters.
+pub const MAX_TEXT_CHARS: usize = 256;
 
 /// Named keys a profile may press.
 pub const KEYS: &[&str] = &[
@@ -217,6 +223,20 @@ impl ProfileSet {
     pub fn get(&self, id: &str) -> Option<&Profile> {
         self.items.iter().find(|p| p.id == id)
     }
+
+    /// Checks every profile, that IDs are unique and that the built-in profile is present.
+    pub fn validate(&self) -> Result<(), String> {
+        for (i, p) in self.items.iter().enumerate() {
+            p.validate()?;
+            if self.items[..i].iter().any(|q| q.id == p.id) {
+                return Err("duplicate profile id".into());
+            }
+        }
+        if self.get(DEFAULT_PROFILE_ID).is_none() {
+            return Err("the default profile is missing".into());
+        }
+        Ok(())
+    }
 }
 
 impl Profile {
@@ -237,6 +257,12 @@ impl Profile {
         }
     }
 
+    /// True when the profile asks for fields. Phones before phase 3 cannot fill them in, so
+    /// they list such profiles without letting the user pick them.
+    pub fn needs_fields(&self) -> bool {
+        !self.fields.is_empty()
+    }
+
     /// Checks internal consistency. Returns a human-readable problem.
     pub fn validate(&self) -> Result<(), String> {
         if self.id.is_empty() || self.id.len() > MAX_ID_BYTES {
@@ -244,6 +270,16 @@ impl Profile {
         }
         if self.name.trim().is_empty() {
             return Err("profile name is empty".into());
+        }
+        if self.name.chars().count() > MAX_NAME_CHARS || self.name.chars().any(char::is_control) {
+            return Err(format!(
+                "profile name must have at most {MAX_NAME_CHARS} printable characters"
+            ));
+        }
+        if self.before.len() > MAX_TOKENS || self.after.len() > MAX_TOKENS {
+            return Err(format!(
+                "at most {MAX_TOKENS} tokens before and after the code"
+            ));
         }
         if self.code.max_len == 0 || self.code.max_len > HARD_MAX_LEN {
             return Err(format!("max_len must be 1..={HARD_MAX_LEN}"));
@@ -269,6 +305,16 @@ impl Profile {
                 }
                 Token::Delay { delay_ms } if *delay_ms > MAX_DELAY_MS => {
                     return Err("delay too long".into());
+                }
+                // Key presses come only from `key` tokens (SPEC §5.6): text never carries
+                // control characters, so a pasted newline cannot become an Enter.
+                Token::Text { text }
+                    if text.chars().count() > MAX_TEXT_CHARS
+                        || text.chars().any(|c| c.is_control()) =>
+                {
+                    return Err(format!(
+                        "text tokens have at most {MAX_TEXT_CHARS} characters and no control characters"
+                    ));
                 }
                 _ => {}
             }
@@ -351,5 +397,44 @@ mod tests {
             field: "nope".into(),
         }];
         assert!(p.validate().is_err());
+    }
+
+    #[test]
+    fn text_tokens_cannot_carry_key_presses() {
+        let mut p = Profile::builtin_default();
+        for bad in ["a\nb", "tab\there", "esc\u{1b}", "\u{7f}", "c1\u{85}"] {
+            p.before = vec![Token::Text { text: bad.into() }];
+            assert!(p.validate().is_err(), "{bad:?}");
+        }
+        p.before = vec![Token::Text {
+            text: "LOT-Ñ €".into(),
+        }];
+        assert!(p.validate().is_ok());
+        p.before = vec![Token::Text {
+            text: "x".repeat(MAX_TEXT_CHARS + 1),
+        }];
+        assert!(p.validate().is_err());
+    }
+
+    #[test]
+    fn names_and_token_counts_are_bounded() {
+        let mut p = Profile::builtin_default();
+        p.name = "n".repeat(MAX_NAME_CHARS + 1);
+        assert!(p.validate().is_err());
+        p.name = "two\nlines".into();
+        assert!(p.validate().is_err());
+        let mut p = Profile::builtin_default();
+        p.before = vec![Token::Delay { delay_ms: 1 }; MAX_TOKENS + 1];
+        assert!(p.validate().is_err());
+    }
+
+    #[test]
+    fn set_validation_needs_unique_ids_and_the_default() {
+        let mut set = ProfileSet::default();
+        assert!(set.validate().is_ok());
+        set.items.push(Profile::builtin_default());
+        assert!(set.validate().is_err(), "duplicate id");
+        set.items.clear();
+        assert!(set.validate().is_err(), "no default");
     }
 }

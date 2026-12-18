@@ -18,6 +18,7 @@ use bb_core::msg::{
 };
 use bb_core::noise::{PeerInfo, Transport};
 use bb_core::pairing::PhonePairing;
+use bb_core::profile::Profile;
 use bb_core::rng::SharedRng;
 use bb_core::session::PhoneSession;
 use bb_desktop::net::FramedStream;
@@ -83,12 +84,27 @@ impl Pc {
         snap.pairing.expect("pairing open").code
     }
 
+    /// Moves the fake clock forward.
+    pub fn advance(&self, ms: i64) {
+        self.clock.fetch_add(ms, Ordering::SeqCst);
+    }
+
     pub fn typed(&self) -> String {
         self.inj.with(|s| s.typed_text())
     }
 
     pub fn calls(&self) -> usize {
         self.inj.with(|s| s.calls.len())
+    }
+
+    pub async fn wait_for_modifier_check(&self) {
+        tokio::time::timeout(T, async {
+            while self.inj.with(|s| s.modifier_checks == 0) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("typist entered the modifier wait");
     }
 
     /// Pairs a new phone and returns it, already connected and greeted.
@@ -110,6 +126,8 @@ pub struct Phone {
     pub pc_public: [u8; 32],
     pub welcome: Option<Welcome>,
     pub pending: Vec<PcMsg>,
+    /// Every `profiles` message received so far, in order.
+    pub profiles_seen: Vec<(u64, Vec<Profile>)>,
 }
 
 fn info() -> PeerInfo {
@@ -141,6 +159,7 @@ impl Phone {
                     pc_public: done.peer_public,
                     welcome: None,
                     pending: vec![],
+                    profiles_seen: vec![],
                 });
             }
         }
@@ -161,6 +180,7 @@ impl Phone {
             pc_public,
             welcome: None,
             pending: vec![],
+            profiles_seen: vec![],
         }
     }
 
@@ -193,9 +213,36 @@ impl Phone {
             };
             let plain = self.t.decrypt(&frame).expect("decrypts");
             match PcMsg::decode(&plain, Some(PROTOCOL_VERSION)).unwrap() {
-                Decoded::Msg(PcMsg::State(_)) | Decoded::Msg(PcMsg::Profiles { .. }) => continue,
+                Decoded::Msg(PcMsg::State(_)) => continue,
+                Decoded::Msg(PcMsg::Profiles { rev, items }) => {
+                    self.profiles_seen.push((rev, items));
+                    continue;
+                }
                 Decoded::Msg(m) => return Some(m),
                 Decoded::Ignored(_) => continue,
+            }
+        }
+    }
+
+    /// Waits until a `profiles` message newer than `rev` has arrived and returns it. Other
+    /// messages that arrive meanwhile are kept for the next `recv`.
+    pub async fn profiles_after(&mut self, rev: u64) -> (u64, Vec<Profile>) {
+        loop {
+            if let Some(p) = self.profiles_seen.iter().rev().find(|(r, _)| *r > rev) {
+                return p.clone();
+            }
+            let frame = match tokio::time::timeout(T, self.io.read()).await {
+                Ok(Ok(Some(f))) => f,
+                Ok(_) => panic!("connection closed while waiting for profiles"),
+                Err(_) => panic!("timed out waiting for profiles"),
+            };
+            let plain = self.t.decrypt(&frame).expect("decrypts");
+            match PcMsg::decode(&plain, Some(PROTOCOL_VERSION)).unwrap() {
+                Decoded::Msg(PcMsg::Profiles { rev, items }) => {
+                    self.profiles_seen.push((rev, items));
+                }
+                Decoded::Msg(PcMsg::State(_)) | Decoded::Ignored(_) => {}
+                Decoded::Msg(m) => self.pending.push(m),
             }
         }
     }
@@ -237,6 +284,34 @@ impl Phone {
             release: None,
         }))
         .await;
+    }
+
+    /// A scan sent as part of a backlog release.
+    pub async fn scan_in(&mut self, seq: u64, code: &str, release: &str) {
+        self.send(&PhoneMsg::Scan(Scan {
+            seq,
+            code: code.into(),
+            fmt: "ean13".into(),
+            at: "2026-12-15T10:20:30.123+01:00".into(),
+            profile: "default".into(),
+            fields: BTreeMap::new(),
+            release: Some(release.into()),
+        }))
+        .await;
+    }
+
+    /// Reads until the next `countdown`, returning it together with the acks seen before it.
+    pub async fn countdown(&mut self) -> (u32, Option<String>, Vec<Ack>) {
+        let mut acks = Vec::new();
+        loop {
+            match self.recv().await {
+                Some(PcMsg::Countdown {
+                    seconds, target, ..
+                }) => return (seconds, target, acks),
+                Some(PcMsg::Ack(a)) => acks.push(a),
+                other => panic!("expected countdown or ack, got {other:?}"),
+            }
+        }
     }
 
     pub async fn ack(&mut self) -> Ack {

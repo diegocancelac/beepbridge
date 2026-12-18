@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 430021288;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -131502653;
 
 // Section: executor
 
@@ -48,6 +48,53 @@ flutter_rust_bridge::frb_generated_default_handler!();
 
 // Section: wire_funcs
 
+fn wire__crate__api__Link_can_cancel_release_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "Link_can_cancel_release",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Link>,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let mut api_that_guard = None;
+                let decode_indices_ =
+                    flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                        flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                            &api_that, 0, false,
+                        ),
+                    ]);
+                for i in decode_indices_ {
+                    match i {
+                        0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                        _ => unreachable!(),
+                    }
+                }
+                let api_that_guard = api_that_guard.unwrap();
+                let output_ok =
+                    Ok::<_, ()>(crate::api::Link::can_cancel_release(&*api_that_guard))?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
 fn wire__crate__api__Link_cancel_impl(
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -90,6 +137,54 @@ fn wire__crate__api__Link_cancel_impl(
                 }
                 let mut api_that_guard = api_that_guard.unwrap();
                 let output_ok = crate::api::Link::cancel(&mut *api_that_guard, api_seq)?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__api__Link_cancel_release_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "Link_cancel_release",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Link>,
+            >>::sse_decode(&mut deserializer);
+            let api_release = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, crate::api::LinkError>((move || {
+                let mut api_that_guard = None;
+                let decode_indices_ =
+                    flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                        flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                            &api_that, 0, true,
+                        ),
+                    ]);
+                for i in decode_indices_ {
+                    match i {
+                        0 => api_that_guard = Some(api_that.lockable_decode_sync_ref_mut()),
+                        _ => unreachable!(),
+                    }
+                }
+                let mut api_that_guard = api_that_guard.unwrap();
+                let output_ok =
+                    crate::api::Link::cancel_release(&mut *api_that_guard, api_release)?;
                 std::result::Result::Ok(output_ok)
             })())
         },
@@ -352,6 +447,7 @@ fn wire__crate__api__Link_scan_impl(
             let api_format = <String>::sse_decode(&mut deserializer);
             let api_at_ms = <i64>::sse_decode(&mut deserializer);
             let api_profile = <String>::sse_decode(&mut deserializer);
+            let api_release = <Option<String>>::sse_decode(&mut deserializer);
             deserializer.end();
             transform_result_sse::<_, crate::api::LinkError>((move || {
                 let mut api_that_guard = None;
@@ -375,6 +471,7 @@ fn wire__crate__api__Link_scan_impl(
                     api_format,
                     api_at_ms,
                     api_profile,
+                    api_release,
                 )?;
                 std::result::Result::Ok(output_ok)
             })())
@@ -796,6 +893,8 @@ const _: fn() = || {
         let _: Option<i64> = PcEvent.profiles_rev;
         let _: Option<String> = PcEvent.profiles_json;
         let _: Option<u32> = PcEvent.countdown_seconds;
+        let _: Option<String> = PcEvent.countdown_release;
+        let _: Option<String> = PcEvent.countdown_target;
         let _: Option<String> = PcEvent.error_code;
         let _: Option<String> = PcEvent.error_msg;
     }
@@ -1105,6 +1204,8 @@ impl SseDecode for crate::api::PcEvent {
         let mut var_profilesRev = <Option<i64>>::sse_decode(deserializer);
         let mut var_profilesJson = <Option<String>>::sse_decode(deserializer);
         let mut var_countdownSeconds = <Option<u32>>::sse_decode(deserializer);
+        let mut var_countdownRelease = <Option<String>>::sse_decode(deserializer);
+        let mut var_countdownTarget = <Option<String>>::sse_decode(deserializer);
         let mut var_errorCode = <Option<String>>::sse_decode(deserializer);
         let mut var_errorMsg = <Option<String>>::sse_decode(deserializer);
         return crate::api::PcEvent {
@@ -1118,6 +1219,8 @@ impl SseDecode for crate::api::PcEvent {
             profiles_rev: var_profilesRev,
             profiles_json: var_profilesJson,
             countdown_seconds: var_countdownSeconds,
+            countdown_release: var_countdownRelease,
+            countdown_target: var_countdownTarget,
             error_code: var_errorCode,
             error_msg: var_errorMsg,
         };
@@ -1230,7 +1333,7 @@ fn pde_ffi_dispatcher_primary_impl(
 ) {
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
-        13 => wire__crate__api__init_app_impl(port, ptr, rust_vec_len, data_len),
+        15 => wire__crate__api__init_app_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -1243,24 +1346,26 @@ fn pde_ffi_dispatcher_sync_impl(
 ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
-        1 => wire__crate__api__Link_cancel_impl(ptr, rust_vec_len, data_len),
-        2 => wire__crate__api__Link_hello_impl(ptr, rust_vec_len, data_len),
-        3 => wire__crate__api__Link_pair_impl(ptr, rust_vec_len, data_len),
-        4 => wire__crate__api__Link_ping_impl(ptr, rust_vec_len, data_len),
-        5 => wire__crate__api__Link_push_impl(ptr, rust_vec_len, data_len),
-        6 => wire__crate__api__Link_rename_impl(ptr, rust_vec_len, data_len),
-        7 => wire__crate__api__Link_scan_impl(ptr, rust_vec_len, data_len),
-        8 => wire__crate__api__Link_session_impl(ptr, rust_vec_len, data_len),
-        9 => wire__crate__api__Link_take_initial_impl(ptr, rust_vec_len, data_len),
-        10 => wire__crate__api__default_port_impl(ptr, rust_vec_len, data_len),
-        11 => wire__crate__api__generate_identity_impl(ptr, rust_vec_len, data_len),
-        12 => wire__crate__api__hex_impl(ptr, rust_vec_len, data_len),
-        14 => wire__crate__api__key_fingerprint_impl(ptr, rust_vec_len, data_len),
-        15 => wire__crate__api__key_id_impl(ptr, rust_vec_len, data_len),
-        16 => wire__crate__api__load_identity_impl(ptr, rust_vec_len, data_len),
-        17 => wire__crate__api__max_seq_impl(ptr, rust_vec_len, data_len),
-        18 => wire__crate__api__normalize_pair_code_impl(ptr, rust_vec_len, data_len),
-        19 => wire__crate__api__parse_pair_link_impl(ptr, rust_vec_len, data_len),
+        1 => wire__crate__api__Link_can_cancel_release_impl(ptr, rust_vec_len, data_len),
+        2 => wire__crate__api__Link_cancel_impl(ptr, rust_vec_len, data_len),
+        3 => wire__crate__api__Link_cancel_release_impl(ptr, rust_vec_len, data_len),
+        4 => wire__crate__api__Link_hello_impl(ptr, rust_vec_len, data_len),
+        5 => wire__crate__api__Link_pair_impl(ptr, rust_vec_len, data_len),
+        6 => wire__crate__api__Link_ping_impl(ptr, rust_vec_len, data_len),
+        7 => wire__crate__api__Link_push_impl(ptr, rust_vec_len, data_len),
+        8 => wire__crate__api__Link_rename_impl(ptr, rust_vec_len, data_len),
+        9 => wire__crate__api__Link_scan_impl(ptr, rust_vec_len, data_len),
+        10 => wire__crate__api__Link_session_impl(ptr, rust_vec_len, data_len),
+        11 => wire__crate__api__Link_take_initial_impl(ptr, rust_vec_len, data_len),
+        12 => wire__crate__api__default_port_impl(ptr, rust_vec_len, data_len),
+        13 => wire__crate__api__generate_identity_impl(ptr, rust_vec_len, data_len),
+        14 => wire__crate__api__hex_impl(ptr, rust_vec_len, data_len),
+        16 => wire__crate__api__key_fingerprint_impl(ptr, rust_vec_len, data_len),
+        17 => wire__crate__api__key_id_impl(ptr, rust_vec_len, data_len),
+        18 => wire__crate__api__load_identity_impl(ptr, rust_vec_len, data_len),
+        19 => wire__crate__api__max_seq_impl(ptr, rust_vec_len, data_len),
+        20 => wire__crate__api__normalize_pair_code_impl(ptr, rust_vec_len, data_len),
+        21 => wire__crate__api__parse_pair_link_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -1421,6 +1526,8 @@ impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::api::PcEvent> {
             self.0.profiles_rev.into_into_dart().into_dart(),
             self.0.profiles_json.into_into_dart().into_dart(),
             self.0.countdown_seconds.into_into_dart().into_dart(),
+            self.0.countdown_release.into_into_dart().into_dart(),
+            self.0.countdown_target.into_into_dart().into_dart(),
             self.0.error_code.into_into_dart().into_dart(),
             self.0.error_msg.into_into_dart().into_dart(),
         ]
@@ -1768,6 +1875,8 @@ impl SseEncode for crate::api::PcEvent {
         <Option<i64>>::sse_encode(self.profiles_rev, serializer);
         <Option<String>>::sse_encode(self.profiles_json, serializer);
         <Option<u32>>::sse_encode(self.countdown_seconds, serializer);
+        <Option<String>>::sse_encode(self.countdown_release, serializer);
+        <Option<String>>::sse_encode(self.countdown_target, serializer);
         <Option<String>>::sse_encode(self.error_code, serializer);
         <Option<String>>::sse_encode(self.error_msg, serializer);
     }

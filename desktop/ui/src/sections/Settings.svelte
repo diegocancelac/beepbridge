@@ -14,7 +14,13 @@
     setTimeout(() => (saved = false), 2000);
   }
 
-  const isLinux = $derived(snap.backend === "portal" || snap.backend === "x11" || snap.wayland);
+  const isLinux = $derived(
+    snap.backend === "portal" || snap.backend === "x11" || snap.backend === "uinput" || snap.wayland,
+  );
+  let detected = $state("");
+  $effect(() => {
+    if (isLinux) void api.detectedLayout().then((l) => (detected = l));
+  });
 </script>
 
 <form
@@ -71,6 +77,11 @@
       >{t("settings.scan_delay")}
       <input type="number" min="0" max="5000" bind:value={draft.scan_delay_ms} />
     </label>
+    <label class="field"
+      >{t("settings.countdown")}
+      <input type="number" min="3" max="15" bind:value={draft.backlog_countdown_s} />
+      <span class="muted">{t("settings.countdown_help")}</span>
+    </label>
     {#if isLinux}
       <label class="field"
         >{t("settings.linux_backend")}
@@ -78,9 +89,22 @@
           <option value="auto">{t("settings.linux_backend.auto")}</option>
           <option value="x11">{t("settings.linux_backend.x11")}</option>
           <option value="portal">{t("settings.linux_backend.portal")}</option>
+          <option value="uinput">{t("settings.linux_backend.uinput")}</option>
         </select>
         <span class="muted">{t("settings.linux_backend_help")}</span>
       </label>
+      {#if draft.linux_backend === "uinput"}
+        <p class="muted">{t("settings.uinput_help")}</p>
+        <label class="field"
+          >{t("settings.uinput_layout")}
+          <input type="text" maxlength="32" placeholder={detected} bind:value={draft.uinput_layout} />
+        </label>
+        <label class="field"
+          >{t("settings.uinput_variant")}
+          <input type="text" maxlength="32" bind:value={draft.uinput_variant} />
+          <span class="muted">{t("settings.uinput_detected", { layout: detected })}</span>
+        </label>
+      {/if}
       {#if snap.backend === "portal"}
         <button type="button" onclick={() => void api.resetPortalPermission()}>{t("settings.reset_wayland")}</button>
       {/if}

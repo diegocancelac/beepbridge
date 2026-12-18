@@ -1,6 +1,8 @@
 // Pure rules of the phone: scan state transitions, the send decision and the feedback
 // for each outcome. No I/O here, so all of it is unit tested.
 
+import 'dart:ui' show Offset, Rect, Size;
+
 import 'model.dart';
 
 /// What the user is told about a scan (SPEC §9.2).
@@ -133,3 +135,152 @@ int sentUnconfirmedCount(Iterable<ScanRecord> scans) =>
 /// `seq` values to list in `hello.unconfirmed`.
 List<int> unconfirmedSeqs(Iterable<ScanRecord> scans) =>
     [for (final s in scans) if (s.state.isSentUnconfirmed) s.seq]..sort();
+
+// Scanner rules (SPEC §9.1) ------------------------------------------------------------
+
+/// Where a barcode seen by the camera sits on the preview, with the preview showing the
+/// image with `BoxFit.cover`.
+///
+/// [corners] are in image coordinates; [imageSize] is the size of that image. If the
+/// image must be turned by [quarterTurns] clockwise quarter turns to match the way the
+/// preview is shown, the corners are turned the same way first. Returns the centre of the
+/// bounding box of the corners in preview coordinates, or `null` when there are no
+/// corners to judge by.
+Offset? centreOnPreview(
+  List<Offset> corners,
+  Size imageSize,
+  Size previewSize, {
+  int quarterTurns = 0,
+}) {
+  if (corners.isEmpty || imageSize.isEmpty || previewSize.isEmpty) return null;
+  final w = imageSize.width;
+  final h = imageSize.height;
+  final turns = quarterTurns % 4;
+  Offset turn(Offset p) => switch (turns) {
+        1 => Offset(h - p.dy, p.dx),
+        2 => Offset(w - p.dx, h - p.dy),
+        3 => Offset(p.dy, w - p.dx),
+        _ => p,
+      };
+  final shown = turns.isOdd ? Size(h, w) : imageSize;
+  final scale = (previewSize.width / shown.width) > (previewSize.height / shown.height)
+      ? previewSize.width / shown.width
+      : previewSize.height / shown.height;
+  final dx = (previewSize.width - shown.width * scale) / 2;
+  final dy = (previewSize.height - shown.height * scale) / 2;
+  var minX = double.infinity, minY = double.infinity;
+  var maxX = -double.infinity, maxY = -double.infinity;
+  for (final c in corners) {
+    final p = turn(c);
+    final x = p.dx * scale + dx;
+    final y = p.dy * scale + dy;
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  }
+  return Offset((minX + maxX) / 2, (minY + maxY) / 2);
+}
+
+/// Whether a code is inside the aim window: its centre on the preview is in [aim]. A code
+/// whose platform gives no corners cannot be judged, so it is accepted rather than never
+/// scanned.
+bool aimAccepts(
+  List<Offset> corners,
+  Size imageSize,
+  Size previewSize,
+  Rect aim, {
+  int quarterTurns = 0,
+}) {
+  if (corners.isEmpty) return true;
+  final c = centreOnPreview(corners, imageSize, previewSize, quarterTurns: quarterTurns);
+  return c != null && aim.contains(c);
+}
+
+/// Index of the candidate closest to [aim]'s centre, or `-1` for none. A candidate is its
+/// centre on the preview, or `null` when it has no corners (it ranks after all others).
+int closestToAim(List<Offset?> centres, Rect aim) {
+  var best = -1;
+  var bestDistance = double.infinity;
+  for (var i = 0; i < centres.length; i++) {
+    final c = centres[i];
+    final d = c == null ? double.maxFinite : (c - aim.center).distanceSquared;
+    if (best < 0 || d < bestDistance) {
+      best = i;
+      bestDistance = d;
+    }
+  }
+  return best;
+}
+
+enum DuplicateMode {
+  /// The same value is accepted again only after it was out of frame for a while.
+  afterLeavingFrame('after-leaving-frame'),
+
+  /// A value is accepted once per batch.
+  neverInBatch('never-in-batch'),
+
+  /// The same value is accepted again after N seconds.
+  cooldown('cooldown');
+
+  const DuplicateMode(this.id);
+
+  /// Stored in the settings.
+  final String id;
+
+  static DuplicateMode parse(String? s) =>
+      values.firstWhere((m) => m.id == s, orElse: () => afterLeavingFrame);
+}
+
+/// Decides whether a code seen by the camera is a new scan or the same label still in
+/// front of it. Only the code that won the aim window is asked about. Pure: the caller
+/// gives the time.
+class DuplicateGuard {
+  DuplicateGuard({
+    this.mode = DuplicateMode.afterLeavingFrame,
+    this.cooldown = const Duration(seconds: 5),
+    this.outOfFrame = const Duration(seconds: 1),
+  });
+
+  DuplicateMode mode;
+  Duration cooldown;
+
+  /// How long a code must have been absent to count as having left the frame.
+  final Duration outOfFrame;
+
+  final _lastSeen = <String, DateTime>{};
+  final _acceptedAt = <String, DateTime>{};
+  final _batch = <String>{};
+
+  /// Codes already scanned in the current batch (after a restart).
+  void primeBatch(Iterable<String> codes) {
+    _batch
+      ..clear()
+      ..addAll(codes);
+  }
+
+  /// A new batch: `never-in-batch` forgets what it has seen.
+  void newBatch() => _batch.clear();
+
+  /// `true` if [code], seen at [now], is a new scan. Records the sighting either way.
+  bool allow(String code, DateTime now) {
+    final seen = _lastSeen[code];
+    _lastSeen[code] = now;
+    _lastSeen.removeWhere((_, t) => now.difference(t) > outOfFrame * 4);
+    _acceptedAt.removeWhere((_, t) => now.difference(t) >= cooldown);
+    final ok = switch (mode) {
+      DuplicateMode.afterLeavingFrame => seen == null || now.difference(seen) >= outOfFrame,
+      DuplicateMode.neverInBatch => !_batch.contains(code),
+      DuplicateMode.cooldown => !_acceptedAt.containsKey(code),
+    };
+    if (ok) {
+      _acceptedAt[code] = now;
+      _batch.add(code);
+    }
+    return ok;
+  }
+
+  /// Whether a refusal deserves a hint to the user. In `after-leaving-frame` the same label
+  /// stays in view for seconds, so a hint would only be noise.
+  bool get explainsRefusals => mode != DuplicateMode.afterLeavingFrame;
+}

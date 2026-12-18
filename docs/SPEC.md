@@ -1,7 +1,7 @@
 # BeepBridge — Specification
 
-Status: draft v0.2 (no code yet). This document is the source of truth for scope,
-architecture, protocol and security. Changes to decided items go through a PR that
+Status: v0.4. Phases 1 and 2 are implemented (§16); neither is released yet. This document is the
+source of truth for scope, architecture, protocol and security. Changes to decided items go through a PR that
 updates this file first.
 
 ## 1. What it is
@@ -164,7 +164,8 @@ display name `BeepBridge` instead (§12). The mDNS service type is `_beepbridge.
 ├── docs/
 │   ├── SPEC.md                 This file
 │   ├── protocol.md             Wire format reference, generated from core tests (phase 1)
-│   └── adr/                    Short decision records for changes to this spec
+│   ├── testing/                Manual test checklists per phase and platform
+│   └── adr/                    Short decision records for changes to this spec (created when one is needed)
 ├── core/
 │   ├── bb-core/                Protocol, pairing, Noise, messages (sans-IO)
 │   └── bb-ffi/                 flutter_rust_bridge API surface for the phone
@@ -317,7 +318,7 @@ Phone → PC:
 |---|---|---|
 | `hello` | `v` (protocol `[major,minor]`), `app` (version), `name`, `platform`, `next_seq`, `unconfirmed` (list of `seq`), `profiles_rev` | First message after handshake. |
 | `scan` | `seq`, `code`, `fmt`, `at` (RFC 3339 with offset), `profile`, `fields` (map id→string), `release` (optional backlog release ID) | One scan. |
-| `cancel` | `seq` | Withdraw a scan not yet typed. |
+| `cancel` | `seq` **or** `release` (exactly one) | Withdraw a scan not yet typed, or (protocol 1.1) every scan of a backlog release that is not typed yet. |
 | `rename` | `name` | Phone display name changed. |
 | `ping` | `n` | Keepalive. |
 
@@ -329,10 +330,14 @@ PC → phone:
 | `sync` | `items`: list of `{seq, status, reason?, at?}` | Status of every `unconfirmed` seq from `hello`. |
 | `profiles` | `rev`, `items` | Full profile set (sent when the phone's rev differs, and on every change). |
 | `ack` | `seq`, `status`, `reason?`, `at?` | Status change of a scan. |
-| `state` | `typing` (`armed`/`paused`/`unavailable`), `reason?`, `queue`, `target?`, `warnings` | PC state changed. `target` is the focused window title where the OS exposes it. `warnings` lists non-blocking problems (e.g. `scan_log_failing`). |
-| `countdown` | `release`, `seconds`, `target?` | Backlog about to be typed. |
+| `state` | `typing` (`armed`/`paused`/`unavailable`), `reason?`, `queue`, `target?`, `warnings` | PC state changed. `queue` counts scans accepted and not typed yet, including releases still counting down. `target` is the title of the focused window while a release counts down, where the OS exposes it. `warnings` lists non-blocking problems (e.g. `scan_log_failing`). |
+| `countdown` | `release`, `seconds` (left), `target?` | A backlog release is about to be typed. Sent when the countdown starts and again whenever the focused window (`target`) changes during it. |
 | `pong` | `n` | Keepalive reply. |
 | `error` | `code`, `msg` | Fatal; the PC closes the connection. |
+
+The PC caps `target` in `state` and `countdown` at 1,024 Unicode characters. Receivers
+reject a longer `countdown.target`. On macOS, the Accessibility title is capped at 256
+Unicode characters at the source.
 
 Scan statuses: `received` (in the PC queue, persisted), `typing`, `typed` (final),
 `deferred` (PC handed it back; phone holds it), `rejected` (final, invalid for the
@@ -344,12 +349,16 @@ Reasons: `paused`, `injection_unavailable`, `permission_missing`, `screen_locked
 `self_focused`, `secure_input`, `modifiers_held` (a physical modifier stayed pressed
 past the 2 s wait), `profile_missing`, `missing_field`,
 `charset`, `too_long`, `binary`, `queue_full`, `crashed` and `purged` (both only with
-`uncertain`).
+`uncertain`). Protocol 1.1 adds `focus_changed` (the focused window changed or could not
+be verified where focus is watched) and `release_cancelled`, both with
+`deferred`. A peer that does not know a reason reads it as `other`.
 
 ### 6.3 Protocol versioning
 
-`v = [1, 0]`. Same major: compatible; the higher side does not send types the lower
-side does not know. Different major: the PC replies `error{code:"version"}` and both
+`v = [1, 1]`. Same major: compatible; the higher side does not send types the lower
+side does not know. Minor 1 only added `cancel` by `release` and the two reasons above:
+a phone sends `cancel{release}` only if `welcome.v` is at least `[1, 1]`; to an older PC
+it has nothing to send, because the PC types whatever it has already accepted. Different major: the PC replies `error{code:"version"}` and both
 apps tell the user which one to update.
 
 ### 6.4 Keepalive and reconnection
@@ -422,33 +431,77 @@ it can type now, which bounds how stale anything it types can be.
 
 1. **Live**: while connected and the PC is `armed`, scans are sent immediately and
    typed in order.
-2. **Brief drop**: on reconnect, if every pending scan is younger than the **grace
-   window** (default 10 s, setting 0–60 s), they are resent automatically. This covers
-   Wi-Fi roaming hiccups during a burst.
+2. **Brief drop**: on reconnect (or when a paused PC is armed again), if every scan the
+   phone holds is younger than the **grace window** (default 10 s, setting 0–60 s, age
+   counted from capture), they are resent automatically, in `seq` order, as live scans.
+   This covers Wi-Fi roaming hiccups during a burst. 0 turns it off. A scan the PC handed
+   back as `release_cancelled` or `focus_changed` is never resent by this rule: someone
+   stopped it on purpose, so it is backlog whatever its age.
 3. **Backlog**: otherwise the pending scans become backlog. Nothing is typed. The phone
    shows a banner: "12 pending scans for Office-PC — Review / Send / Discard".
 4. While a backlog exists, **new scans join the end of the backlog** instead of being
    typed live, so the order on the PC always matches the scanning order.
 5. **Release**: "Send" on the phone (all or a selection) sends the items with a common
-   `release` ID. The PC answers `countdown{seconds:5}`, shows a notification
-   "Typing 12 scans in 5 s into: *window title*" with a Cancel action (also on the
-   phone), and only then types them, one after another, with the profile's inter-scan
-   delay. The countdown is 5 s by default (setting 3–15 s).
-6. During a release the PC watches the focused window where the OS allows it (Windows,
-   macOS, X11). If focus changes, it stops, hands the rest back as `deferred`, and the
-   phone shows them as backlog again.
-7. If the PC becomes `paused` or `unavailable`, any queued scans are handed back as
-   `deferred` with the reason. When the PC is armed again, rule 2 or 3 applies by age.
+   `release` ID (at most 200 per release; the queue limit of §6.7 counts them). The first
+   scan of a new ID opens a **countdown** (default 5 s, setting 3–15 s) and the PC answers
+   `countdown`; scans that arrive with the same ID while it runs join it, and the phone
+   uses that: a scan captured while its own countdown still has time left carries the same
+   release ID, so it is typed after the ones it follows, not before them. The PC shows a
+   notice, a banner in its window and a tray menu entry "Cancel scheduled typing", and the
+   phone shows its own with "Cancel": "Typing 12 scans in 5 s into: *window title*". When
+   it ends, the scans enter the global FIFO as one contiguous block and are typed one
+   after another with the profile's inter-scan delay. Several releases (from one or
+   several phones) count down independently and enter the FIFO in the order their
+   countdowns end. Live scans are never held by a countdown.
+   - **The target is live.** Scans are typed into the window in focus when the countdown
+     ends, so while it runs the PC reads the focused window about twice a second and
+     sends `countdown` again (and refreshes its own notice, banner and tray) whenever
+     the title changes. A final read when the countdown ends is the window the scans are
+     typed into. Titles are shown to the user and sent to the paired phone only; they are
+     never written to logs.
+   - **Cancel** (phone, tray, banner, or the PC pausing): every scan of the release that
+     is not typing yet goes back as `deferred` / `release_cancelled` (or the pause
+     reason), keeps its `seq` and returns to the phone's backlog. The scan being typed
+     finishes. A scan waiting for physical modifiers is still eligible to be handed
+     back, including when it is cancelled by `seq`.
+   - **The phone drops** during the countdown: the release is cancelled the same way. A
+     drop after the countdown ended changes nothing: the scans were released, and `sync`
+     says what happened when the phone returns.
+6. During a release the PC watches the focused window where the OS gives a stable window
+   identity (Windows window handle, X11 window ID; on macOS the process and its focused
+   window element, not the title, which changes as the user types). If the PC cannot read
+   the identity when the countdown ends, it retries briefly and hands back the whole
+   block as `deferred` / `focus_changed` if it still cannot read it. The identity read at
+   the end of the countdown is attached to every scan of the block, and **before each scan** the
+   PC checks it still has focus. If it does not (the user, or the application, moved to
+   another window), nothing of that scan is typed, it and the rest of that release are
+   handed back as `deferred` / `focus_changed`, and the phone shows them as backlog again.
+   Scans of other phones are checked on their own.
+7. If the PC becomes `paused` or `unavailable`, or at the end of a countdown is locked,
+   has BeepBridge focused, secure input on or a modifier held, any queued scans are handed
+   back as `deferred` with the reason. When the PC is armed again, rule 2 or 3 applies by
+   age. A restart of the PC hands back everything that was waiting (`received` becomes
+   `deferred` on start, §6.5).
 
-Wayland gives no focused-window information; there, the countdown is the only guard.
+The Wayland portal and uinput backends give no focused-window information. They use the
+countdown without a focus watch.
 
 ### 6.7 Several phones
 
 - Each phone has its own session and its own seq space.
 - The PC has one global FIFO. A scan's full keystroke sequence is typed atomically:
   scans from different phones never interleave.
-- Per-phone order is preserved. Queue limit: 200 scans (then `deferred/queue_full`).
-- The desktop window shows which phone sent each typed scan.
+- Per-phone order is preserved. Queue limit: 200 scans for all phones together, counting
+  the scans of releases still counting down (then `deferred/queue_full`).
+- Seq spaces and release IDs belong to a phone: two phones may use the same `seq` or the
+  same release ID without any effect on each other. Each phone's release has its own
+  countdown; blocks enter the FIFO in the order the countdowns end. Live scans of other
+  phones are never held by someone else's countdown.
+- Cancelling, a focus change, a drop, a replaced session (the same phone connecting again
+  before the old connection died) or revoking a phone affects only that phone's scans. The
+  last two hand back or drop its countdown: a newer session does not know about it.
+- The desktop window shows which phone sent each scan and, in the banner of each countdown,
+  which phone it belongs to; the tray says how many phones are connected.
 
 ## 7. Input injection (PC)
 
@@ -459,10 +512,26 @@ waits up to 2 s for physical modifier keys to be released.
 | OS | Backend | Notes |
 |---|---|---|
 | Windows | `SendInput`, `KEYEVENTF_UNICODE` for text, virtual keys for special keys | Layout-independent. Cannot type into elevated windows (UIPI) unless BeepBridge runs elevated; documented, not worked around. Lock detection: the input desktop is not `Default` (locked or UAC secure desktop). |
-| macOS | `CGEventPost` with `CGEventKeyboardSetUnicodeString` | Needs Accessibility permission (first-run guide). Secure input detected with `IsSecureEventInputEnabled`. |
+| macOS | `CGEventPost` (HID tap) with `CGEventKeyboardSetUnicodeString`, in pieces of at most 20 UTF-16 units that never split a character; special keys use fixed virtual key codes (`kVK_*`) with modifiers as event flags | Layout-independent. Needs Accessibility permission: `AXIsProcessTrusted` is checked on start and before every scan, and the system prompt is shown once per run (first-run card with the exact steps, §15.2). Secure input: `IsSecureEventInputEnabled` → `deferred/secure_input`. Lock: `CGSSessionScreenIsLocked` of `CGSessionCopyCurrentDictionary`. Held modifiers: `CGEventSourceFlagsState`. **Focus** comes from the Accessibility API only (`AXFocusedApplication` → `AXFocusedWindow`; never window lists, so it never asks for Screen Recording): the identity is the process id plus the hash of the window element (not the title, which changes as the user types); the title shown is the window's `AXTitle`, or the application's name when the window has none. A key a Mac keyboard does not have (F21–F24) fails the scan before anything is typed; `Insert` types the Help key. |
 | Linux X11 | XTest via `x11rb` | Characters missing from the keymap are typed by temporarily remapping a spare keycode (as `xdotool` does). Not used in a Wayland session, where it would only reach XWayland windows. |
 | Linux Wayland | xdg-desktop-portal **RemoteDesktop** via `ashpd`: keyboard device, `persist_mode = 2`, `restore_token` stored in settings | First use shows the system dialog; later starts reuse the token without a prompt. If the portal lacks persistence (older portals), the dialog appears once per app start; the UI says so. Text is sent with `NotifyKeyboardKeysym` using Unicode keysyms. Wayland exposes neither the focused window nor the physical modifier state to clients, so those two checks are not possible there (BeepBridge's own window focus is still detected through its own window events). |
-| Linux (manual) | `uinput` virtual keyboard | Opt-in in Settings with instructions (udev rule / `input` group). Layout-dependent: limited to characters the configured layout can produce; the UI states this. For wlroots compositors without RemoteDesktop. |
+| Linux (manual) | `uinput` virtual keyboard through `/dev/uinput` (`libc` ioctls) | Opt-in in Settings, never chosen by `Auto`; takes effect after a restart. Works in any session, which is why it exists (wlroots compositors without RemoteDesktop, consoles). It sends keys, not characters: the table character → key (with Shift and/or AltGr) is built at start from the system's own layouts with libxkbcommon, by pressing the modifier keys found in the layout on a real xkb state, so there is no table of ours. Layout: Settings, preselected from `org.freedesktop.locale1` (`X11Layout`, `X11Variant`), then `XKB_DEFAULT_LAYOUT`, then `us`; the user can change it. Dead keys are not used: a character the layout cannot type (or that needs a dead key) makes the scan `failed` **before the first key goes out**, because all of the scan is resolved first. Named keys use fixed evdev codes. Screen lock comes from logind, as for the portal; there is no focus information. |
+
+**Access to `/dev/uinput`.** It is root-only by default. BeepBridge documents (Settings, the
+first-run card and the manual checklist) one way to grant it: a udev rule that tags the
+device `uaccess`, so the logged-in user gets an ACL on it:
+
+```
+# /etc/udev/rules.d/70-beepbridge.rules
+KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"
+```
+
+followed by `udevadm control --reload`, `modprobe uinput` and `udevadm trigger
+--name-match=uinput` (and `uinput` in `/etc/modules-load.d/` to load the module at every
+start). The file name must sort **before `73-seat-late.rules`**, where `uaccess` is acted
+on; `70-` does. BeepBridge never recommends adding the user to the `input` group: that
+group can also read every key typed on the computer, which is exactly what a keyboard
+injector must not hand out.
 
 Common settings: delay between characters (default 0 ms, up to 50 ms for remote
 desktops and slow web apps), delay between scans (default 0 ms).
@@ -508,20 +577,46 @@ PC**.
   profile now requires, the scan is `rejected/missing_field` rather than typed
   incomplete. If the profile no longer exists: `rejected/profile_missing`.
 - Built-in profile "Default": code followed by Enter. Cannot be deleted.
-- Import/export of `profiles.json` from the desktop window.
+- Import/export of `profiles.json` from the desktop window. Import accepts a whole
+  export, a list of profiles or a single profile; items with the same ID are replaced
+  and nothing is imported if any item is invalid. Import never deletes a profile.
+- Limits: name ≤ 64 characters, ≤ 64 tokens per list, text tokens ≤ 256 characters; no
+  control characters in names or text tokens (a key press is a `key` token). An invalid
+  save is refused whole and `rev` does not change. `rev` grows by one for every change
+  that is written. A `profiles.json` that cannot be parsed is kept aside as
+  `profiles.json.corrupt` and the built-in profile is used; invalid or duplicate items
+  are dropped on load (and the revision grows, so phones fetch the repaired set).
+- **Fields (phase 3).** Until the fields UI exists, the desktop editor does not edit
+  `fields`, but it keeps them as they are, and a profile that has fields is shown on the
+  phone as not selectable ("uses fields"). A phone whose active profile disappears or
+  becomes unselectable goes back to "Default" and tells the user once.
+- **Test in 5 s** types a sample code with a saved profile after five seconds, through
+  the same refusals as a real scan (§7). It is not a scan: it writes no ledger entry and
+  appears neither in the recent scans nor in the scan log.
 
 ## 9. Phone behaviour
 
 ### 9.1 Scanning
 
 - Modes: **single** (one scan, show result, camera pauses) and **burst** (continuous).
+  The scanner opens in the mode chosen in Settings and a button in the top bar switches
+  it for the session; the mode is written on the camera view, not only shown by an icon.
+  In both modes the camera reports every frame and the app decides what is a new scan.
 - **Aim window**: only codes whose bounding box centre is inside the central rectangle
-  are accepted; if several qualify, the one closest to the centre wins.
+  are accepted; if several qualify, the one closest to the centre wins (a code without
+  corner data, on a platform that gives none, cannot be judged and is accepted). Corners
+  are mapped to the preview the way `BoxFit.cover` shows the image.
 - **Duplicate guard** (setting): `after-leaving-frame` (default: the same value is
   accepted again only after it has been out of frame for ≥ 1 s), `never-in-batch`, or
-  `cooldown` (N seconds).
+  `cooldown` (N seconds, counted from the accepted scan). Only the code that won the
+  aim window is judged. Modes where a refusal is not just the label staying in view
+  (`never-in-batch`, `cooldown`) tell the user "Already scanned", at most every 3 s.
+- A **batch** is, until phase 3, only a number per PC: every scan records the batch it was
+  captured in, "New batch" in the scanner menu starts the next one, and `never-in-batch`
+  looks at the scans of the current batch (discarded ones do not count).
 - Enabled formats are configurable (default: QR, EAN-13, EAN-8, UPC-A, UPC-E, Code 128,
-  Code 39, ITF, DataMatrix). Fewer formats mean fewer misreads.
+  Code 39, ITF, DataMatrix; Code 93, Codabar, PDF417 and Aztec can be switched on). Fewer
+  formats mean fewer misreads; at least one stays enabled.
 - Binary-only codes (no text value) are rejected with a message.
 - Feedback (§9.2) tells apart a scan that was typed, one left pending, and one that
   failed.
@@ -566,7 +661,9 @@ by eye whether a scan reached the PC:
 - In burst mode, consecutive pending notices merge into one ("5 pending"); each scan
   still plays its sound.
 - When a backlog release finishes, one summary notice ("12 typed") with one sent beep,
-  not twelve.
+  not twelve. The same goes for a `sync` that reports many scans typed at once. Scans
+  handed back by a cancelled release or a focus change give one pending notice for the
+  lot.
 - Sounds are bundled short WAV files with distinct pitch and rhythm (not only volume);
   haptics use Flutter's built-in `HapticFeedback`.
 
@@ -669,12 +766,18 @@ default** and can be switched off in Settings.
 5. **Field prompt**: bottom sheet after a scan for `each` fields; numeric keypad for
    numbers; remembers the last value as a suggestion. Batch start sheet for `batch`
    fields.
-6. **Pending**: backlog with age and reason; Send all / Send selected / Discard;
-   for `uncertain`: "Resend" (new scan, new `seq`) or "Mark as typed". Discard applies
-   only to unsent scans; sent-unconfirmed ones show why they cannot be discarded (§9.2).
-   Phase 1: a banner on the scanner with "Discard unsent", and per-scan details.
+6. **Pending**: three lists. *Held by this phone* (backlog, with age and reason, tick boxes):
+   Send all / Send selected (at most 200 per release) / Discard unsent; "Send" is refused
+   with the reason while the PC is offline, paused or unavailable. *Waiting for the PC*
+   (sent, unconfirmed): listed with the reason they cannot be discarded (§9.2). *May or may
+   not be typed* (`uncertain`): "Resend" makes a new scan with a new `seq` (stored with
+   `resent_of`; the old one is never sent again) and releases it with the countdown, or
+   "Mark as typed" when the user checked the target. The scanner shows a banner with
+   Review / Send / Discard for the backlog, one for uncertain scans, and a countdown banner
+   with Cancel while a release counts down; the pending badge opens this screen.
 7. **History**: batches and scans; filter; export CSV; clear.
-8. **PC detail**: rename locally, choose profile, fingerprint, forget (warns with the
+8. **PC detail**: rename locally, choose profile (one active profile per PC; the choice
+   is kept when the PC is paired again), fingerprint, forget (warns with the
    number of sent-unconfirmed scans that may already have been typed).
 9. **Settings**: language, theme (system/light/dark), sound, vibration, keep screen on,
    duplicate guard, formats, grace window, CSV separator and formula guard, retention,
@@ -685,14 +788,17 @@ default** and can be switched off in Settings.
 Tray icon reflects state: idle (no phones), connected, typing, paused, attention needed
 (missing permission, uncertain scans, scan log not writable). Tray menu: status line,
 Pause/Resume typing,
-Pair a phone…, Open BeepBridge, Quit. Closing the window keeps the app in the tray. The
+Cancel scheduled typing (enabled while a countdown runs, when the icon also shows
+the attention dot), Pair a phone…, Open BeepBridge, Quit. Closing the window keeps the app in the tray. The
 tray icon is the logo, greyed when paused and with an amber dot when attention is needed.
 Without a tray (GNOME without AppIndicator) closing the window minimizes it instead, so
 the app stays reachable.
 
 Window sections:
 
-1. **Status**: connected phones, typing state and reason, queue length, recent typed
+1. **Status**: a banner for every release counting down (phone, number of scans, seconds
+   left, the window in focus, and Cancel); connected phones, typing state and reason, queue
+   length, recent typed
    scans (phone, profile, time, status; code values masked by default, reveal on click),
    uncertain scans, scan log state and "Open scan log folder".
 2. **Phones**: pair (QR + manual data + countdown), paired devices with fingerprint,
@@ -764,6 +870,12 @@ Owner pushes a tag `vX.Y.Z`; `release.yml` builds everything and attaches it to 
 | iOS IPA | `flutter build ios --release --no-codesign`, packaged as `Payload/Runner.app` zip | Unsigned (AltStore re-signs) |
 | Linux `.deb` | Tauri bundler | — |
 | macOS `.dmg` (universal) | Tauri bundler, `signingIdentity: "-"` | Ad-hoc, not notarized (§15.2) |
+
+From phase 2 the CI `macos` job already builds the universal (`universal-apple-darwin`) `.app`
+with the ad-hoc signature, checks it (both architectures, `Signature=adhoc`, no team
+identity, `NSLocalNetworkUsageDescription`, `NSBonjourServices`, minimum macOS 12, no home
+paths but the runner's in the binary) and uploads `beepbridge-macos-universal-<hash7>.zip`
+as a workflow artifact for 3 days on every pull request and push to `main`.
 | Windows NSIS installer | Tauri bundler, current-user install, adds firewall rule | Unsigned |
 | Windows portable `.exe` | Tauri binary, same `%APPDATA%` settings | Unsigned |
 
@@ -830,9 +942,16 @@ Each phase ends with a usable build and updated docs.
 
 ### Phase 2 — Burst, queue, profiles, several phones, macOS
 
+Status: implemented. Protocol 1.1 (additive over 1.0: `cancel{release}`, the reasons
+`focus_changed` and `release_cancelled`) is described in §6 and `docs/protocol.md`; manual
+checks per block and system are in `docs/testing/phase-2.md`. iOS was not tested in this
+phase (phase 4).
+
 - Burst mode, aim window, duplicate guard.
-- Offline queue, grace window, backlog with release and 5 s countdown, focus watch.
-- Profiles editor on the PC, sync to phones, active profile per PC.
+- Offline queue, grace window, backlog with release and 5 s countdown, focus watch
+  (protocol 1.1).
+- Profiles editor on the PC (text, key and delay tokens, code rules, live preview, test,
+  import/export), sync to phones, active profile per PC. Fields come in phase 3.
 - Several phones with the global FIFO. `uinput` manual backend.
 - **macOS**: injector, Accessibility first-run check with the ad-hoc signing steps
   (§15.2), secure input detection, and a macOS CI job.

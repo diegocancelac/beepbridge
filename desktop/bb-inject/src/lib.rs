@@ -1,8 +1,9 @@
 //! Keystroke injection (SPEC §7).
 //!
 //! A scan is rendered (by `bb-desktop`) into a list of [`Action`]s and handed to one
-//! [`Injector`]. Backends: Windows `SendInput`, X11 XTest and the Wayland RemoteDesktop
-//! portal. X11 injection is never used inside a Wayland session.
+//! [`Injector`]. Backends: Windows `SendInput`, macOS `CGEventPost`, X11 XTest, the Wayland
+//! RemoteDesktop portal and, only when the user picks it, a `uinput` virtual keyboard. X11 injection is
+//! never used inside a Wayland session.
 //!
 //! The safety checks of SPEC P6 are exposed as separate queries so the caller can refuse to
 //! type and hand the scan back before anything is injected.
@@ -10,12 +11,17 @@
 use thiserror::Error;
 
 mod keys;
+mod mackeys;
 pub mod recording;
 
 #[cfg(target_os = "linux")]
 mod linux_lock;
+#[cfg(target_os = "macos")]
+pub mod macos;
 #[cfg(target_os = "linux")]
 pub mod portal;
+#[cfg(target_os = "linux")]
+pub mod uinput;
 #[cfg(windows)]
 pub mod windows;
 #[cfg(target_os = "linux")]
@@ -54,16 +60,28 @@ pub enum BackendKind {
     Windows,
     X11,
     Portal,
+    Uinput,
+    Macos,
     Recording,
     None,
 }
 
 impl BackendKind {
+    /// Whether this backend can identify the focused window.
+    pub fn watches_focus(self) -> bool {
+        matches!(
+            self,
+            Self::Windows | Self::X11 | Self::Macos | Self::Recording
+        )
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             BackendKind::Windows => "windows",
             BackendKind::X11 => "x11",
             BackendKind::Portal => "portal",
+            BackendKind::Uinput => "uinput",
+            BackendKind::Macos => "macos",
             BackendKind::Recording => "recording",
             BackendKind::None => "none",
         }
@@ -87,6 +105,12 @@ pub trait Injector: Send {
         false
     }
 
+    /// True if the OS has "secure input" on (a password field is focused, macOS): typing
+    /// there would be swallowed or land somewhere unexpected, so the scan is deferred.
+    fn secure_input(&mut self) -> bool {
+        false
+    }
+
     /// True if a window of this process has keyboard focus, where the OS exposes it.
     fn foreground_is_self(&mut self) -> bool {
         false
@@ -99,6 +123,14 @@ pub trait Injector: Send {
 
     /// Title of the focused window, where the OS exposes it (not on Wayland).
     fn focused_title(&mut self) -> Option<String> {
+        None
+    }
+
+    /// Stable identity of the focused window, where the OS gives one: an
+    /// opaque token that is equal for the same window and does not change when its title
+    /// does. `None` where the OS exposes no focus (Wayland), or when no window has focus.
+    /// Used to stop a release when the user switches window (SPEC §6.6); never logged.
+    fn focus_id(&mut self) -> Option<String> {
         None
     }
 
@@ -117,6 +149,8 @@ pub enum Preference {
     Auto,
     X11,
     Portal,
+    /// A virtual keyboard through `/dev/uinput`. Never chosen by `Auto`.
+    Uinput,
 }
 
 /// Options shared by the backends that need them.
@@ -126,6 +160,9 @@ pub struct Options {
     pub portal_restore_token: Option<String>,
     /// Called when the portal hands out a new restore token, to persist it.
     pub on_portal_token: Box<dyn FnMut(Option<String>) + Send>,
+    /// Keyboard layout `uinput` types with (xkb names); the system's when empty.
+    pub uinput_layout: String,
+    pub uinput_variant: String,
 }
 
 impl Default for Options {
@@ -134,6 +171,8 @@ impl Default for Options {
             preference: Preference::Auto,
             portal_restore_token: None,
             on_portal_token: Box::new(|_| {}),
+            uinput_layout: String::new(),
+            uinput_variant: String::new(),
         }
     }
 }
@@ -153,12 +192,18 @@ pub fn create(opts: Options) -> Box<dyn Injector> {
     }
     #[cfg(target_os = "linux")]
     {
+        if opts.preference == Preference::Uinput {
+            return Box::new(uinput::UinputInjector::new(uinput::Layout::new(
+                &opts.uinput_layout,
+                &opts.uinput_variant,
+            )));
+        }
         let wayland = is_wayland_session();
         let use_portal = match opts.preference {
             Preference::Portal => true,
             // Never use X11 inside a Wayland session: it would only reach XWayland windows.
             Preference::X11 => wayland,
-            Preference::Auto => wayland,
+            Preference::Auto | Preference::Uinput => wayland,
         };
         if use_portal {
             Box::new(portal::PortalInjector::new(
@@ -175,7 +220,12 @@ pub fn create(opts: Options) -> Box<dyn Injector> {
             }
         }
     }
-    #[cfg(not(any(windows, target_os = "linux")))]
+    #[cfg(target_os = "macos")]
+    {
+        let _ = opts;
+        Box::new(macos::MacInjector::new())
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     {
         let _ = opts;
         Box::new(NoInjector)

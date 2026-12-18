@@ -25,8 +25,20 @@ export interface Settings {
   scan_delay_ms: number;
   backlog_countdown_s: number;
   scan_log_enabled: boolean;
-  linux_backend: "auto" | "x11" | "portal";
+  linux_backend: "auto" | "x11" | "portal" | "uinput";
+  uinput_layout: string;
+  uinput_variant: string;
   portal_restore_token: string | null;
+}
+
+/** A backlog release counting down (SPEC §6.6). */
+export interface ReleaseView {
+  phone: string;
+  count: number;
+  started: number;
+  due: number;
+  /** Title of the window in focus now; null where the system gives none (Wayland). */
+  target: string | null;
 }
 
 export interface PhoneView {
@@ -78,7 +90,69 @@ export interface Snapshot {
   uncertain: ScanView[];
   settings: Settings;
   warnings: string[];
+  profiles: ProfileSet;
+  profile_test: ProfileTest | null;
+  releases: ReleaseView[];
 }
+
+export type Modifier = "ctrl" | "alt" | "shift" | "meta";
+export type Token =
+  | { text: string }
+  | { key: string; mods?: Modifier[] }
+  | { field: string }
+  | { delay_ms: number };
+
+export type ControlPolicy = "strip" | "space" | "map";
+export type Charset = "digits" | "alnum" | "ascii-printable" | "unicode";
+
+export interface CodeRules {
+  control: ControlPolicy;
+  map?: Record<string, { key: string } | { text: string }>;
+  charset: Charset;
+  max_len: number;
+  trim: boolean;
+}
+
+export interface Profile {
+  id: string;
+  name: string;
+  before: Token[];
+  after: Token[];
+  /** Field definitions are kept as they are: the editor does not edit them until phase 3. */
+  fields: unknown[];
+  code: CodeRules;
+  char_delay_ms: number;
+  scan_delay_ms: number;
+}
+
+export interface ProfileSet {
+  rev: number;
+  items: Profile[];
+}
+
+export interface ProfileTest {
+  state: "waiting" | "typing" | "typed" | "failed" | "refused";
+  reason: string | null;
+  due: number;
+}
+
+export type PreviewStep =
+  | { kind: "text"; value: string }
+  | { kind: "key"; value: string }
+  | { kind: "delay"; value: number };
+
+/** Error of a profile operation; `code` is translated as `profiles.error.<code>`. */
+export interface ProfileError {
+  code: "invalid" | "default_undeletable" | "not_found" | "io" | "import_format" | "cannot_test";
+  detail?: string;
+}
+
+/** Keys a profile can press (SPEC §8). */
+export const PROFILE_KEYS = [
+  "Enter", "Tab", "Escape", "Backspace", "Delete", "Insert", "Home", "End", "PageUp", "PageDown",
+  "Up", "Down", "Left", "Right", "Space",
+  ...Array.from({ length: 24 }, (_, i) => `F${i + 1}`),
+];
 
 export interface AppInfo {
   version: string;
@@ -98,6 +172,14 @@ export const api = {
   saveSettings: (settings: Settings) => invoke<void>("save_settings", { settings }),
   prepareInjector: () => invoke<void>("prepare_injector"),
   resetPortalPermission: () => invoke<void>("reset_portal_permission"),
+  detectedLayout: () => invoke<string>("detected_layout"),
+  cancelReleases: () => invoke<void>("cancel_releases"),
+  saveProfile: (profile: Profile) => invoke<string>("save_profile", { profile }),
+  deleteProfile: (id: string) => invoke<void>("delete_profile", { id }),
+  importProfiles: (json: string) => invoke<number>("import_profiles", { json }),
+  testProfile: (id: string, code: string) => invoke<void>("test_profile", { id, code }),
+  previewProfile: (profile: Profile, code: string) =>
+    invoke<PreviewStep[]>("preview_profile", { profile, code }),
   openLink: (target: "site" | "repo") => invoke<void>("open_link", { target }),
   onChanged: (f: () => void): Promise<UnlistenFn> => listen("bb://changed", () => f()),
   onNavigate: (f: (section: string) => void): Promise<UnlistenFn> =>

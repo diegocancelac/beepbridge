@@ -2,8 +2,8 @@
 //!
 //! After the handshake every frame is one Noise transport message containing one UTF-8 JSON
 //! object with a `"t"` field. All message types of protocol 1.0 are defined here, including
-//! the ones the first app versions do not act on yet, so later phases do not change the wire
-//! format.
+//! the ones the first app versions do not act on yet. Version 1.1 only adds: the reasons
+//! `focus_changed` and `release_cancelled`, and `cancel` by `release` (SPEC §6.6).
 
 use std::collections::BTreeMap;
 
@@ -13,7 +13,11 @@ use thiserror::Error;
 use crate::profile::Profile;
 
 /// Protocol version spoken by this build.
-pub const PROTOCOL_VERSION: Version = Version { major: 1, minor: 0 };
+pub const PROTOCOL_VERSION: Version = Version { major: 1, minor: 1 };
+
+/// First version whose PCs understand `cancel` by release ID. A phone must not send it to an
+/// older PC.
+pub const CANCEL_RELEASE_SINCE: Version = Version { major: 1, minor: 1 };
 
 /// Hard cap for a scanned code, in characters (SPEC §5.6).
 pub const MAX_CODE_CHARS: usize = 4096;
@@ -29,6 +33,9 @@ pub const MAX_UNCONFIRMED: usize = 10_000;
 pub const MAX_SEQ: u64 = (1 << 53) - 1;
 /// Cap for short identifiers (profile IDs, field IDs, formats, release IDs, codes).
 pub const MAX_ID_CHARS: usize = 64;
+/// Cap for window titles in countdown and state messages. This accommodates the X11
+/// property read (up to 1024 bytes) and leaves room for JSON escaping in a Noise frame.
+pub const MAX_TARGET_CHARS: usize = 1024;
 
 /// Protocol version, `[major, minor]` on the wire.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -129,6 +136,12 @@ pub enum Reason {
     QueueFull,
     Crashed,
     Purged,
+    /// Protocol 1.1: the focused window changed or could not be verified where focus is
+    /// watched; nothing of this scan was typed.
+    FocusChanged,
+    /// Protocol 1.1: the release was cancelled (on the phone or on the PC) before this scan
+    /// was typed.
+    ReleaseCancelled,
     #[serde(other)]
     Other,
 }
@@ -151,6 +164,8 @@ impl Reason {
             Reason::QueueFull => "queue_full",
             Reason::Crashed => "crashed",
             Reason::Purged => "purged",
+            Reason::FocusChanged => "focus_changed",
+            Reason::ReleaseCancelled => "release_cancelled",
             Reason::Other => "other",
         }
     }
@@ -262,9 +277,20 @@ pub struct Ack {
 pub enum PhoneMsg {
     Hello(Hello),
     Scan(Scan),
-    Cancel { seq: u64 },
-    Rename { name: String },
-    Ping { n: u64 },
+    /// Withdraws one scan not yet typed (`seq`), or, from protocol 1.1, every scan of a
+    /// release that is not typed yet (`release`). Exactly one of the two.
+    Cancel {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seq: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        release: Option<String>,
+    },
+    Rename {
+        name: String,
+    },
+    Ping {
+        n: u64,
+    },
 }
 
 /// Messages sent by the PC.
@@ -393,7 +419,11 @@ impl PhoneMsg {
                 Ok(())
             }
             PhoneMsg::Scan(s) => s.validate(),
-            PhoneMsg::Cancel { seq } => check_seq(*seq),
+            PhoneMsg::Cancel { seq, release } => match (seq, release) {
+                (Some(seq), None) => check_seq(*seq),
+                (None, Some(r)) => check_release("cancel.release", r),
+                _ => invalid("cancel", "exactly one of seq and release"),
+            },
             PhoneMsg::Rename { name } => check_name("rename.name", name),
             PhoneMsg::Ping { .. } => Ok(()),
         }
@@ -426,7 +456,7 @@ impl Scan {
             }
         }
         if let Some(r) = &self.release {
-            check_text("scan.release", r, MAX_ID_CHARS)?;
+            check_release("scan.release", r)?;
         }
         Ok(())
     }
@@ -475,7 +505,16 @@ impl PcMsg {
                     detail,
                 })
             }),
-            PcMsg::State(_) | PcMsg::Countdown { .. } | PcMsg::Pong { .. } => Ok(()),
+            PcMsg::Countdown { target, .. } => {
+                if target
+                    .as_ref()
+                    .is_some_and(|s| s.char_indices().nth(MAX_TARGET_CHARS).is_some())
+                {
+                    return invalid("countdown.target", "too long");
+                }
+                Ok(())
+            }
+            PcMsg::State(_) | PcMsg::Pong { .. } => Ok(()),
             PcMsg::Error { .. } => Ok(()),
         }
     }
@@ -503,6 +542,14 @@ fn check_text(field: &'static str, s: &str, max: usize) -> Result<(), MsgError> 
         return invalid(field, "contains control characters");
     }
     Ok(())
+}
+
+/// A release ID: an opaque, non-empty token.
+fn check_release(field: &'static str, s: &str) -> Result<(), MsgError> {
+    if s.is_empty() {
+        return invalid(field, "empty");
+    }
+    check_text(field, s, MAX_ID_CHARS)
 }
 
 fn check_name(field: &'static str, s: &str) -> Result<(), MsgError> {
@@ -541,6 +588,74 @@ mod tests {
     }
 
     #[test]
+    fn countdown_targets_are_limited_in_characters() {
+        let countdown = |n| PcMsg::Countdown {
+            release: "r-1".into(),
+            seconds: 5,
+            target: Some("😀".repeat(n)),
+        };
+        let limit = countdown(1024);
+        assert_eq!(
+            PcMsg::decode(&limit.encode(), Some(PROTOCOL_VERSION)),
+            Ok(Decoded::Msg(limit))
+        );
+        assert_eq!(
+            PcMsg::decode(&countdown(1025).encode(), Some(PROTOCOL_VERSION)),
+            invalid("countdown.target", "too long")
+        );
+    }
+
+    #[test]
+    fn cancel_takes_a_seq_or_a_release_never_both_or_neither() {
+        let ok = |s: &str| PhoneMsg::decode(s.as_bytes(), None);
+        assert!(matches!(
+            ok(r#"{"t":"cancel","seq":5}"#),
+            Ok(Decoded::Msg(PhoneMsg::Cancel {
+                seq: Some(5),
+                release: None
+            }))
+        ));
+        assert!(matches!(
+            ok(r#"{"t":"cancel","release":"r-1"}"#),
+            Ok(Decoded::Msg(PhoneMsg::Cancel {
+                seq: None,
+                release: Some(_)
+            }))
+        ));
+        for bad in [
+            r#"{"t":"cancel"}"#,
+            r#"{"t":"cancel","seq":5,"release":"r-1"}"#,
+            r#"{"t":"cancel","seq":0}"#,
+            r#"{"t":"cancel","release":""}"#,
+        ] {
+            assert!(matches!(ok(bad), Err(MsgError::Invalid { .. })), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_1_0_phone_cancel_still_decodes_and_a_1_1_cancel_keeps_the_old_shape() {
+        let old = PhoneMsg::Cancel {
+            seq: Some(9),
+            release: None,
+        };
+        assert_eq!(old.encode(), br#"{"t":"cancel","seq":9}"#);
+        let new = PhoneMsg::Cancel {
+            seq: None,
+            release: Some("r-1".into()),
+        };
+        assert_eq!(new.encode(), br#"{"t":"cancel","release":"r-1"}"#);
+    }
+
+    #[test]
+    fn the_new_reasons_round_trip_and_an_older_peer_reads_them_as_other() {
+        for r in [Reason::FocusChanged, Reason::ReleaseCancelled] {
+            assert_eq!(Reason::parse(r.as_str()), Some(r));
+        }
+        // A 1.0 peer has no such variants: unknown reasons decode as `other` (SPEC §6.3).
+        assert_eq!(Reason::parse("something_from_1_2"), Some(Reason::Other));
+    }
+
+    #[test]
     fn version_is_a_pair() {
         let h = PhoneMsg::Hello(Hello {
             v: PROTOCOL_VERSION,
@@ -552,7 +667,7 @@ mod tests {
             profiles_rev: 0,
         });
         let v: serde_json::Value = serde_json::from_slice(&h.encode()).unwrap();
-        assert_eq!(v["v"], serde_json::json!([1, 0]));
+        assert_eq!(v["v"], serde_json::json!([1, 1]));
     }
 
     #[test]
