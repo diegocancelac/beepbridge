@@ -214,6 +214,40 @@ async fn the_pc_can_cancel_the_countdown_too() {
 }
 
 #[tokio::test]
+async fn cancelling_a_release_during_the_modifier_wait_hands_back_the_whole_block() {
+    for from_pc in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let pc = Pc::start(dir.path()).await;
+        let mut phone = pc.paired_phone(1).await;
+        release(&mut phone, 1, "r-1", &["A", "B"]).await;
+        pc.inj.with(|s| s.modifiers_held = true);
+        pc.advance(5_100);
+        pc.wait_for_modifier_check().await;
+
+        if from_pc {
+            pc.handle.send(Command::CancelReleases);
+        } else {
+            phone
+                .send(&PhoneMsg::Cancel {
+                    seq: None,
+                    release: Some("r-1".into()),
+                })
+                .await;
+        }
+        let mut back = answers(&mut phone, 2).await;
+        back.sort_by_key(|a| a.0);
+        assert_eq!(
+            back,
+            vec![
+                (1, Status::Deferred, Some(Reason::ReleaseCancelled)),
+                (2, Status::Deferred, Some(Reason::ReleaseCancelled)),
+            ]
+        );
+        assert_eq!(pc.calls(), 0);
+    }
+}
+
+#[tokio::test]
 async fn a_scan_cancelled_by_seq_leaves_the_rest_of_the_release_to_type() {
     let dir = tempfile::tempdir().unwrap();
     let pc = Pc::start(dir.path()).await;

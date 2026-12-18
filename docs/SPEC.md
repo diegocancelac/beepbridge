@@ -458,7 +458,8 @@ it can type now, which bounds how stale anything it types can be.
    - **Cancel** (phone, tray, banner, or the PC pausing): every scan of the release that
      is not typing yet goes back as `deferred` / `release_cancelled` (or the pause
      reason), keeps its `seq` and returns to the phone's backlog. The scan being typed
-     finishes.
+     finishes. A scan waiting for physical modifiers is still eligible to be handed
+     back, including when it is cancelled by `seq`.
    - **The phone drops** during the countdown: the release is cancelled the same way. A
      drop after the countdown ended changes nothing: the scans were released, and `sync`
      says what happened when the phone returns.

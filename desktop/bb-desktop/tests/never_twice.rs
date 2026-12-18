@@ -237,6 +237,45 @@ async fn unsafe_conditions_defer_without_typing() {
 }
 
 #[tokio::test]
+async fn pausing_during_the_modifier_wait_hands_back_the_scan_before_typing() {
+    let dir = tempfile::tempdir().unwrap();
+    let pc = Pc::start(dir.path()).await;
+    let mut phone = pc.paired_phone(1).await;
+    pc.inj.with(|s| s.modifiers_held = true);
+    phone.scan(1, "A").await;
+    pc.wait_for_modifier_check().await;
+
+    pc.handle.send(Command::SetPaused(true));
+    assert_eq!(
+        phone.final_ack(1).await,
+        (Status::Deferred, Some(Reason::Paused))
+    );
+    assert_eq!(pc.calls(), 0);
+}
+
+#[tokio::test]
+async fn cancelling_by_seq_during_the_modifier_wait_hands_back_the_scan_before_typing() {
+    let dir = tempfile::tempdir().unwrap();
+    let pc = Pc::start(dir.path()).await;
+    let mut phone = pc.paired_phone(1).await;
+    pc.inj.with(|s| s.modifiers_held = true);
+    phone.scan(1, "A").await;
+    pc.wait_for_modifier_check().await;
+
+    phone
+        .send(&bb_core::msg::PhoneMsg::Cancel {
+            seq: Some(1),
+            release: None,
+        })
+        .await;
+    assert_eq!(
+        phone.final_ack(1).await,
+        (Status::Deferred, Some(Reason::ReleaseCancelled))
+    );
+    assert_eq!(pc.calls(), 0);
+}
+
+#[tokio::test]
 async fn invalid_codes_are_rejected_not_typed() {
     let dir = tempfile::tempdir().unwrap();
     let pc = Pc::start(dir.path()).await;

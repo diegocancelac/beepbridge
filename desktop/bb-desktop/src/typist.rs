@@ -23,6 +23,37 @@ use crate::render::Rendered;
 /// How long to wait for physical modifier keys to be released (SPEC §7).
 pub const MODIFIER_WAIT: Duration = Duration::from_secs(2);
 
+#[derive(Debug, Default)]
+enum ScanStart {
+    #[default]
+    Pending,
+    Stopped(Reason),
+    Typing,
+}
+
+/// Serializes a stop request with the durable transition to `typing`.
+#[derive(Debug, Default)]
+pub(crate) struct ScanControl(Mutex<ScanStart>);
+
+impl ScanControl {
+    pub fn stop(&self, reason: Reason) -> bool {
+        let mut start = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        match *start {
+            ScanStart::Pending => *start = ScanStart::Stopped(reason),
+            ScanStart::Stopped(_) => {}
+            ScanStart::Typing => return false,
+        }
+        true
+    }
+
+    pub fn stop_reason(&self) -> Option<Reason> {
+        match *self.0.lock().unwrap_or_else(|e| e.into_inner()) {
+            ScanStart::Stopped(reason) => Some(reason),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Job {
     pub device: DeviceId,
@@ -35,6 +66,7 @@ pub struct Job {
     /// is not this one when its turn comes, it is refused with `focus_changed`. `None` for
     /// live scans and where the OS exposes no focus.
     pub expect_focus: Option<String>,
+    pub(crate) control: Arc<ScanControl>,
 }
 
 /// The focused window as the injector sees it. Never logged: titles can hold anything.
@@ -217,6 +249,7 @@ fn preflight(
     inj: &mut dyn Injector,
     self_focused: &AtomicBool,
     events: &UnboundedSender<TypistEvent>,
+    stop_reason: impl Fn() -> Option<Reason>,
 ) -> Result<Option<String>, Reason> {
     if let Err(u) = inj.ready() {
         let _ = events.send(TypistEvent::Availability(Err(u)));
@@ -232,7 +265,13 @@ fn preflight(
         return Err(Reason::SelfFocused);
     }
     let start = Instant::now();
-    while inj.modifiers_held() {
+    loop {
+        if let Some(reason) = stop_reason() {
+            return Err(reason);
+        }
+        if !inj.modifiers_held() {
+            break;
+        }
         if start.elapsed() >= MODIFIER_WAIT {
             return Err(Reason::ModifiersHeld);
         }
@@ -248,7 +287,7 @@ fn run_test(
     char_delay_ms: u32,
     events: &UnboundedSender<TypistEvent>,
 ) -> Outcome {
-    if let Err(reason) = preflight(inj, self_focused, events) {
+    if let Err(reason) = preflight(inj, self_focused, events, || None) {
         return Outcome::Refused(reason);
     }
     let char_delay = char_delay_ms.max(rendered.char_delay_ms);
@@ -269,7 +308,7 @@ fn run(
     clock: &Clock,
     events: &UnboundedSender<TypistEvent>,
 ) -> (Outcome, Option<String>) {
-    let target = match preflight(inj, self_focused, events) {
+    let target = match preflight(inj, self_focused, events, || job.control.stop_reason()) {
         Ok(t) => t,
         Err(reason) => return (Outcome::Refused(reason), None),
     };
@@ -283,11 +322,16 @@ fn run(
 
     // Durable `typing` before the first keystroke. If it cannot be written, do not type.
     {
+        let mut start = job.control.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let ScanStart::Stopped(reason) = *start {
+            return (Outcome::Refused(reason), None);
+        }
         let mut l = ledger.lock().unwrap_or_else(|e| e.into_inner());
         if let Err(e) = l.set_status(&job.device, job.seq, Status::Typing, None, clock()) {
             tracing::error!("cannot record typing for seq {}: {e}", job.seq);
             return (Outcome::Refused(Reason::InjectionUnavailable), target);
         }
+        *start = ScanStart::Typing;
     }
 
     let char_delay = job.char_delay_ms.max(job.rendered.char_delay_ms);

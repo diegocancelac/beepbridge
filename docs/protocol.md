@@ -39,6 +39,8 @@ One scan. `fields` and `release` are used from phases 2 and 3.
     {"t":"scan","seq":43,"code":"8412345678905","fmt":"ean13","at":"2026-12-15T10:20:30.123+01:00","profile":"default","fields":{"lot":"A7"}}
 
 Withdraw a scan not yet typed.
+If it is already waiting for physical modifiers to be released, the PC returns
+`deferred` with `release_cancelled`.
 
     {"t":"cancel","seq":43}
 

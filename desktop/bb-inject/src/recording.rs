@@ -13,6 +13,7 @@ pub struct Recorded {
     pub secure_input: bool,
     pub self_focused: bool,
     pub modifiers_held: bool,
+    pub modifier_checks: usize,
     pub unavailable: Option<Unavailable>,
     /// The focused window as `(id, title)`. Change it to simulate the user switching window;
     /// `None` is a platform that exposes no focus (Wayland).
@@ -84,7 +85,10 @@ impl Injector for RecordingInjector {
     }
 
     fn modifiers_held(&mut self) -> bool {
-        self.with(|s| s.modifiers_held)
+        self.with(|s| {
+            s.modifier_checks += 1;
+            s.modifiers_held
+        })
     }
 
     fn focused_title(&mut self) -> Option<String> {

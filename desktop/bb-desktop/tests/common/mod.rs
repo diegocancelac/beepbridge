@@ -97,6 +97,16 @@ impl Pc {
         self.inj.with(|s| s.calls.len())
     }
 
+    pub async fn wait_for_modifier_check(&self) {
+        tokio::time::timeout(T, async {
+            while self.inj.with(|s| s.modifier_checks == 0) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("typist entered the modifier wait");
+    }
+
     /// Pairs a new phone and returns it, already connected and greeted.
     pub async fn paired_phone(&self, seed: u64) -> Phone {
         let code = self.open_pairing().await;

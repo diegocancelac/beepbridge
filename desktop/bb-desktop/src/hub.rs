@@ -30,7 +30,7 @@ use crate::net::{is_private, local_addresses};
 use crate::profiles::{ProfileError, Profiles};
 use crate::render;
 use crate::store::{self, Devices, Dirs, Settings};
-use crate::typist::{self, Clock, FocusRead, Job, Outcome, Typist, TypistEvent};
+use crate::typist::{self, Clock, FocusRead, Job, Outcome, ScanControl, Typist, TypistEvent};
 
 /// Global FIFO limit (SPEC §6.7).
 pub const QUEUE_LIMIT: usize = 200;
@@ -306,6 +306,11 @@ struct Queued {
     expect_focus: Option<String>,
 }
 
+struct Inflight {
+    scan: Queued,
+    control: Arc<ScanControl>,
+}
+
 /// A backlog release collecting scans and counting down (SPEC §6.6 rule 5).
 struct Release {
     id: String,
@@ -337,7 +342,7 @@ struct Hub {
     ledger: Arc<Mutex<Ledger>>,
     sessions: HashMap<DeviceId, Session>,
     queue: VecDeque<Queued>,
-    inflight: Option<Queued>,
+    inflight: Option<Inflight>,
     releases: Vec<Release>,
     /// Last focus read, refreshed while a countdown runs.
     focus: FocusRead,
@@ -658,6 +663,9 @@ impl Hub {
             Command::SetPaused(p) => {
                 self.paused = p;
                 if p {
+                    if let Some(inflight) = &self.inflight {
+                        inflight.control.stop(Reason::Paused);
+                    }
                     self.defer_queue(Reason::Paused);
                 } else {
                     self.pump();
@@ -1261,6 +1269,11 @@ impl Hub {
         self.releases = keep;
         // Only scans that were released by the phone: live scans keep their place.
         if device.is_none() {
+            if let Some(inflight) = &self.inflight
+                && inflight.scan.release.is_some()
+            {
+                inflight.control.stop(reason);
+            }
             self.queue.retain(|q| {
                 let released = q.release.is_some();
                 if released {
@@ -1276,6 +1289,12 @@ impl Hub {
 
     /// The phone cancelled one release (protocol 1.1).
     fn cancel_release_of(&mut self, device: &DeviceId, id: &str) {
+        if let Some(inflight) = &self.inflight
+            && inflight.scan.device == *device
+            && inflight.scan.release.as_deref() == Some(id)
+        {
+            inflight.control.stop(Reason::ReleaseCancelled);
+        }
         self.cancel_release_rest(device, id, Reason::ReleaseCancelled);
         self.changed();
     }
@@ -1390,6 +1409,13 @@ impl Hub {
             self.changed();
             return;
         }
+        if let Some(inflight) = &self.inflight
+            && inflight.scan.device == device
+            && inflight.scan.seq == seq
+            && inflight.control.stop(Reason::ReleaseCancelled)
+        {
+            return;
+        }
         let entry = self
             .ledger
             .lock()
@@ -1422,6 +1448,7 @@ impl Hub {
         let Some(q) = self.queue.pop_front() else {
             return;
         };
+        let control = Arc::new(ScanControl::default());
         self.typist.type_scan(Job {
             device: q.device,
             seq: q.seq,
@@ -1429,8 +1456,9 @@ impl Hub {
             char_delay_ms: self.settings.char_delay_ms,
             scan_delay_ms: self.settings.scan_delay_ms,
             expect_focus: q.expect_focus.clone(),
+            control: control.clone(),
         });
-        self.inflight = Some(q);
+        self.inflight = Some(Inflight { scan: q, control });
     }
 
     fn push_recent(
@@ -1485,16 +1513,19 @@ impl Hub {
                 outcome,
                 ..
             } => {
-                let q = self.inflight.take();
-                let release = q
-                    .as_ref()
-                    .filter(|q| q.device == device && q.seq == seq)
-                    .and_then(|q| q.release.clone());
-                let code = q
-                    .filter(|q| q.device == device && q.seq == seq)
-                    .map(|q| q.code);
+                let inflight = self
+                    .inflight
+                    .take()
+                    .filter(|job| job.scan.device == device && job.scan.seq == seq);
                 match outcome {
                     Outcome::Refused(reason) => {
+                        let (reason, release) = match inflight {
+                            Some(job) => (
+                                job.control.stop_reason().unwrap_or(reason),
+                                job.scan.release,
+                            ),
+                            None => (reason, None),
+                        };
                         // Nothing was injected and `typing` was never written.
                         self.finish_without_typing(&device, seq, Status::Deferred, Some(reason));
                         match (reason, release) {
@@ -1503,12 +1534,15 @@ impl Hub {
                             (Reason::FocusChanged, Some(id)) => {
                                 self.cancel_release_rest(&device, &id, Reason::FocusChanged);
                             }
+                            // The hub already handed back the matching queued scans.
+                            (Reason::Paused | Reason::ReleaseCancelled, _) => {}
                             _ => self.defer_queue(reason),
                         }
                     }
                     _ => {
                         let (status, reason) = outcome.status();
                         self.ack(&device, seq, status, reason);
+                        let code = inflight.map(|job| job.scan.code);
                         self.push_recent(&device, seq, status, reason, code);
                     }
                 }

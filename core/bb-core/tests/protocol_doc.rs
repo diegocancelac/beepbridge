@@ -48,7 +48,7 @@ fn render() -> String {
             }),
         ),
         (
-            "Withdraw a scan not yet typed.",
+            "Withdraw a scan not yet typed.\nIf it is already waiting for physical modifiers to be released, the PC returns\n`deferred` with `release_cancelled`.",
             PhoneMsg::Cancel {
                 seq: Some(43),
                 release: None,
