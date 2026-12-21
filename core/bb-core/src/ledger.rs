@@ -61,12 +61,16 @@ pub fn sync_status(entry: Option<Entry>, purged_through: Option<u64>, seq: u64) 
 }
 
 /// Whether a ledger entry may move from `from` to `to`.
+///
+/// `typing` goes back to `deferred` only when the running PC knows that no key was sent (the
+/// focus moved between the durable write and the first keystroke). An entry found in `typing`
+/// on start is never `deferred`: see [`recover_on_start`].
 pub fn can_transition(from: Status, to: Status) -> bool {
     use Status::*;
     matches!(
         (from, to),
         (Received, Typing | Deferred | Cancelled | Rejected)
-            | (Typing, Typed | Failed | Uncertain)
+            | (Typing, Typed | Failed | Uncertain | Deferred)
             | (Deferred, Received | Cancelled)
     )
 }
@@ -174,7 +178,7 @@ mod tests {
         assert!(can_transition(Status::Typing, Status::Typed));
         assert!(can_transition(Status::Deferred, Status::Received));
         assert!(!can_transition(Status::Typing, Status::Received));
-        assert!(!can_transition(Status::Typing, Status::Deferred));
+        assert!(can_transition(Status::Typing, Status::Deferred));
         assert!(!can_transition(Status::Typed, Status::Typing));
         assert!(!can_transition(Status::Uncertain, Status::Received));
         assert_eq!(cancel(Status::Received), Some(Status::Cancelled));
