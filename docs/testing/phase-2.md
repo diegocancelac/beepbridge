@@ -256,6 +256,18 @@ and save: an 80-character code then takes 4 s. Make a QR with 80 characters.
    delay between characters feels as before. Set the delay back to its default.
 6. With profiles that press Tab or Enter and then type a field, check in the target program
    that they still work. If those keys open another window, the scan now stops there.
+7. Burst into a program that opens a dialog when it gets Enter (a form that asks to confirm,
+   an *Add item* box). Scan several labels quickly. A code is never split between the two
+   windows and an Enter never lands in a window that did not get its code: each scan goes
+   whole into whichever window has the focus when it starts, or stops (*May or may not be
+   typed*, or not sent). Note which you saw.
+8. No false stops: with the focus left alone, scan 20 codes in burst mode into Notepad, a
+   browser field and Excel. All are typed; none shows "the window in focus changed".
+9. (Mac) Scan direct codes into several applications: TextEdit, Safari, a Chrome or Electron
+   one, Terminal, the Finder with no window open, and at least one that does not expose its
+   window to Accessibility (many games, some Java or Qt programs). All get the code and
+   Enter. One that always answers "the window in focus changed" is a bug: note its name.
+10. (Mac) Release a backlog into the application without an exposed window: it is typed.
 
 ## Pending
 

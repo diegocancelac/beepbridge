@@ -116,9 +116,9 @@ retried briefly. If it is still unreadable, the whole release is deferred with
 `focus_changed`.
 
 Such a backend also reads the focused window before every character and key it types. If it
-changes or cannot be read, typing stops. A scan with nothing typed is `deferred` with
-`focus_changed`; a scan typed in part is `uncertain` with `focus_changed`. The rest of its
-release, and the direct scans waiting behind it, are `deferred` with `focus_changed`
-(SPEC §7.1).
+changes or cannot be read, and that has not passed about 150 ms later, typing stops. A scan
+with nothing typed is `deferred` with `focus_changed`; a scan typed in part is `uncertain`
+with `focus_changed`. The rest of its release, and the direct scans waiting behind it, are
+`deferred` with `focus_changed` (SPEC §7.1).
 
 Unknown reasons from a newer peer are accepted and shown as generic.
