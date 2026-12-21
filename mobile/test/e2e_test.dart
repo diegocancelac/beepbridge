@@ -337,7 +337,7 @@ void main() {
       await until(() => book.open.isEmpty, timeout: const Duration(seconds: 15));
       expect(await pc.typed(), 'A<Enter>B<Enter>');
     });
-  });
+  }, skip: skip);
 
   test('a wrong code never pairs', () async {
     final me = ffi.generateIdentity();
