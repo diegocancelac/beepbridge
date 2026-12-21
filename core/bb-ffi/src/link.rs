@@ -459,6 +459,7 @@ impl PhoneLink {
 
     /// `scan`. `fields` maps field ID to value, as the user gave them; the PC filters them.
     /// `release` is the ID of the backlog release the scan is part of.
+    #[allow(clippy::too_many_arguments)] // one per field of the message
     pub fn scan(
         &mut self,
         seq_: i64,

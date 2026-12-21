@@ -218,6 +218,7 @@ impl Link {
         self.0.hello(info, next_seq, &unconfirmed, profiles_rev)
     }
 
+    #[allow(clippy::too_many_arguments)] // one per field of the message
     #[frb(sync)]
     pub fn scan(
         &mut self,
