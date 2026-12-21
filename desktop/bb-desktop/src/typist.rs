@@ -467,13 +467,17 @@ fn run(
             Outcome::Uncertain
         }
     };
-    // Stopped before the first keystroke: the hub moves the entry to `deferred`, as for
-    // every refusal. A crash before that leaves `typing`, recovered as `uncertain`.
+    let mut l = ledger.lock().unwrap_or_else(|e| e.into_inner());
+    // Stopped before the first keystroke: back to `received`, which the hub moves to
+    // `deferred` as for every refusal.
     if matches!(outcome, Outcome::Refused(_)) {
+        if let Err(e) = l.withdraw_typing(&job.device, job.seq, clock()) {
+            // The entry stays `typing`: it is never typed again.
+            tracing::error!("cannot withdraw seq {}: {e}", job.seq);
+        }
         return (outcome, target);
     }
     let (status, reason) = outcome.status();
-    let mut l = ledger.lock().unwrap_or_else(|e| e.into_inner());
     if let Err(e) = l.set_status(&job.device, job.seq, status, reason, clock()) {
         // The entry stays `typing` and becomes `uncertain` on the next start; the phone is
         // still told the truth now.

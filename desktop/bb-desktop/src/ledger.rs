@@ -205,6 +205,23 @@ impl Ledger {
         Ok(())
     }
 
+    /// Takes back a `typing` entry of which no key was sent (see [`rules::withdraw`]), with
+    /// any row waiting for the scan log. Durable when it returns.
+    pub fn withdraw_typing(&mut self, dev: &DeviceId, seq: u64, now: i64) -> Result<()> {
+        let from = self.get(dev, seq)?.ok_or(LedgerError::Missing(seq))?.status;
+        let to = rules::withdraw(from).ok_or(LedgerError::Transition {
+            seq,
+            from,
+            to: Status::Received,
+        })?;
+        self.db.execute(
+            "UPDATE entries SET status = ?3, reason = NULL, log_row = NULL, updated_at = ?4
+             WHERE device_id = ?1 AND seq = ?2",
+            params![dev.to_hex(), to_i64(seq), to.as_str(), now],
+        )?;
+        Ok(())
+    }
+
     /// Purges final entries older than 30 days and raises each device's watermark in the
     /// same transaction. Returns the number of purged entries.
     pub fn purge(&mut self, now: i64) -> Result<usize> {
@@ -382,6 +399,26 @@ mod tests {
         assert_eq!(l.get(&d, 2).unwrap().unwrap().status, Status::Deferred);
         // A retransmission of seq 1 is answered, never queued.
         assert!(matches!(l.lookup(&d, 1).unwrap(), Lookup::Known(_)));
+    }
+
+    #[test]
+    fn only_a_typing_entry_is_withdrawn_and_it_can_be_typed_once_it_is_sent_again() {
+        let mut l = Ledger::in_memory().unwrap();
+        let d = dev(5);
+        l.insert_received(&d, 1, 0).unwrap();
+        assert!(l.withdraw_typing(&d, 1, 1).is_err(), "not being typed");
+        l.set_status(&d, 1, Status::Typing, None, 1).unwrap();
+        assert!(
+            l.set_status(&d, 1, Status::Deferred, None, 2).is_err(),
+            "typing is left untyped only by withdrawing"
+        );
+        l.withdraw_typing(&d, 1, 2).unwrap();
+        l.set_status(&d, 1, Status::Deferred, Some(Reason::FocusChanged), 3)
+            .unwrap();
+        l.set_status(&d, 1, Status::Received, None, 4).unwrap();
+        l.set_status(&d, 1, Status::Typing, None, 5).unwrap();
+        l.set_status(&d, 1, Status::Typed, None, 6).unwrap();
+        assert!(l.withdraw_typing(&d, 1, 7).is_err(), "typed is final");
     }
 
     #[test]

@@ -389,8 +389,9 @@ apps tell the user which one to update.
   rule (§6.6).
 - `cancel` succeeds only for items not yet `typing`; otherwise the PC answers with the
   real status.
-- An entry goes from `typing` back to `deferred` in one case only: the running PC knows
-  that no key was sent (§7.1). On start, `typing` is never turned into `deferred`.
+- An entry leaves `typing` untyped in one case only: the running PC knows that no key was
+  sent (§7.1). It goes back to `received` and is handed back as `deferred`. No other path
+  leads back to `typing`, and on start an entry left in `typing` is never treated so.
 - A `deferred` ledger entry was never typed and is no longer queued; the PC accepts the
   same `seq` again (it is queued anew), which is how a backlog release resends it.
 - **Discarding on the phone.** Only scans the PC cannot have typed may be discarded:
