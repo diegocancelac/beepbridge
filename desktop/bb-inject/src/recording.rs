@@ -4,6 +4,18 @@ use std::sync::{Arc, Mutex};
 
 use crate::{Action, BackendKind, InjectError, Injector, Unavailable};
 
+/// A focus that is something else for a while and then itself again: a window being
+/// activated, or a query that gets no answer.
+#[derive(Debug, Clone)]
+pub struct FocusBlip {
+    /// It starts once this many characters and keys have been typed in total.
+    pub after_keys: usize,
+    /// How many reads of the focus it lasts.
+    pub reads: usize,
+    /// What those reads return (`None`: the focus cannot be read).
+    pub shows: Option<(String, String)>,
+}
+
 /// Shared, inspectable state of a [`RecordingInjector`].
 #[derive(Debug, Default)]
 pub struct Recorded {
@@ -28,6 +40,8 @@ pub struct Recorded {
     pub switch_focus_after_reads: Option<(usize, Option<(String, String)>)>,
     /// Characters and keys typed in total.
     pub keys: usize,
+    /// Dropped once it is over.
+    pub focus_blip: Option<FocusBlip>,
     /// Make the next `type_actions` fail.
     pub fail_next: bool,
     /// Panic inside the next `type_actions`, to simulate a crash mid-injection.
@@ -131,6 +145,16 @@ impl Injector for RecordingInjector {
     fn focus_id(&mut self) -> Option<String> {
         self.with(|s| {
             s.focus_reads += 1;
+            if let Some(blip) = &mut s.focus_blip
+                && s.keys >= blip.after_keys
+            {
+                let shown = blip.shows.as_ref().map(|f| f.0.clone());
+                blip.reads = blip.reads.saturating_sub(1);
+                if blip.reads == 0 {
+                    s.focus_blip = None;
+                }
+                return shown;
+            }
             let id = s.focus.as_ref().map(|f| f.0.clone());
             if let Some((n, to)) = s.switch_focus_after_reads.clone()
                 && s.focus_reads >= n

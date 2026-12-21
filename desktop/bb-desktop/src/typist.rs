@@ -6,7 +6,8 @@
 //! `deferred`.
 //!
 //! Where the backend watches focus, the focused window is read again before every character
-//! and key, and typing stops as soon as it is not the expected one.
+//! and key. Nothing is sent while it is not the expected one, and typing stops if it does not
+//! become it again within [`FOCUS_GRACE`].
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -25,6 +26,11 @@ use crate::render::Rendered;
 
 /// How long to wait for physical modifier keys to be released (SPEC §7).
 pub const MODIFIER_WAIT: Duration = Duration::from_secs(2);
+
+/// How long a focus read that is not the expected window is given to become it: a window
+/// being activated, or an application slow to answer, is not a change of window.
+pub const FOCUS_GRACE: Duration = Duration::from_millis(150);
+const FOCUS_REREAD: Duration = Duration::from_millis(5);
 
 #[derive(Debug, Default)]
 enum ScanStart {
@@ -251,6 +257,19 @@ impl Drop for Typist {
     }
 }
 
+/// The checks of SPEC P6 that need no wait: why the PC may not type at this moment.
+fn unsafe_now(inj: &mut dyn Injector, self_focused: &AtomicBool) -> Option<Reason> {
+    if inj.screen_locked() {
+        Some(Reason::ScreenLocked)
+    } else if inj.secure_input() {
+        Some(Reason::SecureInput)
+    } else if self_focused.load(Ordering::SeqCst) || inj.foreground_is_self() {
+        Some(Reason::SelfFocused)
+    } else {
+        None
+    }
+}
+
 /// The safety checks of SPEC P6, in order. `Ok` carries the focused window title (not on
 /// Wayland); `Err` is the reason to refuse, and nothing was injected.
 fn preflight(
@@ -263,14 +282,8 @@ fn preflight(
         let _ = events.send(TypistEvent::Availability(Err(u)));
         return Err(unavailable_reason(u));
     }
-    if inj.screen_locked() {
-        return Err(Reason::ScreenLocked);
-    }
-    if inj.secure_input() {
-        return Err(Reason::SecureInput);
-    }
-    if self_focused.load(Ordering::SeqCst) || inj.foreground_is_self() {
-        return Err(Reason::SelfFocused);
+    if let Some(reason) = unsafe_now(inj, self_focused) {
+        return Err(reason);
     }
     let start = Instant::now();
     loop {
@@ -298,7 +311,7 @@ fn run_test(
     if let Err(reason) = preflight(inj, self_focused, events, || None) {
         return Outcome::Refused(reason);
     }
-    let expected = match focus_to_keep(inj, None) {
+    let expected = match focus_to_keep(inj, None, self_focused) {
         Ok(expected) => expected,
         Err(reason) => return Outcome::Refused(reason),
     };
@@ -317,14 +330,44 @@ fn run_test(
 fn focus_to_keep(
     inj: &mut dyn Injector,
     released_into: Option<&str>,
+    self_focused: &AtomicBool,
 ) -> Result<Option<String>, Reason> {
-    match released_into {
-        Some(expected) if inj.focus_id().as_deref() == Some(expected) => {
+    if let Some(expected) = released_into {
+        return if focus_stays(inj, expected) {
             Ok(Some(expected.to_owned()))
+        } else {
+            Err(Reason::FocusChanged)
+        };
+    }
+    if !inj.kind().watches_focus() {
+        return Ok(None);
+    }
+    if let Some(id) = inj.focus_id() {
+        return Ok(Some(id));
+    }
+    let id = reread_focus(inj, |_| true).ok_or(Reason::FocusChanged)?;
+    // The checks of P6 ran while there was no window to look at: make them again.
+    match unsafe_now(inj, self_focused) {
+        Some(reason) => Err(reason),
+        None => Ok(Some(id)),
+    }
+}
+
+/// Whether `expected` has focus, now or within [`FOCUS_GRACE`]. No wait if it has it now.
+fn focus_stays(inj: &mut dyn Injector, expected: &str) -> bool {
+    inj.focus_id().as_deref() == Some(expected) || reread_focus(inj, |id| id == expected).is_some()
+}
+
+/// Reads the focus again until a read is `wanted` or [`FOCUS_GRACE`] is over. Always reads at
+/// least once more, however long the reads take.
+fn reread_focus(inj: &mut dyn Injector, wanted: impl Fn(&str) -> bool) -> Option<String> {
+    let start = Instant::now();
+    loop {
+        thread::sleep(FOCUS_REREAD);
+        let id = inj.focus_id().filter(|id| wanted(id));
+        if id.is_some() || start.elapsed() >= FOCUS_GRACE {
+            return id;
         }
-        Some(_) => Err(Reason::FocusChanged),
-        None if inj.kind().watches_focus() => inj.focus_id().map(Some).ok_or(Reason::FocusChanged),
-        None => Ok(None),
     }
 }
 
@@ -385,7 +428,7 @@ fn pieces(actions: &[Action], max_units: usize) -> Vec<Action> {
 }
 
 /// Types `actions`. With an `expected` window, reads the focus before every piece of text
-/// and every key, and stops at the first read that is not that window.
+/// and every key, and stops if that window does not have it (see [`focus_stays`]).
 fn type_watched(
     inj: &mut dyn Injector,
     actions: &[Action],
@@ -402,7 +445,7 @@ fn type_watched(
     let mut typed = false;
     for (i, piece) in pieces(actions, max_units).iter().enumerate() {
         let keystroke = !matches!(piece, Action::Delay(_));
-        if keystroke && inj.focus_id().as_deref() != Some(expected) {
+        if keystroke && !focus_stays(inj, expected) {
             return Err(Stop::Focus { typed });
         }
         let piece = std::slice::from_ref(piece);
@@ -431,7 +474,7 @@ fn run(
     };
     // A released scan goes only to the window the countdown showed. Nothing is written to
     // the ledger and nothing is injected if the user has moved on.
-    let expected = match focus_to_keep(inj, job.expect_focus.as_deref()) {
+    let expected = match focus_to_keep(inj, job.expect_focus.as_deref(), self_focused) {
         Ok(expected) => expected,
         Err(reason) => return (Outcome::Refused(reason), None),
     };
@@ -606,6 +649,59 @@ mod tests {
         let stop = type_watched(&mut inj, &actions, 0, Some("win-1")).unwrap_err();
         assert_eq!(stop.outcome(), Outcome::Refused(Reason::FocusChanged));
         assert_eq!(inj.with(|s| s.typed_text()), "");
+    }
+
+    #[test]
+    fn the_expected_window_at_the_first_read_adds_no_read_and_no_wait() {
+        let mut inj = RecordingInjector::new();
+        let actions = [text("abc"), key(Key::Enter)];
+        assert!(type_watched(&mut inj, &actions, 0, Some("win-1")).is_ok());
+        assert_eq!(inj.with(|s| s.focus_reads), 4, "one read per keystroke");
+    }
+
+    #[test]
+    fn a_focus_that_does_not_come_back_is_waited_for_and_then_given_up() {
+        let mut inj = RecordingInjector::new();
+        inj.with(|s| s.focus = None);
+        let start = Instant::now();
+        let stop = type_watched(&mut inj, &[text("abc")], 0, Some("win-1")).unwrap_err();
+        assert!(start.elapsed() >= FOCUS_GRACE);
+        assert_eq!(stop.outcome(), Outcome::Refused(Reason::FocusChanged));
+        assert!(inj.with(|s| s.focus_reads) > 2, "it kept looking");
+        assert_eq!(inj.with(|s| s.typed_text()), "");
+    }
+
+    /// Has no window at the first read and is this program's window after it.
+    #[derive(Default)]
+    struct TurnsIntoSelf(u32);
+
+    impl Injector for TurnsIntoSelf {
+        fn kind(&self) -> BackendKind {
+            BackendKind::Recording
+        }
+        fn prepare(&mut self) -> Result<(), Unavailable> {
+            Ok(())
+        }
+        fn ready(&mut self) -> Result<(), Unavailable> {
+            Ok(())
+        }
+        fn foreground_is_self(&mut self) -> bool {
+            self.0 > 1
+        }
+        fn focus_id(&mut self) -> Option<String> {
+            self.0 += 1;
+            (self.0 > 1).then(|| "beepbridge".into())
+        }
+        fn type_actions(&mut self, _: &[Action], _: u32) -> Result<(), InjectError> {
+            panic!("nothing may be typed")
+        }
+    }
+
+    #[test]
+    fn a_window_that_turns_up_late_is_checked_like_any_other() {
+        let self_focused = AtomicBool::new(false);
+        let kept = focus_to_keep(&mut TurnsIntoSelf::default(), None, &self_focused);
+        assert_eq!(kept, Err(Reason::SelfFocused));
     }
 
     #[test]

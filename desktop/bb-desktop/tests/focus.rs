@@ -8,6 +8,7 @@ mod common;
 use std::time::Duration;
 
 use bb_core::msg::{Reason, Status};
+use bb_inject::recording::FocusBlip;
 use common::*;
 
 /// 80 characters, as in the report that led here.
@@ -157,6 +158,76 @@ async fn an_unreadable_focus_when_a_direct_scan_starts_defers_it() {
         (Status::Deferred, Some(Reason::FocusChanged))
     );
     assert_eq!(pc.calls(), 0);
+    pc.stop().await;
+}
+
+/// Makes the next reads of the focus, once `keys` more have been typed, show `shows`. Three
+/// reads are well within the time a scan waits for its window.
+fn blip_after(pc: &Pc, keys: usize, shows: Window) {
+    pc.inj.with(|s| {
+        s.focus_blip = Some(FocusBlip {
+            after_keys: s.keys + keys,
+            reads: 3,
+            shows,
+        });
+    });
+}
+
+/// A direct scan and then a release block, each with a passing blip after `keys` of it: both
+/// are typed whole, once and in order.
+async fn a_blip_is_waited_out(keys: usize, shows: Window) {
+    let dir = tempfile::tempdir().unwrap();
+    let pc = Pc::start(dir.path()).await;
+    let mut phone = pc.paired_phone(1).await;
+
+    blip_after(&pc, keys, shows.clone());
+    phone.scan(1, LONG).await;
+    assert_eq!(phone.final_ack(1).await, (Status::Typed, None));
+    assert!(pc.inj.with(|s| s.focus_blip.is_none()), "the blip was read");
+    assert_eq!(pc.typed(), format!("{LONG}<Enter>"));
+
+    release(&mut phone, 2, "r-1", &[LONG, "B"]).await;
+    // The countdown reads the focus too: place the blip after a key still to be typed.
+    blip_after(&pc, keys.max(1), shows);
+    pc.advance(5_100);
+    assert_eq!(
+        answers(&mut phone, 2).await,
+        vec![(2, Status::Typed, None), (3, Status::Typed, None)]
+    );
+    assert!(pc.inj.with(|s| s.focus_blip.is_none()), "the blip was read");
+    assert_eq!(pc.typed(), format!("{LONG}<Enter>{LONG}<Enter>B<Enter>"));
+    assert_eq!(pc.calls(), 3, "each scan typed once");
+    pc.stop().await;
+}
+
+#[tokio::test]
+async fn an_empty_read_in_the_middle_of_a_scan_is_waited_out() {
+    a_blip_is_waited_out(30, None).await;
+}
+
+#[tokio::test]
+async fn an_empty_read_when_a_scan_starts_is_waited_out() {
+    a_blip_is_waited_out(0, None).await;
+}
+
+#[tokio::test]
+async fn another_window_that_gives_the_focus_back_is_waited_out() {
+    a_blip_is_waited_out(30, other()).await;
+}
+
+#[tokio::test]
+async fn an_empty_read_between_two_scans_of_a_release_is_waited_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let pc = Pc::start(dir.path()).await;
+    let mut phone = pc.paired_phone(1).await;
+    release(&mut phone, 1, "r-1", &["A", "B"]).await;
+    blip_after(&pc, 2, None);
+    pc.advance(5_100);
+    assert_eq!(
+        answers(&mut phone, 2).await,
+        vec![(1, Status::Typed, None), (2, Status::Typed, None)]
+    );
+    assert_eq!(pc.typed(), "A<Enter>B<Enter>");
     pc.stop().await;
 }
 
