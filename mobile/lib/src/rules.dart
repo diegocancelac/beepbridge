@@ -252,6 +252,10 @@ class DuplicateGuard {
   final _acceptedAt = <String, DateTime>{};
   final _batch = <String>{};
 
+  /// Codes whose scan was dropped: they count again only once they have left the frame.
+  final _held = <String>{};
+  String? _newInBatch;
+
   /// Codes already scanned in the current batch (after a restart).
   void primeBatch(Iterable<String> codes) {
     _batch
@@ -268,6 +272,10 @@ class DuplicateGuard {
     _lastSeen[code] = now;
     _lastSeen.removeWhere((_, t) => now.difference(t) > outOfFrame * 4);
     _acceptedAt.removeWhere((_, t) => now.difference(t) >= cooldown);
+    if (_held.contains(code)) {
+      if (seen != null && now.difference(seen) < outOfFrame) return false;
+      _held.remove(code);
+    }
     final ok = switch (mode) {
       DuplicateMode.afterLeavingFrame => seen == null || now.difference(seen) >= outOfFrame,
       DuplicateMode.neverInBatch => !_batch.contains(code),
@@ -275,9 +283,26 @@ class DuplicateGuard {
     };
     if (ok) {
       _acceptedAt[code] = now;
-      _batch.add(code);
+      _newInBatch = _batch.add(code) ? code : null;
     }
     return ok;
+  }
+
+  /// The scan of an accepted [code] was stored at [now], after time spent on its fields
+  /// during which the camera was not asked: the label may well still be in front of it.
+  void settle(String code, DateTime now) {
+    _lastSeen[code] = now;
+    _acceptedAt[code] = now;
+    _batch.add(code);
+  }
+
+  /// The scan of an accepted [code] was dropped: it was never taken, so it can be scanned
+  /// again, but not while it has not left the frame.
+  void dismiss(String code, DateTime now) {
+    _lastSeen[code] = now;
+    _acceptedAt.remove(code);
+    if (_newInBatch == code) _batch.remove(code);
+    _held.add(code);
   }
 
   /// Whether a refusal deserves a hint to the user. In `after-leaving-frame` the same label

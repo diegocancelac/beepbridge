@@ -100,6 +100,37 @@ void main() {
     });
   });
 
+  group('duplicate guard around the sheet', () {
+    DateTime at(int ms) => DateTime(2026).add(Duration(milliseconds: ms));
+
+    test('a label still in view after its sheet is not scanned again', () {
+      for (final mode in DuplicateMode.values) {
+        final g = DuplicateGuard(mode: mode);
+        expect(g.allow('A', at(0)), isTrue);
+        // The sheet takes a while; the camera is not asked meanwhile.
+        g.settle('A', at(20000));
+        expect(g.allow('A', at(20100)), isFalse, reason: mode.name);
+      }
+    });
+
+    test('a discarded scan can be taken again only once the label has left the frame', () {
+      for (final mode in DuplicateMode.values) {
+        final g = DuplicateGuard(mode: mode);
+        expect(g.allow('A', at(0)), isTrue);
+        g.dismiss('A', at(20000));
+        expect(g.allow('A', at(20100)), isFalse, reason: mode.name);
+        expect(g.allow('A', at(20200)), isFalse, reason: mode.name);
+        expect(g.allow('A', at(22000)), isTrue, reason: mode.name);
+      }
+    });
+
+    test('discarding does not forget a code stored earlier in the batch', () {
+      final g = DuplicateGuard(mode: DuplicateMode.neverInBatch)..primeBatch(['A']);
+      g.dismiss('A', at(0));
+      expect(g.allow('A', at(5000)), isFalse);
+    });
+  });
+
   group('scan book', () {
     late Directory dir;
     late Store store;

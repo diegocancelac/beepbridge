@@ -69,6 +69,12 @@ class _PendingScreenState extends State<PendingScreen> {
     if (book.sendBlockedReason == null) await book.release(seqs: [fresh.seq]);
   }
 
+  /// The line under a code, with the field values that will be typed with it.
+  Widget _details(ScanRecord s, List<String> parts) {
+    final values = fieldSummary(book.profileById(s.profile), s);
+    return Text([parts.join(' · '), if (values.isNotEmpty) values].join('\n'));
+  }
+
   @override
   Widget build(BuildContext context) {
     final l = L.of(context);
@@ -102,10 +108,10 @@ class _PendingScreenState extends State<PendingScreen> {
                           () => (on ?? false) ? _selected.add(s.seq) : _selected.remove(s.seq)),
                       secondary: Icon(stateIcon(s.state, online: true)),
                       title: Text(s.code, maxLines: 1, overflow: TextOverflow.ellipsis),
-                      subtitle: Text([
+                      subtitle: _details(s, [
                         ageText(l, s.capturedAt, now),
                         if (s.reason != null) reasonText(l, s.reason),
-                      ].join(' · ')),
+                      ]),
                     ),
                 ],
                 if (inFlight.isNotEmpty) ...[
@@ -115,10 +121,10 @@ class _PendingScreenState extends State<PendingScreen> {
                       key: ValueKey('pending-${s.seq}'),
                       leading: Icon(stateIcon(s.state, online: book.ready)),
                       title: Text(s.code, maxLines: 1, overflow: TextOverflow.ellipsis),
-                      subtitle: Text([
+                      subtitle: _details(s, [
                         stateText(l, s.state, online: book.ready),
                         ageText(l, s.capturedAt, now),
-                      ].join(' · ')),
+                      ]),
                     ),
                 ],
                 if (uncertain.isNotEmpty) ...[
@@ -128,10 +134,10 @@ class _PendingScreenState extends State<PendingScreen> {
                       key: ValueKey('pending-${s.seq}'),
                       leading: Icon(stateIcon(s.state, online: true)),
                       title: Text(s.code, maxLines: 1, overflow: TextOverflow.ellipsis),
-                      subtitle: Text([
+                      subtitle: _details(s, [
                         ageText(l, s.capturedAt, now),
                         if (s.reason != null) reasonText(l, s.reason),
-                      ].join(' · ')),
+                      ]),
                       trailing: Wrap(spacing: 4, children: [
                         TextButton(
                           key: ValueKey('resend-${s.seq}'),

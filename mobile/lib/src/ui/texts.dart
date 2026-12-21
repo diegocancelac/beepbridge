@@ -7,6 +7,17 @@ import '../../l10n/app_localizations.dart';
 import '../connection.dart';
 import '../model.dart';
 
+/// "Lot: A7 · Quantity: 3": the values saved with a scan, labelled as [profile] names them
+/// now, in its order. Empty values are left out.
+String fieldSummary(PhoneProfile? profile, ScanRecord s) {
+  final labels = {for (final f in profile?.fields ?? const <PhoneField>[]) f.id: f.label};
+  final ids = {...labels.keys.where(s.fields.containsKey), ...s.fields.keys};
+  return [
+    for (final id in ids)
+      if (s.fields[id] case final v? when v.isNotEmpty) '${labels[id] ?? id}: $v',
+  ].join(' · ');
+}
+
 String reasonText(L l, String? r) => switch (r) {
       null => '',
       'offline' => l.reasonOffline,

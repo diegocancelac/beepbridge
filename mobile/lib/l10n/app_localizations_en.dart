@@ -370,13 +370,13 @@ class LEn extends L {
   String get reasonProfileMissing => 'profile not found';
 
   @override
-  String get reasonMissingField => 'required field missing';
+  String get reasonMissingField => 'a field is missing or not valid';
 
   @override
   String get reasonCharset => 'characters not allowed';
 
   @override
-  String get reasonTooLong => 'code too long';
+  String get reasonTooLong => 'code or field too long';
 
   @override
   String get reasonBinary => 'binary or empty code';
@@ -405,7 +405,7 @@ class LEn extends L {
 
   @override
   String get profileNeedsFields =>
-      'Uses fields, which this app version cannot fill in yet';
+      'Uses a kind of field this app version cannot fill in';
 
   @override
   String profileGoneNotice(String name) {
@@ -571,5 +571,65 @@ class LEn extends L {
   @override
   String uncertainBanner(int count) {
     return '$count scans may or may not have been typed.';
+  }
+
+  @override
+  String batchFieldsTitle(int n) {
+    return 'Batch $n fields';
+  }
+
+  @override
+  String get scanFieldsTitle => 'Fields for this scan';
+
+  @override
+  String get confirm => 'Confirm';
+
+  @override
+  String fieldOptional(String label) {
+    return '$label (optional)';
+  }
+
+  @override
+  String get fieldRequired => 'Required';
+
+  @override
+  String get fieldNotNumber => 'Enter a number, such as 12 or 12.5';
+
+  @override
+  String get fieldNotChoice => 'Choose one of the options';
+
+  @override
+  String fieldTooLong(int n) {
+    return 'At most $n characters';
+  }
+
+  @override
+  String fieldLast(String value) {
+    return 'Last: $value';
+  }
+
+  @override
+  String fieldValue(String label, String value) {
+    return '$label: $value';
+  }
+
+  @override
+  String fieldNotSet(String label) {
+    return '$label: not set';
+  }
+
+  @override
+  String editField(String label) {
+    return 'Edit $label';
+  }
+
+  @override
+  String scanDiscarded(String code) {
+    return 'Scan discarded, nothing was sent: $code';
+  }
+
+  @override
+  String scanDiscardedProfile(String code) {
+    return 'The profile changed on the PC while its fields were being filled in. The scan of $code was discarded and nothing was sent. Scan it again.';
   }
 }
