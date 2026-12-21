@@ -301,7 +301,8 @@ void main() {
       await until(() => book.countingDown.isNotEmpty);
       expect(book.canCancelRelease, isTrue);
       expect(book.cancelRelease(run), isTrue);
-      await until(() => book.backlog.length == 2);
+      // The backlog is reloaded a moment before the release is closed: wait for both.
+      await until(() => book.backlog.length == 2 && book.countingDown.isEmpty);
       expect(book.backlog.every((s) => s.reason == 'release_cancelled'), isTrue);
       expect(book.countingDown, isEmpty);
       await Future<void>.delayed(const Duration(milliseconds: 500));
