@@ -4,6 +4,8 @@
 //! [`PhoneLink::push`] and writes whatever comes back. Framing, the handshakes, encryption and
 //! message validation all happen here, in `bb-core` (SPEC P2).
 
+use std::collections::HashMap;
+
 use bb_core::frame::{self, FrameDecoder};
 use bb_core::ident::{DeviceId, KEY_LEN, StaticKey};
 use bb_core::intro::{Intro, Mode};
@@ -455,8 +457,8 @@ impl PhoneLink {
         }))
     }
 
-    /// `scan` with the code only (profiles with fields come in phase 3). `release` is the ID
-    /// of the backlog release the scan is part of.
+    /// `scan`. `fields` maps field ID to value, as the user gave them; the PC filters them.
+    /// `release` is the ID of the backlog release the scan is part of.
     pub fn scan(
         &mut self,
         seq_: i64,
@@ -464,6 +466,7 @@ impl PhoneLink {
         fmt: String,
         at_ms: i64,
         profile: String,
+        fields: HashMap<String, String>,
         release: Option<String>,
     ) -> Result<Vec<u8>, LinkError> {
         self.send(PhoneMsg::Scan(Scan {
@@ -472,7 +475,7 @@ impl PhoneLink {
             fmt,
             at: bb_core::time::rfc3339_utc(at_ms),
             profile,
-            fields: Default::default(),
+            fields: fields.into_iter().collect(),
             release,
         }))
     }
@@ -761,6 +764,7 @@ mod tests {
                 "ean13".into(),
                 1_797_326_430_123,
                 "default".into(),
+                [].into(),
                 None,
             )
             .unwrap();
@@ -824,11 +828,15 @@ mod tests {
                 "qr".into(),
                 0,
                 "default".into(),
+                [("lot".to_owned(), "A7".to_owned())].into(),
                 Some("r-1".into()),
             )
             .unwrap();
         match pc.recv(&bytes) {
-            PhoneMsg::Scan(s) => assert_eq!(s.release.as_deref(), Some("r-1")),
+            PhoneMsg::Scan(s) => {
+                assert_eq!(s.release.as_deref(), Some("r-1"));
+                assert_eq!(s.fields.get("lot").map(String::as_str), Some("A7"));
+            }
             _ => panic!(),
         }
         let bytes = link.cancel_release("r-1".into()).unwrap();
@@ -858,12 +866,28 @@ mod tests {
         let (msg2, _) = pcs.accept().unwrap();
         link.push(&framed(&msg2).unwrap()).unwrap();
         let e = link
-            .scan(0, "x".into(), "qr".into(), 0, "default".into(), None)
+            .scan(
+                0,
+                "x".into(),
+                "qr".into(),
+                0,
+                "default".into(),
+                [].into(),
+                None,
+            )
             .err()
             .unwrap();
         assert_eq!(e.kind, LinkErrorKind::Invalid);
         let e = link
-            .scan(-1, "x".into(), "qr".into(), 0, "default".into(), None)
+            .scan(
+                -1,
+                "x".into(),
+                "qr".into(),
+                0,
+                "default".into(),
+                [].into(),
+                None,
+            )
             .err()
             .unwrap();
         assert_eq!(e.kind, LinkErrorKind::Invalid);

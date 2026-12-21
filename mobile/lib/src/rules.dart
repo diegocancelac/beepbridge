@@ -284,3 +284,27 @@ class DuplicateGuard {
   /// stays in view for seconds, so a hint would only be noise.
   bool get explainsRefusals => mode != DuplicateMode.afterLeavingFrame;
 }
+
+// Fields (SPEC §8) ----------------------------------------------------------------------
+
+/// Longest field value, in characters. The PC refuses a longer one.
+const maxFieldChars = 256;
+
+enum FieldError { required, number, choice, tooLong }
+
+final _unseen = RegExp(r'[\u0000-\u001f\u007f-\u009f\u2028\u2029]');
+final _number = RegExp(r'^-?[0-9]+([.,][0-9]+)?$');
+
+/// Why [value] cannot be given to [field], or `null` when it can. It only guides the form:
+/// the PC checks every value again before typing and is the one that decides.
+FieldError? fieldError(PhoneField field, String value) {
+  if (value.replaceAll(_unseen, '').trim().isEmpty) {
+    return field.required ? FieldError.required : null;
+  }
+  if (value.runes.length > maxFieldChars) return FieldError.tooLong;
+  return switch (field.type) {
+    FieldType.number => _number.hasMatch(value.trim()) ? null : FieldError.number,
+    FieldType.choice => field.options.contains(value) ? null : FieldError.choice,
+    FieldType.text => null,
+  };
+}
