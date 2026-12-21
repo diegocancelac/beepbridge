@@ -73,6 +73,10 @@ class ScanRecord {
 
   /// Field values by field ID, as they were when the scan was taken. Never changed after.
   final Map<String, String> fields;
+
+  /// The PC stopped part way through typing it because the window in focus changed: some of
+  /// it is in that window.
+  bool get partlyTyped => state == ScanState.uncertain && reason == 'focus_changed';
   ScanState state;
 
   /// Protocol reason (`paused`, `screen_locked`…) or a phone-side one (`offline`,

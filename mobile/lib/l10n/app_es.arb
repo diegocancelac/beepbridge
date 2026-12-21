@@ -150,7 +150,7 @@
   "backlogHelp": "No se teclea nada hasta que lo envíes. El PC hace una cuenta atrás antes y puedes cancelar.",
   "sectionInFlight": "Esperando al PC ({count})",
   "sectionUncertain": "Puede que se tecleara o no ({count})",
-  "uncertainHelp": "El PC no pudo saber si se tecleó. Mira la aplicación de destino: si el texto está, márcalo como tecleado; si no, reenvíalo como un escaneo nuevo.",
+  "uncertainHelp": "El PC no pudo saber si se tecleó. Mira la aplicación de destino: si el texto está, márcalo como tecleado; si no, reenvíalo como un escaneo nuevo. Si solo hay una parte, bórrala antes de reenviar.",
   "sendAll": "Enviar todo",
   "sendSelected": "Enviar {count} seleccionados",
   "resend": "Reenviar",
@@ -175,5 +175,9 @@
   "fieldNotSet": "{label}: sin rellenar",
   "editField": "Editar {label}",
   "scanDiscarded": "Escaneo descartado, no se ha enviado nada: {code}",
-  "scanDiscardedProfile": "El perfil cambió en el PC mientras se rellenaban sus campos. El escaneo de {code} se ha descartado y no se ha enviado nada. Escanéalo de nuevo."
+  "scanDiscardedProfile": "El perfil cambió en el PC mientras se rellenaban sus campos. El escaneo de {code} se ha descartado y no se ha enviado nada. Escanéalo de nuevo.",
+  "statePartlyTyped": "Tecleado solo en parte",
+  "partlyTypedNotice": "Solo se ha tecleado una parte del escaneo: cambió la ventana enfocada. Borra lo que quedó escrito antes de Reenviar.",
+  "partlyTypedWarning": "Borra lo que quedó escrito antes de pulsar Reenviar",
+  "partlyTypedBanner": "{count, plural, =1{1 escaneo se tecleó solo en parte.} other{{count} escaneos por comprobar; alguno se tecleó solo en parte.}}"
 }

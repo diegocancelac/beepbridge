@@ -525,7 +525,7 @@ class LEn extends L {
 
   @override
   String get uncertainHelp =>
-      'The PC could not tell whether these were typed. Look at the target app: if the text is there, mark it as typed; if not, resend it as a new scan.';
+      'The PC could not tell whether these were typed. Look at the target app: if the text is there, mark it as typed; if not, resend it as a new scan. If only part of it is there, delete that part before resending.';
 
   @override
   String get sendAll => 'Send all';
@@ -631,5 +631,27 @@ class LEn extends L {
   @override
   String scanDiscardedProfile(String code) {
     return 'The profile changed on the PC while its fields were being filled in. The scan of $code was discarded and nothing was sent. Scan it again.';
+  }
+
+  @override
+  String get statePartlyTyped => 'Typed only in part';
+
+  @override
+  String get partlyTypedNotice =>
+      'Only part of the scan was typed: the window in focus changed. Delete what was written before you Resend it.';
+
+  @override
+  String get partlyTypedWarning =>
+      'Delete what was written before pressing Resend';
+
+  @override
+  String partlyTypedBanner(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count scans to check, some typed only in part.',
+      one: '1 scan was typed only in part.',
+    );
+    return '$_temp0';
   }
 }

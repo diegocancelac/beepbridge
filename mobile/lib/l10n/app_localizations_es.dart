@@ -529,7 +529,7 @@ class LEs extends L {
 
   @override
   String get uncertainHelp =>
-      'El PC no pudo saber si se tecleó. Mira la aplicación de destino: si el texto está, márcalo como tecleado; si no, reenvíalo como un escaneo nuevo.';
+      'El PC no pudo saber si se tecleó. Mira la aplicación de destino: si el texto está, márcalo como tecleado; si no, reenvíalo como un escaneo nuevo. Si solo hay una parte, bórrala antes de reenviar.';
 
   @override
   String get sendAll => 'Enviar todo';
@@ -635,5 +635,27 @@ class LEs extends L {
   @override
   String scanDiscardedProfile(String code) {
     return 'El perfil cambió en el PC mientras se rellenaban sus campos. El escaneo de $code se ha descartado y no se ha enviado nada. Escanéalo de nuevo.';
+  }
+
+  @override
+  String get statePartlyTyped => 'Tecleado solo en parte';
+
+  @override
+  String get partlyTypedNotice =>
+      'Solo se ha tecleado una parte del escaneo: cambió la ventana enfocada. Borra lo que quedó escrito antes de Reenviar.';
+
+  @override
+  String get partlyTypedWarning =>
+      'Borra lo que quedó escrito antes de pulsar Reenviar';
+
+  @override
+  String partlyTypedBanner(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count escaneos por comprobar; alguno se tecleó solo en parte.',
+      one: '1 escaneo se tecleó solo en parte.',
+    );
+    return '$_temp0';
   }
 }

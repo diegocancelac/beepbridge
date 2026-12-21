@@ -197,9 +197,11 @@ class ScannerScreenState extends State<ScannerScreen> {
       case Outcome.failed:
         messenger.hideCurrentSnackBar();
         final s = e.scan;
-        final text = s?.state == ScanState.uncertain
-            ? l.uncertainNotice(reasonText(l, e.reason))
-            : l.failedNotice(reasonText(l, e.reason));
+        final text = s != null && s.partlyTyped
+            ? l.partlyTypedNotice
+            : s?.state == ScanState.uncertain
+                ? l.uncertainNotice(reasonText(l, e.reason))
+                : l.failedNotice(reasonText(l, e.reason));
         messenger.showSnackBar(SnackBar(
           backgroundColor: Attention.failedBg(context),
           content: Row(children: [
@@ -685,7 +687,9 @@ class ScannerScreenState extends State<ScannerScreen> {
     if (book.uncertain.isNotEmpty) {
       out.add(AttentionBanner(
         icon: Icons.help,
-        text: l.uncertainBanner(book.uncertain.length),
+        text: book.uncertain.any((s) => s.partlyTyped)
+            ? l.partlyTypedBanner(book.uncertain.length)
+            : l.uncertainBanner(book.uncertain.length),
         actions: [BannerButton(label: l.review, onPressed: () => _review(book))],
       ));
     }
@@ -746,10 +750,10 @@ class ScanList extends StatelessWidget {
         final reason = s.reason == null ? '' : ' · ${reasonText(l, s.reason)}';
         return ListTile(
           key: ValueKey('scan-${s.seq}'),
-          leading: Icon(stateIcon(s.state, online: online), semanticLabel: stateText(l, s.state, online: online)),
+          leading: Icon(stateIcon(s.state, online: online), semanticLabel: scanStateText(l, s, online: online)),
           title: Text(s.code, maxLines: 1, overflow: TextOverflow.ellipsis),
           subtitle: Text(
-              '${stateText(l, s.state, online: online)}$reason · ${time.formatTimeOfDay(TimeOfDay.fromDateTime(s.capturedAt))}'),
+              '${scanStateText(l, s, online: online)}$reason · ${time.formatTimeOfDay(TimeOfDay.fromDateTime(s.capturedAt))}'),
           onTap: () => _details(context, s),
         );
       },
@@ -767,8 +771,16 @@ class ScanList extends StatelessWidget {
           if (fieldSummary(book.profileById(s.profile), s) case final values when values.isNotEmpty)
             Text(values),
           const SizedBox(height: 8),
-          Text('#${s.seq} · ${stateText(l, s.state, online: online)}'
+          Text('#${s.seq} · ${scanStateText(l, s, online: online)}'
               '${s.reason == null ? '' : ' · ${reasonText(l, s.reason)}'}'),
+          if (s.partlyTyped) ...[
+            const SizedBox(height: 8),
+            Row(children: [
+              const Icon(Icons.warning_amber),
+              const SizedBox(width: 12),
+              Expanded(child: Text(l.partlyTypedWarning)),
+            ]),
+          ],
           const SizedBox(height: 16),
           if (s.state.canDiscard)
             FilledButton.icon(

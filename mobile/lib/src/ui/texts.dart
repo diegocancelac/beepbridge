@@ -59,6 +59,10 @@ String stateText(L l, ScanState s, {required bool online}) => switch (s) {
       ScanState.discarded => l.stateDiscarded,
     };
 
+/// [stateText] of a scan, saying so when only part of it was typed.
+String scanStateText(L l, ScanRecord s, {required bool online}) =>
+    s.partlyTyped ? l.statePartlyTyped : stateText(l, s.state, online: online);
+
 IconData stateIcon(ScanState s, {required bool online}) => switch (s) {
       ScanState.unsent => Icons.schedule,
       ScanState.sent => online ? Icons.upload : Icons.sync_problem,

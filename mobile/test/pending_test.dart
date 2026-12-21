@@ -186,6 +186,23 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  for (final (language, state, warning) in [
+    ('en', 'Typed only in part', 'Delete what was written before pressing Resend'),
+    ('es', 'Tecleado solo en parte', 'Borra lo que quedó escrito antes de pulsar Reenviar'),
+  ]) {
+    testWidgets('a scan typed only in part says so and what to do before Resend ($language)',
+        (tester) async {
+      await tester.runAsync(() async {
+        final s = (await store.scan(pc().id, 3))!..reason = 'focus_changed';
+        await store.updateScan(s);
+        await book.load();
+      });
+      await tester.pumpWidget(host(PendingScreen(book: book), locale: Locale(language)));
+      await tester.pump();
+      expect(find.textContaining('$state. $warning'), findsOneWidget);
+    });
+  }
+
   testWidgets('it reads in Spanish too', (tester) async {
     await tester.pumpWidget(host(PendingScreen(book: book), locale: const Locale('es')));
     await tester.pump();

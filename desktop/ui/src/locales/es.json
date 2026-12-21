@@ -27,6 +27,7 @@
   "status.recent": "Últimos escaneos",
   "status.no_recent": "Todavía no se ha tecleado nada.",
   "status.uncertain": "Escaneos inciertos",
+  "status.partial_help": "Tecleado solo en parte: la ventana enfocada cambió mientras se tecleaba. Borra lo que quedó escrito antes de elegir Reenviar en el móvil.",
   "status.uncertain_help": "BeepBridge no puede saber si se teclearon. Revisa la aplicación de destino y reenvíalos desde el móvil si hace falta.",
   "status.reveal": "Mostrar código",
   "status.hide": "Ocultar código",
@@ -125,6 +126,7 @@
   "scan.rejected": "Rechazado",
   "scan.failed": "Falló",
   "scan.uncertain": "Incierto",
+  "scan.partial": "Tecleado solo en parte",
   "scan.cancelled": "Cancelado",
 
   "about.version": "Versión {version}",

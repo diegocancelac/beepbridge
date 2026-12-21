@@ -136,7 +136,10 @@ class _PendingScreenState extends State<PendingScreen> {
                       title: Text(s.code, maxLines: 1, overflow: TextOverflow.ellipsis),
                       subtitle: _details(s, [
                         ageText(l, s.capturedAt, now),
-                        if (s.reason != null) reasonText(l, s.reason),
+                        if (s.partlyTyped)
+                          '${l.statePartlyTyped}. ${l.partlyTypedWarning}'
+                        else if (s.reason != null)
+                          reasonText(l, s.reason),
                       ]),
                       trailing: Wrap(spacing: 4, children: [
                         TextButton(

@@ -257,7 +257,7 @@
   "@sectionInFlight": {"placeholders": {"count": {"type": "int"}}},
   "sectionUncertain": "May or may not be typed ({count})",
   "@sectionUncertain": {"placeholders": {"count": {"type": "int"}}},
-  "uncertainHelp": "The PC could not tell whether these were typed. Look at the target app: if the text is there, mark it as typed; if not, resend it as a new scan.",
+  "uncertainHelp": "The PC could not tell whether these were typed. Look at the target app: if the text is there, mark it as typed; if not, resend it as a new scan. If only part of it is there, delete that part before resending.",
   "sendAll": "Send all",
   "sendSelected": "Send {count} selected",
   "@sendSelected": {"placeholders": {"count": {"type": "int"}}},
@@ -297,5 +297,10 @@
   "scanDiscarded": "Scan discarded, nothing was sent: {code}",
   "@scanDiscarded": {"placeholders": {"code": {"type": "String"}}},
   "scanDiscardedProfile": "The profile changed on the PC while its fields were being filled in. The scan of {code} was discarded and nothing was sent. Scan it again.",
-  "@scanDiscardedProfile": {"placeholders": {"code": {"type": "String"}}}
+  "@scanDiscardedProfile": {"placeholders": {"code": {"type": "String"}}},
+  "statePartlyTyped": "Typed only in part",
+  "partlyTypedNotice": "Only part of the scan was typed: the window in focus changed. Delete what was written before you Resend it.",
+  "partlyTypedWarning": "Delete what was written before pressing Resend",
+  "partlyTypedBanner": "{count, plural, =1{1 scan was typed only in part.} other{{count} scans to check, some typed only in part.}}",
+  "@partlyTypedBanner": {"placeholders": {"count": {"type": "int"}}}
 }

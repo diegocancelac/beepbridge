@@ -27,6 +27,7 @@
   "status.recent": "Recent scans",
   "status.no_recent": "Nothing typed yet.",
   "status.uncertain": "Uncertain scans",
+  "status.partial_help": "Typed only in part: the window in focus changed while typing. Delete what was written there before choosing Resend on the phone.",
   "status.uncertain_help": "BeepBridge cannot tell whether these were typed. Check the target application; resend from the phone if needed.",
   "status.reveal": "Show code",
   "status.hide": "Hide code",
@@ -125,6 +126,7 @@
   "scan.rejected": "Rejected",
   "scan.failed": "Failed",
   "scan.uncertain": "Uncertain",
+  "scan.partial": "Typed only in part",
   "scan.cancelled": "Cancelled",
 
   "about.version": "Version {version}",

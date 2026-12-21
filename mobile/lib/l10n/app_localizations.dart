@@ -997,7 +997,7 @@ abstract class L {
   /// No description provided for @uncertainHelp.
   ///
   /// In en, this message translates to:
-  /// **'The PC could not tell whether these were typed. Look at the target app: if the text is there, mark it as typed; if not, resend it as a new scan.'**
+  /// **'The PC could not tell whether these were typed. Look at the target app: if the text is there, mark it as typed; if not, resend it as a new scan. If only part of it is there, delete that part before resending.'**
   String get uncertainHelp;
 
   /// No description provided for @sendAll.
@@ -1149,6 +1149,30 @@ abstract class L {
   /// In en, this message translates to:
   /// **'The profile changed on the PC while its fields were being filled in. The scan of {code} was discarded and nothing was sent. Scan it again.'**
   String scanDiscardedProfile(String code);
+
+  /// No description provided for @statePartlyTyped.
+  ///
+  /// In en, this message translates to:
+  /// **'Typed only in part'**
+  String get statePartlyTyped;
+
+  /// No description provided for @partlyTypedNotice.
+  ///
+  /// In en, this message translates to:
+  /// **'Only part of the scan was typed: the window in focus changed. Delete what was written before you Resend it.'**
+  String get partlyTypedNotice;
+
+  /// No description provided for @partlyTypedWarning.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete what was written before pressing Resend'**
+  String get partlyTypedWarning;
+
+  /// No description provided for @partlyTypedBanner.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 scan was typed only in part.} other{{count} scans to check, some typed only in part.}}'**
+  String partlyTypedBanner(int count);
 }
 
 class _LDelegate extends LocalizationsDelegate<L> {
