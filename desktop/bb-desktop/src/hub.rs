@@ -1325,6 +1325,24 @@ impl Hub {
         }
     }
 
+    /// Hands back the live scans waiting to be typed, after one of them or a release block
+    /// was stopped by the focus: they were meant for the window the user has left. Releases
+    /// keep their own expected window.
+    fn defer_live_queue(&mut self) {
+        let mut back = Vec::new();
+        self.queue.retain(|q| {
+            let live = q.release.is_none();
+            if live {
+                back.push((q.device, q.seq));
+            }
+            !live
+        });
+        for (device, seq) in back {
+            let reason = Some(Reason::FocusChanged);
+            self.finish_without_typing(&device, seq, Status::Deferred, reason);
+        }
+    }
+
     /// A focus read arrived: launch the releases whose countdown is over (into the window that
     /// has focus now) and tell the phones where the rest would be typed (SPEC §6.6).
     fn on_focus(&mut self, mut read: FocusRead) {
@@ -1518,7 +1536,7 @@ impl Hub {
             TypistEvent::TestDone(outcome) => {
                 let (state, reason) = match outcome {
                     Outcome::Typed => ("typed", None),
-                    Outcome::Failed | Outcome::Uncertain => ("failed", None),
+                    Outcome::Failed | Outcome::Uncertain | Outcome::Interrupted => ("failed", None),
                     Outcome::Refused(r) => ("refused", Some(r)),
                 };
                 self.profile_test = Some(ProfileTestView {
@@ -1546,7 +1564,7 @@ impl Hub {
                             ),
                             None => (reason, None),
                         };
-                        // Nothing was injected and `typing` was never written.
+                        // Nothing was injected.
                         self.finish_without_typing(&device, seq, Status::Deferred, Some(reason));
                         match (reason, release) {
                             // The user moved to another window: the rest of this release goes
@@ -1554,6 +1572,7 @@ impl Hub {
                             (Reason::FocusChanged, Some(id)) => {
                                 self.cancel_release_rest(&device, &id, Reason::FocusChanged);
                             }
+                            (Reason::FocusChanged, None) => self.defer_live_queue(),
                             // The hub already handed back the matching queued scans.
                             (Reason::Paused | Reason::ReleaseCancelled, _) => {}
                             _ => self.defer_queue(reason),
@@ -1562,8 +1581,15 @@ impl Hub {
                     _ => {
                         let (status, reason) = outcome.status();
                         self.ack(&device, seq, status, reason);
-                        let code = inflight.map(|job| job.scan.code);
+                        let (code, release) = inflight
+                            .map_or((None, None), |job| (Some(job.scan.code), job.scan.release));
                         self.push_recent(&device, seq, status, reason, code);
+                        if outcome == Outcome::Interrupted {
+                            if let Some(id) = release {
+                                self.cancel_release_rest(&device, &id, Reason::FocusChanged);
+                            }
+                            self.defer_live_queue();
+                        }
                     }
                 }
                 self.pump();

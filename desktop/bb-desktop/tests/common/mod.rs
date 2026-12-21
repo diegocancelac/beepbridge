@@ -119,6 +119,42 @@ impl Pc {
     }
 }
 
+/// Sends `codes` as one release and waits for the countdown, which proves they were accepted.
+pub async fn release(
+    phone: &mut Phone,
+    first_seq: u64,
+    id: &str,
+    codes: &[&str],
+) -> Option<String> {
+    for (i, c) in codes.iter().enumerate() {
+        phone.scan_in(first_seq + i as u64, c, id).await;
+    }
+    let (seconds, target, acks) = phone.countdown().await;
+    assert_eq!(seconds, 5, "the default countdown is 5 s");
+    assert!(acks.iter().all(|a| a.status == Status::Received));
+    // The countdown can arrive before the `received` of the last scans: read them all, so no
+    // later step sees one of them out of turn.
+    let mut received = acks.len();
+    while received < codes.len() {
+        let a = phone.ack().await;
+        assert_eq!(a.status, Status::Received);
+        received += 1;
+    }
+    target
+}
+
+/// Reads until `n` scans have a final or deferred answer; returns `(seq, status, reason)`.
+pub async fn answers(phone: &mut Phone, n: usize) -> Vec<(u64, Status, Option<Reason>)> {
+    let mut out = Vec::new();
+    while out.len() < n {
+        let a = phone.ack().await;
+        if a.status.is_final() || a.status == Status::Deferred {
+            out.push((a.seq, a.status, a.reason));
+        }
+    }
+    out
+}
+
 pub struct Phone {
     pub io: FramedStream,
     pub t: Transport,
