@@ -166,6 +166,10 @@ pub enum LinuxBackend {
     Uinput,
 }
 
+/// Default delay between characters in Settings. Without it the Windows 11 Notepad loses or
+/// corrupts characters (SPEC §7).
+const DEFAULT_CHAR_DELAY_MS: u32 = if cfg!(windows) { 15 } else { 0 };
+
 /// `settings.json`. Unknown fields are ignored and missing ones take defaults, so files
 /// written by newer or older versions still load.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -202,7 +206,7 @@ impl Default for Settings {
             port: bb_core::pair_uri::DEFAULT_PORT,
             mdns: true,
             allow_public: false,
-            char_delay_ms: 0,
+            char_delay_ms: DEFAULT_CHAR_DELAY_MS,
             scan_delay_ms: 0,
             backlog_countdown_s: 5,
             scan_log_enabled: true,
@@ -350,6 +354,28 @@ mod tests {
         assert!(s.scan_log_enabled);
         write_json(&p, &s).unwrap();
         assert_eq!(read_json::<Settings>(&p).unwrap(), s);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_default_character_delay_is_15_ms_on_windows() {
+        assert_eq!(Settings::default().char_delay_ms, 15);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn there_is_no_default_character_delay_outside_windows() {
+        assert_eq!(Settings::default().char_delay_ms, 0);
+    }
+
+    #[test]
+    fn a_saved_character_delay_is_kept_and_a_missing_one_takes_the_default() {
+        let mut missing: Settings = serde_json::from_str("{}").unwrap();
+        missing.clamp();
+        assert_eq!(missing.char_delay_ms, Settings::default().char_delay_ms);
+        let mut saved: Settings = serde_json::from_str(r#"{"char_delay_ms":0}"#).unwrap();
+        saved.clamp();
+        assert_eq!(saved.char_delay_ms, 0);
     }
 
     #[test]
