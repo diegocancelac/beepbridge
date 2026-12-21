@@ -17,6 +17,26 @@ pub(crate) const FLAGS_ANY_MODIFIER: u64 =
 /// Most UTF-16 units one keyboard event carries reliably.
 pub const MAX_UNITS: usize = 20;
 
+/// `AXError` values (`AXError.h`) that say there is nothing to return, rather than that the
+/// query failed.
+pub(crate) const AX_ATTRIBUTE_UNSUPPORTED: i32 = -25205;
+pub(crate) const AX_NOT_IMPLEMENTED: i32 = -25208;
+pub(crate) const AX_NO_VALUE: i32 = -25212;
+
+/// The identity of what has focus: the process, and the hash of its focused window as the
+/// query for it answered (`Err` holds the `AXError`). An application with no window to report
+/// has an identity of its own, so it can be typed into. A query that failed (no answer in
+/// time, above all) gives `None`: unknown, which is not the same as another window.
+pub(crate) fn focus_identity(pid: i32, window: Result<usize, i32>) -> Option<String> {
+    match window {
+        Ok(hash) => Some(format!("{pid}:{hash:x}")),
+        Err(AX_NO_VALUE | AX_ATTRIBUTE_UNSUPPORTED | AX_NOT_IMPLEMENTED) => {
+            Some(format!("{pid}:-"))
+        }
+        Err(_) => None,
+    }
+}
+
 /// Virtual key code (`kVK_*`) of a profile key, or `None` if a Mac keyboard has no such key.
 pub(crate) fn virtual_key(k: Key) -> Option<u16> {
     Some(match k {
@@ -135,6 +155,19 @@ fn single_chars(units: &[u16]) -> Vec<Vec<u16>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_app_without_a_window_is_told_from_a_query_that_failed() {
+        assert_eq!(focus_identity(7, Ok(0xab)).as_deref(), Some("7:ab"));
+        for nothing in [-25212, -25205, -25208] {
+            assert_eq!(focus_identity(7, Err(nothing)).as_deref(), Some("7:-"));
+        }
+        // Cannot complete (the app did not answer), invalid element, API disabled, failure.
+        for failed in [-25204, -25202, -25211, -25200] {
+            assert_eq!(focus_identity(7, Err(failed)), None);
+        }
+        assert_ne!(focus_identity(7, Ok(0)), focus_identity(7, Err(-25212)));
+    }
 
     #[test]
     fn chunks_are_at_most_20_units_and_never_split_a_character() {

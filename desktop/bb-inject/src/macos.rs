@@ -21,7 +21,7 @@ use core_foundation::string::CFString;
 use core_graphics::event::{CGEvent, CGEventFlags, CGEventTapLocation};
 use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
 
-use crate::mackeys::{FLAGS_ANY_MODIFIER, Step, plan};
+use crate::mackeys::{AX_NO_VALUE, FLAGS_ANY_MODIFIER, Step, focus_identity, plan};
 use crate::{Action, BackendKind, InjectError, Injector, Unavailable};
 
 type CFTypeRef = *const c_void;
@@ -77,24 +77,28 @@ fn trusted_asking() -> bool {
     unsafe { AXIsProcessTrustedWithOptions(options.as_concrete_TypeRef() as CFTypeRef) != 0 }
 }
 
-/// An Accessibility attribute of `element`, owned, or `None` (no such attribute, no value, or
-/// the application did not answer in time).
-fn attribute(element: CFTypeRef, name: &'static str) -> Option<CFType> {
+/// An Accessibility attribute of `element`, owned, or the `AXError` (no such attribute, no
+/// value, or the application did not answer in time).
+fn attribute(element: CFTypeRef, name: &'static str) -> Result<CFType, i32> {
     let name = CFString::from_static_string(name);
     let mut out: CFTypeRef = std::ptr::null();
     // SAFETY: `element` is a live AX element, `name` a valid CFString and `out` a valid slot.
     let err = unsafe {
         AXUIElementCopyAttributeValue(element, name.as_concrete_TypeRef() as CFTypeRef, &mut out)
     };
-    if err != 0 || out.is_null() {
-        return None;
+    if err != 0 {
+        return Err(err);
+    }
+    if out.is_null() {
+        return Err(AX_NO_VALUE);
     }
     // SAFETY: the Copy function returned a +1 reference.
-    Some(unsafe { CFType::wrap_under_create_rule(out) })
+    Ok(unsafe { CFType::wrap_under_create_rule(out) })
 }
 
 fn text_attribute(element: CFTypeRef, name: &'static str) -> Option<String> {
-    attribute(element, name)?
+    attribute(element, name)
+        .ok()?
         .downcast_into::<CFString>()
         .map(|s| s.to_string())
         .filter(|s| !s.trim().is_empty())
@@ -103,8 +107,9 @@ fn text_attribute(element: CFTypeRef, name: &'static str) -> Option<String> {
 /// The focused window as the Accessibility API reports it.
 struct Focus {
     pid: i32,
-    /// Hash of the window element: equal for the same window, whatever its title does.
-    window: usize,
+    /// Hash of the window element (equal for the same window, whatever its title does), or
+    /// the `AXError` of the query for it.
+    window: Result<usize, i32>,
     /// The window's title, or the application's name when the window has none.
     title: Option<String>,
 }
@@ -118,20 +123,24 @@ fn focus(with_title: bool) -> Option<Focus> {
     // An application that does not answer must not stall typing for long.
     // SAFETY: `system` is a live AX element.
     unsafe { AXUIElementSetMessagingTimeout(system.as_CFTypeRef(), 0.5) };
-    let app = attribute(system.as_CFTypeRef(), "AXFocusedApplication")?;
+    let app = attribute(system.as_CFTypeRef(), "AXFocusedApplication").ok()?;
     let mut pid: i32 = 0;
     // SAFETY: `app` is a live AX element and `pid` a valid slot.
-    unsafe { AXUIElementGetPid(app.as_CFTypeRef(), &mut pid) };
+    if unsafe { AXUIElementGetPid(app.as_CFTypeRef(), &mut pid) } != 0 {
+        return None;
+    }
     let window = attribute(app.as_CFTypeRef(), "AXFocusedWindow");
     // SAFETY: `w` is a live CF object.
     let hash = window
         .as_ref()
-        .map_or(0, |w| unsafe { CFHash(w.as_CFTypeRef()) });
+        .map(|w| unsafe { CFHash(w.as_CFTypeRef()) })
+        .map_err(|&e| e);
     // The identity is read before every character of a scan: skip the title queries there.
     let mut title = with_title
         .then(|| {
             window
                 .as_ref()
+                .ok()
                 .and_then(|w| text_attribute(w.as_CFTypeRef(), "AXTitle"))
                 .or_else(|| text_attribute(app.as_CFTypeRef(), "AXTitle"))
         })
@@ -228,7 +237,7 @@ impl Injector for MacInjector {
     }
 
     fn focus_id(&mut self) -> Option<String> {
-        focus(false).map(|f| format!("{}:{:x}", f.pid, f.window))
+        focus(false).and_then(|f| focus_identity(f.pid, f.window))
     }
 
     fn check_actions(&mut self, actions: &[Action]) -> Result<(), InjectError> {
