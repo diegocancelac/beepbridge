@@ -533,11 +533,21 @@ on; `70-` does. BeepBridge never recommends adding the user to the `input` group
 group can also read every key typed on the computer, which is exactly what a keyboard
 injector must not hand out.
 
-Common settings: delay between characters (default 0 ms, up to 50 ms for remote
-desktops and slow web apps), delay between scans (default 0 ms).
+Common settings: delay between characters (up to 50 ms, for remote desktops, slow web
+apps and editors that lose input; default 15 ms on Windows, 0 ms on macOS and Linux),
+delay between scans (default 0 ms). The delay applied between characters is the larger of
+this setting and the profile's, which defaults to 0 ms on every platform.
 
-"Typed" means the OS accepted all injected events. BeepBridge cannot know whether the
-target application processed them; this limit is stated in the docs.
+The Windows default is not 0 because the new Notepad of Windows 11 loses or corrupts
+characters typed without a pause (measured by hand: 5 ms fails; 10, 15 and 30 ms work).
+15 ms leaves a margin over 10 ms and takes about 0.2 s for a 13-digit code. It applies
+only while `settings.json` holds no value: a saved value is kept as it is, and the user
+can lower it.
+
+"Typed" means **keys delivered to the system** (the OS accepted all injected events), not
+**text confirmed on screen**. BeepBridge cannot know whether the target application
+processed them: an application can lose or corrupt characters of a scan reported as
+`typed`. This limit is stated in the docs.
 
 Lock detection on Linux uses the logind `LockedHint` property of the session.
 
