@@ -216,6 +216,23 @@ ad-hoc signature, Info.plist keys); this is what only a person can check.
    system language; the menu bar icon and the tray menu work, including *Cancel scheduled
    typing* during a countdown.
 
+## B8 — Character delay on Windows
+
+Needs the `.exe` artifact on Windows 11 and the Android app.
+
+The default delay between characters is 15 ms on Windows (0 ms on macOS and Linux),
+because the new Notepad loses or corrupts characters typed without a pause (measured by
+hand: 5 ms fails; 10, 15 and 30 ms work). "Typed" on the phone means **keys delivered to
+the system**, not **text confirmed on screen**: check what the editor shows.
+
+1. A saved value is never changed, so first quit BeepBridge and delete
+   `%APPDATA%\BeepBridge\settings.json` (other settings return to their defaults; paired
+   phones and profiles are kept). Start it: Settings shows 15 as the delay between
+   characters.
+2. Open the new Notepad. Scan a long code with letters, digits and symbols ten times, then
+   ten different labels in burst mode: every line matches its label exactly.
+3. Set the delay to 0, save and restart BeepBridge: it still shows 0.
+
 ## Pending
 
 - **iOS**: not tested in phase 2. Scanner behaviour (aim window corner coordinates) and the
