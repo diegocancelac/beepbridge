@@ -91,8 +91,9 @@ The Windows build can use the same tool from another machine pointed at its addr
    Notepad.
 2. Start a long release (`release` with 15–20 codes, with "delay between characters"
    raised in Settings so it takes a while) and click another window while it types: it
-   stops, the rest are handed back as `Deferred Some(FocusChanged)`, and nothing is typed
-   in the new window.
+   stops at once, the code being typed is `Uncertain Some(FocusChanged)` (or deferred, if
+   none of it had gone out), the rest are handed back as `Deferred Some(FocusChanged)`,
+   and nothing is typed in the new window (B9 step 1 looks at a single code).
 3. Win+L during the countdown: nothing is typed, deferred (screen locked).
 4. Cancel from the tray menu and from the banner.
 5. Check that the toast appears and that its text names the window; the buttons are not
@@ -232,6 +233,29 @@ the system**, not **text confirmed on screen**: check what the editor shows.
 2. Open the new Notepad. Scan a long code with letters, digits and symbols ten times, then
    ten different labels in burst mode: every line matches its label exactly.
 3. Set the delay to 0, save and restart BeepBridge: it still shows 0.
+
+## B9 — Window change while a code is typed
+
+Needs the `.exe` artifact on Windows and the Android app (also valid on macOS and X11; not
+on Wayland, which reports no focus). In Settings raise "delay between characters" to 50 ms
+and save: an 80-character code then takes 4 s. Make a QR with 80 characters.
+
+1. Notepad and a terminal side by side. With Notepad focused, scan the QR and click the
+   terminal half way through. Typing stops: Notepad has the first part of the code, the
+   terminal has **nothing** (one character at most) and **no Enter**, so nothing runs. The
+   phone shows the scan under *May or may not be typed* ("the window in focus changed") and
+   the PC's *Status* page lists it as uncertain.
+2. In burst mode, scan the long code and two more right after it, then click the terminal
+   while the long one types: neither of the two reaches the terminal; they wait on the phone
+   as not sent.
+3. Release the long code from the backlog (B4 steps) and click the terminal while it types:
+   the same as step 1.
+4. A profile with text in *before*: click the terminal during the *before* text. Neither the
+   code nor the Enter is typed.
+5. Scan the long code and do not touch anything: it is typed whole with its Enter, and the
+   delay between characters feels as before. Set the delay back to its default.
+6. With profiles that press Tab or Enter and then type a field, check in the target program
+   that they still work. If those keys open another window, the scan now stops there.
 
 ## Pending
 

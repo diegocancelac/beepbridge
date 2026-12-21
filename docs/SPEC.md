@@ -201,7 +201,7 @@ a scan" as a high privilege.
 | Offline brute force of a captured pairing exchange | Impossible with a PAKE: the transcript does not let an attacker test code guesses. |
 | Paired phone is lost, stolen or compromised | Revoke it on the PC (device list). It can only send text through PC-defined profiles; no arbitrary keys (§5.6). Per-profile character allowlist limits damage further. |
 | Malicious QR/barcode content (control characters, huge payloads) | Control characters stripped or replaced by default, max length per profile, binary payloads rejected. |
-| Typing into the wrong place | Refuse when the screen is locked, BeepBridge is focused, secure input is on, or modifiers are held (P6). Backlog needs explicit release plus countdown (§6.6). |
+| Typing into the wrong place | Refuse when the screen is locked, BeepBridge is focused, secure input is on, or modifiers are held (P6). Where the OS exposes focus, typing stops as soon as the focused window changes (§7.1). Backlog needs explicit release plus countdown (§6.6). |
 | Exposure on a public network | Accept only private, link-local and loopback source addresses by default (P11). |
 | Local malware on the PC | Out of scope: it can already inject keystrokes itself. The PC identity key is a file readable only by the user. |
 | Protocol downgrade | Protocol version is negotiated inside the encrypted channel; the Noise prologue binds the protocol name and version. |
@@ -350,8 +350,9 @@ Reasons: `paused`, `injection_unavailable`, `permission_missing`, `screen_locked
 past the 2 s wait), `profile_missing`, `missing_field`,
 `charset`, `too_long`, `binary`, `queue_full`, `crashed` and `purged` (both only with
 `uncertain`). Protocol 1.1 adds `focus_changed` (the focused window changed or could not
-be verified where focus is watched) and `release_cancelled`, both with
-`deferred`. A peer that does not know a reason reads it as `other`.
+be verified where focus is watched) and `release_cancelled`, both with `deferred`.
+`focus_changed` also comes with `uncertain`: typing stopped part way through the scan
+(§7.1). A peer that does not know a reason reads it as `other`.
 
 ### 6.3 Protocol versioning
 
@@ -388,6 +389,8 @@ apps tell the user which one to update.
   rule (§6.6).
 - `cancel` succeeds only for items not yet `typing`; otherwise the PC answers with the
   real status.
+- An entry goes from `typing` back to `deferred` in one case only: the running PC knows
+  that no key was sent (§7.1). On start, `typing` is never turned into `deferred`.
 - A `deferred` ledger entry was never typed and is no longer queued; the PC accepts the
   same `seq` again (it is queued anew), which is how a backlog release resends it.
 - **Discarding on the phone.** Only scans the PC cannot have typed may be discarded:
@@ -472,11 +475,13 @@ it can type now, which bounds how stale anything it types can be.
    window element, not the title, which changes as the user types). If the PC cannot read
    the identity when the countdown ends, it retries briefly and hands back the whole
    block as `deferred` / `focus_changed` if it still cannot read it. The identity read at
-   the end of the countdown is attached to every scan of the block, and **before each scan** the
-   PC checks it still has focus. If it does not (the user, or the application, moved to
-   another window), nothing of that scan is typed, it and the rest of that release are
-   handed back as `deferred` / `focus_changed`, and the phone shows them as backlog again.
-   Scans of other phones are checked on their own.
+   the end of the countdown is attached to every scan of the block, and the PC checks it
+   still has focus before each scan **and while typing it** (§7.1). If it does not (the
+   user, or the application, moved to another window), typing stops and the rest of that
+   release is handed back as `deferred` / `focus_changed`; the phone shows it as backlog
+   again. The scan that was stopped goes back the same way if nothing of it was typed, and
+   is `uncertain` / `focus_changed` otherwise. Releases of other phones are checked on
+   their own.
 7. If the PC becomes `paused` or `unavailable`, or at the end of a countdown is locked,
    has BeepBridge focused, secure input on or a modifier held, any queued scans are handed
    back as `deferred` with the reason. When the PC is armed again, rule 2 or 3 applies by
@@ -507,7 +512,8 @@ countdown without a focus watch.
 
 A scan is rendered into a list of actions (`text`, `key` with modifiers, `delay`) and
 handed to one backend. Before each scan, the PC checks the safety conditions of P6 and
-waits up to 2 s for physical modifier keys to be released.
+waits up to 2 s for physical modifier keys to be released. Where the backend watches
+focus, it also checks the focused window while it types (§7.1).
 
 | OS | Backend | Notes |
 |---|---|---|
@@ -550,6 +556,42 @@ processed them: an application can lose or corrupt characters of a scan reported
 `typed`. This limit is stated in the docs.
 
 Lock detection on Linux uses the logind `LockedHint` property of the session.
+
+### 7.1 Focus watch while typing
+
+On the backends that report the focused window (Windows, macOS, X11), a scan stays in one
+window.
+
+- **Expected window.** For a released scan, the one in focus when its countdown ended
+  (§6.6 rule 6). For a direct scan, the one in focus when it starts being typed, after the
+  checks of P6. The test of the profile editor follows the same rule.
+- **When it is read.** Before every character and every key, including the keys and text
+  of the profile's `before` and `after`. A read that fails counts as a change.
+- **On a change.** Typing stops at once: nothing of the rest of the code and none of the
+  `after` keys is sent. If nothing had been typed, the scan is `deferred` /
+  `focus_changed`; otherwise it is `uncertain` / `focus_changed` and is never typed again
+  by itself (§6.5). The rest of its release goes back as `deferred` / `focus_changed`.
+  Direct scans waiting behind a stopped direct scan, or behind a release stopped part way
+  through a scan, go back the same way: they were meant for the window the user left. A
+  direct scan that reaches the PC afterwards is a new one and goes to the window then in
+  focus.
+- **Profiles that change window.** A profile whose keys open another window or dialog and
+  then keep typing is stopped there too: the PC cannot tell this from the user switching
+  window.
+
+**What it guarantees.** The read and the keystroke are two calls to the OS, not one. A
+window that takes the focus between them receives that one character or key, and no more.
+On X11 and macOS the focus is what the window manager or the Accessibility API reports,
+which can lag the real change by a moment. On macOS with a character delay of 0, text is
+sent in events of up to 20 UTF-16 units and the focus is read before each event, so up to
+20 units can reach the new window; the `after` keys are still checked one by one.
+
+**Cost.** One read per character. Measured on X11 (XWayland, a development laptop): about
+50 µs a read, so about 4 ms for an 80-character code. Windows (`GetForegroundWindow`) and
+macOS (Accessibility queries) have not been measured.
+
+The Wayland portal and uinput backends report no focus, so none of this applies to them:
+a scan is sent to the OS in one piece.
 
 ## 8. Profiles
 
@@ -711,7 +753,7 @@ default** and can be switched off in Settings.
 - Columns: `typed_at`, `scanned_at`, `status`, `phone`, `device_id`, `seq`, `code`,
   `format`, `profile`, then one column per field of the profile (label as header).
 - `status` is `typed`, or `uncertain` for scans whose typing was interrupted by a crash
-  (they may have been typed).
+  or a focus change (they may have been typed, whole or in part).
 - Durability: when the PC writes `typing` to the ledger, the row's data is stored with
   it as a **pending log row**. After `typed` is recorded, the PC tries to append the row
   to the CSV and fsync it; on success the row data is removed from the ledger. The
