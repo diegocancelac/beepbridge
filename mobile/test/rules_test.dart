@@ -30,10 +30,12 @@ void main() {
       expect(f.notice, Notice.failedSnackbar);
     });
 
-    test('capture only ticks and flashes', () {
+    test('capture gives one pulse, unlike pending and failed, and flashes', () {
       final c = feedbackFor(Outcome.captured);
       expect(c.sound, isNull);
-      expect(c.haptic, Haptic.tick);
+      expect(c.haptic, Haptic.pulse);
+      expect(c.haptic, isNot(feedbackFor(Outcome.pending).haptic));
+      expect(c.haptic, isNot(feedbackFor(Outcome.failed).haptic));
       expect(c.notice, Notice.flash);
     });
   });

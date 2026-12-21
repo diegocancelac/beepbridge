@@ -41,8 +41,8 @@ class FeedbackPlayer {
 
   Future<void> _haptic(Haptic h) async {
     switch (h) {
-      case Haptic.tick:
-        await HapticFeedback.selectionClick();
+      case Haptic.pulse:
+        await HapticFeedback.mediumImpact();
       case Haptic.twoPulses:
         await HapticFeedback.mediumImpact();
         await Future<void>.delayed(const Duration(milliseconds: 140));
