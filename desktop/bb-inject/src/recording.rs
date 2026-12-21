@@ -4,10 +4,22 @@ use std::sync::{Arc, Mutex};
 
 use crate::{Action, BackendKind, InjectError, Injector, Unavailable};
 
+/// A focus that is something else for a while and then itself again: a window being
+/// activated, or a query that gets no answer.
+#[derive(Debug, Clone)]
+pub struct FocusBlip {
+    /// It starts once this many characters and keys have been typed in total.
+    pub after_keys: usize,
+    /// How many reads of the focus it lasts.
+    pub reads: usize,
+    /// What those reads return (`None`: the focus cannot be read).
+    pub shows: Option<(String, String)>,
+}
+
 /// Shared, inspectable state of a [`RecordingInjector`].
 #[derive(Debug, Default)]
 pub struct Recorded {
-    /// One entry per `type_actions` call.
+    /// One entry per scan: a `type_actions` call and the `type_more` calls that follow it.
     pub calls: Vec<Vec<Action>>,
     pub locked: bool,
     pub secure_input: bool,
@@ -21,9 +33,15 @@ pub struct Recorded {
     /// The focused window as `(id, title)`. Change it to simulate the user switching window;
     /// `None` means the backend has no window to report.
     pub focus: Option<(String, String)>,
-    /// After this many `type_actions` calls, the focus moves to the given window: the user
-    /// switching window in the middle of a release.
-    pub switch_focus_after: Option<(usize, (String, String))>,
+    /// Once this many characters and keys have been typed in total, the focus moves to the
+    /// given window (`None`: it cannot be read): the user switching window while the PC types.
+    pub switch_focus_after_keys: Option<(usize, Option<(String, String)>)>,
+    /// The same, once the focus has been read this many times in total.
+    pub switch_focus_after_reads: Option<(usize, Option<(String, String)>)>,
+    /// Characters and keys typed in total.
+    pub keys: usize,
+    /// Dropped once it is over.
+    pub focus_blip: Option<FocusBlip>,
     /// Make the next `type_actions` fail.
     pub fail_next: bool,
     /// Panic inside the next `type_actions`, to simulate a crash mid-injection.
@@ -42,6 +60,32 @@ impl Recorded {
                 Action::Delay(_) => String::new(),
             })
             .collect()
+    }
+
+    /// Records keystroke by keystroke, so that the focus can move between any two.
+    fn record(&mut self, actions: &[Action]) {
+        for action in actions {
+            let keys: Vec<Action> = match action {
+                Action::Text(t) => t.chars().map(|c| Action::Text(c.into())).collect(),
+                other => vec![other.clone()],
+            };
+            for key in keys {
+                if !matches!(key, Action::Delay(_)) {
+                    self.keys += 1;
+                }
+                let call = self.calls.last_mut().expect("a scan was begun");
+                match (call.last_mut(), key) {
+                    (Some(Action::Text(all)), Action::Text(c)) => all.push_str(&c),
+                    (_, key) => call.push(key),
+                }
+                if let Some((n, to)) = self.switch_focus_after_keys.clone()
+                    && self.keys >= n
+                {
+                    self.focus = to;
+                    self.switch_focus_after_keys = None;
+                }
+            }
+        }
     }
 }
 
@@ -101,7 +145,24 @@ impl Injector for RecordingInjector {
     fn focus_id(&mut self) -> Option<String> {
         self.with(|s| {
             s.focus_reads += 1;
-            s.focus.as_ref().map(|f| f.0.clone())
+            if let Some(blip) = &mut s.focus_blip
+                && s.keys >= blip.after_keys
+            {
+                let shown = blip.shows.as_ref().map(|f| f.0.clone());
+                blip.reads = blip.reads.saturating_sub(1);
+                if blip.reads == 0 {
+                    s.focus_blip = None;
+                }
+                return shown;
+            }
+            let id = s.focus.as_ref().map(|f| f.0.clone());
+            if let Some((n, to)) = s.switch_focus_after_reads.clone()
+                && s.focus_reads >= n
+            {
+                s.focus = to;
+                s.switch_focus_after_reads = None;
+            }
+            id
         })
     }
 
@@ -119,14 +180,14 @@ impl Injector for RecordingInjector {
             return Err(InjectError("simulated failure".into()));
         }
         self.with(|s| {
-            s.calls.push(actions.to_vec());
-            if let Some((n, to)) = s.switch_focus_after.clone()
-                && s.calls.len() >= n
-            {
-                s.focus = Some(to);
-                s.switch_focus_after = None;
-            }
+            s.calls.push(Vec::new());
+            s.record(actions);
         });
+        Ok(())
+    }
+
+    fn type_more(&mut self, actions: &[Action], _char_delay_ms: u32) -> Result<(), InjectError> {
+        self.with(|s| s.record(actions));
         Ok(())
     }
 }

@@ -137,7 +137,8 @@ pub enum Reason {
     Crashed,
     Purged,
     /// Protocol 1.1: the focused window changed or could not be verified where focus is
-    /// watched; nothing of this scan was typed.
+    /// watched. With `deferred` nothing of this scan was typed; with `uncertain` typing
+    /// stopped part way through it.
     FocusChanged,
     /// Protocol 1.1: the release was cancelled (on the phone or on the PC) before this scan
     /// was typed.

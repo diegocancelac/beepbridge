@@ -271,7 +271,7 @@ fn render() -> String {
     writeln!(w, "{}.", list.join(", ")).unwrap();
     writeln!(
         w,
-        "\nProtocol 1.1 adds `release_cancelled` and `focus_changed` for `deferred` scans. On a\nbackend that watches focus, an unreadable focused window at the end of a countdown is\nretried briefly. If it is still unreadable, the whole release is deferred with\n`focus_changed`."
+        "\nProtocol 1.1 adds `release_cancelled` and `focus_changed` for `deferred` scans;\n`focus_changed` is also used with `uncertain`, when typing stopped part way. On a\nbackend that watches focus, an unreadable focused window at the end of a countdown is\nretried briefly. If it is still unreadable, the whole release is deferred with\n`focus_changed`.\n\nSuch a backend also reads the focused window before every character and key it types. If it\nchanges or cannot be read, and that has not passed about 150 ms later, typing stops. A scan\nwith nothing typed is `deferred` with `focus_changed`; a scan typed in part is `uncertain`\nwith `focus_changed`. The rest of its release, and the direct scans waiting behind it, are\n`deferred` with `focus_changed` (SPEC §7.1)."
     )
     .unwrap();
     writeln!(

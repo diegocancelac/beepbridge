@@ -10,6 +10,7 @@ use bb_core::msg::{Reason, Status};
 use bb_desktop::Command;
 use bb_desktop::ledger::Ledger;
 use bb_desktop::store::Dirs;
+use bb_inject::recording::RecordingInjector;
 use common::*;
 
 const DAY: i64 = 24 * 60 * 60 * 1000;
@@ -61,7 +62,7 @@ async fn crash_between_typing_and_typed_is_uncertain_and_never_retyped() {
         l.set_status(&device, 5, Status::Typing, None, 0).unwrap();
     }
 
-    let pc = Pc::start_with(dir.path(), Default::default(), clock).await;
+    let pc = Pc::start_with(dir.path(), RecordingInjector::new(), clock).await;
     phone.reconnect(pc.addr()).await;
     let sync = phone.hello(6, vec![5]).await;
     assert_eq!(sync.len(), 1);
@@ -140,7 +141,7 @@ async fn pc_killed_mid_queue_never_types_on_restart() {
         let mut l = Ledger::open(&Dirs::in_dir(dir.path()).ledger()).unwrap();
         l.insert_received(&device, 9, 0).unwrap();
     }
-    let pc = Pc::start_with(dir.path(), Default::default(), clock).await;
+    let pc = Pc::start_with(dir.path(), RecordingInjector::new(), clock).await;
     phone.reconnect(pc.addr()).await;
     let sync = phone.hello(10, vec![9]).await;
     assert_eq!(sync[0].status, Status::Deferred, "handed back, not typed");
@@ -160,7 +161,7 @@ async fn purged_seq_at_or_below_watermark_is_never_typed() {
     let (_inj, clock) = pc.stop().await;
     // 31 days later the PC starts and purges.
     clock.fetch_add(31 * DAY, Ordering::SeqCst);
-    let pc = Pc::start_with(dir.path(), Default::default(), clock).await;
+    let pc = Pc::start_with(dir.path(), RecordingInjector::new(), clock).await;
     phone.reconnect(pc.addr()).await;
     let sync = phone.hello(4, vec![2]).await;
     assert_eq!(

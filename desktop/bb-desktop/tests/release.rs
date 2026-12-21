@@ -16,37 +16,6 @@ async fn settle() {
     tokio::time::sleep(Duration::from_millis(600)).await;
 }
 
-/// Sends `codes` as one release and waits for the countdown, which proves they were accepted.
-async fn release(phone: &mut Phone, first_seq: u64, id: &str, codes: &[&str]) -> Option<String> {
-    for (i, c) in codes.iter().enumerate() {
-        phone.scan_in(first_seq + i as u64, c, id).await;
-    }
-    let (seconds, target, acks) = phone.countdown().await;
-    assert_eq!(seconds, 5, "the default countdown is 5 s");
-    assert!(acks.iter().all(|a| a.status == Status::Received));
-    // The countdown can arrive before the `received` of the last scans: read them all, so no
-    // later step sees one of them out of turn.
-    let mut received = acks.len();
-    while received < codes.len() {
-        let a = phone.ack().await;
-        assert_eq!(a.status, Status::Received);
-        received += 1;
-    }
-    target
-}
-
-/// Reads until `n` scans have a final or deferred answer; returns `(seq, status, reason)`.
-async fn answers(phone: &mut Phone, n: usize) -> Vec<(u64, Status, Option<Reason>)> {
-    let mut out = Vec::new();
-    while out.len() < n {
-        let a = phone.ack().await;
-        if a.status.is_final() || a.status == Status::Deferred {
-            out.push((a.seq, a.status, a.reason));
-        }
-    }
-    out
-}
-
 #[tokio::test]
 async fn nothing_is_typed_until_the_countdown_is_over_then_the_block_is_typed_in_order() {
     let dir = tempfile::tempdir().unwrap();
@@ -279,7 +248,7 @@ async fn a_window_change_while_typing_stops_the_release_and_hands_back_the_rest(
     release(&mut phone, 1, "r-1", &["A", "B", "C", "D"]).await;
     // After the second scan the user (or the application) moves to another window.
     pc.inj
-        .with(|s| s.switch_focus_after = Some((2, ("win-9".into(), "Other".into()))));
+        .with(|s| s.switch_focus_after_keys = Some((4, Some(("win-9".into(), "Other".into())))));
     pc.advance(5_100);
 
     let done = answers(&mut phone, 4).await;
@@ -303,7 +272,7 @@ async fn a_window_change_does_not_stop_scans_of_another_phone() {
     let mut b = pc.paired_phone(2).await;
     release(&mut a, 1, "r-1", &["A", "B"]).await;
     pc.inj
-        .with(|s| s.switch_focus_after = Some((1, ("win-9".into(), "Other".into()))));
+        .with(|s| s.switch_focus_after_keys = Some((2, Some(("win-9".into(), "Other".into())))));
     pc.advance(5_100);
     let done = answers(&mut a, 2).await;
     assert_eq!(done[0].1, Status::Typed);
@@ -520,7 +489,7 @@ async fn missing_focus_at_the_deadline_can_recover_and_guard_the_release() {
     .expect("focus read at the deadline");
     pc.inj.with(|s| {
         s.focus = Some(("win-2".into(), "Recovered".into()));
-        s.switch_focus_after = Some((1, ("win-3".into(), "Other".into())));
+        s.switch_focus_after_keys = Some((2, Some(("win-3".into(), "Other".into()))));
     });
 
     assert_eq!(

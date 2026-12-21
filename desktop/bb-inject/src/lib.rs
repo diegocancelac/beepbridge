@@ -28,6 +28,7 @@ pub mod windows;
 pub mod x11;
 
 pub use keys::{Key, Modifier, char_keysym};
+pub use mackeys::MAX_UNITS as MAC_UNITS_PER_EVENT;
 
 /// One step of a rendered scan.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -140,6 +141,18 @@ pub trait Injector: Send {
 
     /// Injects the actions in order. `char_delay_ms` is waited between characters.
     fn type_actions(&mut self, actions: &[Action], char_delay_ms: u32) -> Result<(), InjectError>;
+
+    /// Injects more of the scan begun by the last [`Injector::type_actions`]. Where focus is
+    /// watched a scan is sent in pieces, with a focus read before each one.
+    fn type_more(&mut self, actions: &[Action], char_delay_ms: u32) -> Result<(), InjectError> {
+        self.type_actions(actions, char_delay_ms)
+    }
+
+    /// Fails, without typing anything, if the backend already knows that it cannot type all of
+    /// `actions`. Asked before a scan is sent in pieces, so that it does not fail half way.
+    fn check_actions(&mut self, _actions: &[Action]) -> Result<(), InjectError> {
+        Ok(())
+    }
 }
 
 /// Backend selection policy.

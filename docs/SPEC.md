@@ -201,7 +201,7 @@ a scan" as a high privilege.
 | Offline brute force of a captured pairing exchange | Impossible with a PAKE: the transcript does not let an attacker test code guesses. |
 | Paired phone is lost, stolen or compromised | Revoke it on the PC (device list). It can only send text through PC-defined profiles; no arbitrary keys (§5.6). Per-profile character allowlist limits damage further. |
 | Malicious QR/barcode content (control characters, huge payloads) | Control characters stripped or replaced by default, max length per profile, binary payloads rejected. |
-| Typing into the wrong place | Refuse when the screen is locked, BeepBridge is focused, secure input is on, or modifiers are held (P6). Backlog needs explicit release plus countdown (§6.6). |
+| Typing into the wrong place | Refuse when the screen is locked, BeepBridge is focused, secure input is on, or modifiers are held (P6). Where the OS exposes focus, typing stops as soon as the focused window changes (§7.1). Backlog needs explicit release plus countdown (§6.6). |
 | Exposure on a public network | Accept only private, link-local and loopback source addresses by default (P11). |
 | Local malware on the PC | Out of scope: it can already inject keystrokes itself. The PC identity key is a file readable only by the user. |
 | Protocol downgrade | Protocol version is negotiated inside the encrypted channel; the Noise prologue binds the protocol name and version. |
@@ -350,8 +350,9 @@ Reasons: `paused`, `injection_unavailable`, `permission_missing`, `screen_locked
 past the 2 s wait), `profile_missing`, `missing_field`,
 `charset`, `too_long`, `binary`, `queue_full`, `crashed` and `purged` (both only with
 `uncertain`). Protocol 1.1 adds `focus_changed` (the focused window changed or could not
-be verified where focus is watched) and `release_cancelled`, both with
-`deferred`. A peer that does not know a reason reads it as `other`.
+be verified where focus is watched) and `release_cancelled`, both with `deferred`.
+`focus_changed` also comes with `uncertain`: typing stopped part way through the scan
+(§7.1). A peer that does not know a reason reads it as `other`.
 
 ### 6.3 Protocol versioning
 
@@ -388,6 +389,9 @@ apps tell the user which one to update.
   rule (§6.6).
 - `cancel` succeeds only for items not yet `typing`; otherwise the PC answers with the
   real status.
+- An entry leaves `typing` untyped in one case only: the running PC knows that no key was
+  sent (§7.1). It goes back to `received` and is handed back as `deferred`. No other path
+  leads back to `typing`, and on start an entry left in `typing` is never treated so.
 - A `deferred` ledger entry was never typed and is no longer queued; the PC accepts the
   same `seq` again (it is queued anew), which is how a backlog release resends it.
 - **Discarding on the phone.** Only scans the PC cannot have typed may be discarded:
@@ -472,11 +476,13 @@ it can type now, which bounds how stale anything it types can be.
    window element, not the title, which changes as the user types). If the PC cannot read
    the identity when the countdown ends, it retries briefly and hands back the whole
    block as `deferred` / `focus_changed` if it still cannot read it. The identity read at
-   the end of the countdown is attached to every scan of the block, and **before each scan** the
-   PC checks it still has focus. If it does not (the user, or the application, moved to
-   another window), nothing of that scan is typed, it and the rest of that release are
-   handed back as `deferred` / `focus_changed`, and the phone shows them as backlog again.
-   Scans of other phones are checked on their own.
+   the end of the countdown is attached to every scan of the block, and the PC checks it
+   still has focus before each scan **and while typing it** (§7.1). If it does not (the
+   user, or the application, moved to another window) and it does not come back within the
+   short wait of §7.1, typing stops and the rest of that release is handed back as `deferred` / `focus_changed`; the phone shows it as backlog
+   again. The scan that was stopped goes back the same way if nothing of it was typed, and
+   is `uncertain` / `focus_changed` otherwise. Releases of other phones are checked on
+   their own.
 7. If the PC becomes `paused` or `unavailable`, or at the end of a countdown is locked,
    has BeepBridge focused, secure input on or a modifier held, any queued scans are handed
    back as `deferred` with the reason. When the PC is armed again, rule 2 or 3 applies by
@@ -507,12 +513,13 @@ countdown without a focus watch.
 
 A scan is rendered into a list of actions (`text`, `key` with modifiers, `delay`) and
 handed to one backend. Before each scan, the PC checks the safety conditions of P6 and
-waits up to 2 s for physical modifier keys to be released.
+waits up to 2 s for physical modifier keys to be released. Where the backend watches
+focus, it also checks the focused window while it types (§7.1).
 
 | OS | Backend | Notes |
 |---|---|---|
 | Windows | `SendInput`, `KEYEVENTF_UNICODE` for text, virtual keys for special keys | Layout-independent. Cannot type into elevated windows (UIPI) unless BeepBridge runs elevated; documented, not worked around. Lock detection: the input desktop is not `Default` (locked or UAC secure desktop). |
-| macOS | `CGEventPost` (HID tap) with `CGEventKeyboardSetUnicodeString`, in pieces of at most 20 UTF-16 units that never split a character; special keys use fixed virtual key codes (`kVK_*`) with modifiers as event flags | Layout-independent. Needs Accessibility permission: `AXIsProcessTrusted` is checked on start and before every scan, and the system prompt is shown once per run (first-run card with the exact steps, §15.2). Secure input: `IsSecureEventInputEnabled` → `deferred/secure_input`. Lock: `CGSSessionScreenIsLocked` of `CGSessionCopyCurrentDictionary`. Held modifiers: `CGEventSourceFlagsState`. **Focus** comes from the Accessibility API only (`AXFocusedApplication` → `AXFocusedWindow`; never window lists, so it never asks for Screen Recording): the identity is the process id plus the hash of the window element (not the title, which changes as the user types); the title shown is the window's `AXTitle`, or the application's name when the window has none. A key a Mac keyboard does not have (F21–F24) fails the scan before anything is typed; `Insert` types the Help key. |
+| macOS | `CGEventPost` (HID tap) with `CGEventKeyboardSetUnicodeString`, in pieces of at most 20 UTF-16 units that never split a character; special keys use fixed virtual key codes (`kVK_*`) with modifiers as event flags | Layout-independent. Needs Accessibility permission: `AXIsProcessTrusted` is checked on start and before every scan, and the system prompt is shown once per run (first-run card with the exact steps, §15.2). Secure input: `IsSecureEventInputEnabled` → `deferred/secure_input`. Lock: `CGSSessionScreenIsLocked` of `CGSessionCopyCurrentDictionary`. Held modifiers: `CGEventSourceFlagsState`. **Focus** comes from the Accessibility API only (`AXFocusedApplication` → `AXFocusedWindow`; never window lists, so it never asks for Screen Recording): the identity is the process id plus the hash of the window element (not the title, which changes as the user types), or the process id alone when the application reports no window; a query that fails gives no identity (§7.1); the title shown is the window's `AXTitle`, or the application's name when the window has none. A key a Mac keyboard does not have (F21–F24) fails the scan before anything is typed; `Insert` types the Help key. |
 | Linux X11 | XTest via `x11rb` | Characters missing from the keymap are typed by temporarily remapping a spare keycode (as `xdotool` does). Not used in a Wayland session, where it would only reach XWayland windows. |
 | Linux Wayland | xdg-desktop-portal **RemoteDesktop** via `ashpd`: keyboard device, `persist_mode = 2`, `restore_token` stored in settings | First use shows the system dialog; later starts reuse the token without a prompt. If the portal lacks persistence (older portals), the dialog appears once per app start; the UI says so. Text is sent with `NotifyKeyboardKeysym` using Unicode keysyms. Wayland exposes neither the focused window nor the physical modifier state to clients, so those two checks are not possible there (BeepBridge's own window focus is still detected through its own window events). |
 | Linux (manual) | `uinput` virtual keyboard through `/dev/uinput` (`libc` ioctls) | Opt-in in Settings, never chosen by `Auto`; takes effect after a restart. Works in any session, which is why it exists (wlroots compositors without RemoteDesktop, consoles). It sends keys, not characters: the table character → key (with Shift and/or AltGr) is built at start from the system's own layouts with libxkbcommon, by pressing the modifier keys found in the layout on a real xkb state, so there is no table of ours. Layout: Settings, preselected from `org.freedesktop.locale1` (`X11Layout`, `X11Variant`), then `XKB_DEFAULT_LAYOUT`, then `us`; the user can change it. Dead keys are not used: a character the layout cannot type (or that needs a dead key) makes the scan `failed` **before the first key goes out**, because all of the scan is resolved first. Named keys use fixed evdev codes. Screen lock comes from logind, as for the portal; there is no focus information. |
@@ -550,6 +557,55 @@ processed them: an application can lose or corrupt characters of a scan reported
 `typed`. This limit is stated in the docs.
 
 Lock detection on Linux uses the logind `LockedHint` property of the session.
+
+### 7.1 Focus watch while typing
+
+On the backends that report the focused window (Windows, macOS, X11), a scan stays in one
+window.
+
+- **Expected window.** For a released scan, the one in focus when its countdown ended
+  (§6.6 rule 6). For a direct scan, the one in focus when it starts being typed, after the
+  checks of P6. The test of the profile editor follows the same rule.
+- **When it is read.** Before every character and every key, including the keys and text
+  of the profile's `before` and `after`.
+- **A read that is not the expected window** (another window, or no answer) is not yet a
+  change: a window can read as none while another is being activated, and an application
+  can be slow to answer. Nothing is sent, and the focus is read again every 5 ms for about
+  150 ms. If it is the expected window again, typing goes on where it was; if not, it is a
+  change. A direct scan whose first read fails waits the same way for a read that succeeds,
+  and then makes the checks of P6 again. With the expected window at the first read, nothing
+  is added. The limit does not cut short a read that blocks (on macOS a query can take
+  0.5 s), and there is always at least one more read.
+- **On a change.** Typing stops: nothing of the rest of the code and none of the
+  `after` keys is sent. If nothing had been typed, the scan is `deferred` /
+  `focus_changed`; otherwise it is `uncertain` / `focus_changed` and is never typed again
+  by itself (§6.5). The rest of its release goes back as `deferred` / `focus_changed`.
+  Direct scans waiting behind a stopped direct scan, or behind a release stopped part way
+  through a scan, go back the same way: they were meant for the window the user left. A
+  direct scan that reaches the PC afterwards is a new one and goes to the window then in
+  focus.
+- **Profiles that change window.** A profile whose keys open another window or dialog and
+  then keep typing is stopped there too: the PC cannot tell this from the user switching
+  window.
+
+**macOS.** A query that fails (above all, no answer in time) is a failed read: it is never
+taken for another window, nor as the window to type into. An application that answers that
+it has no focused window, or does not implement the query, is identified by its process
+alone, so direct scans and releases are typed into it.
+
+**What it guarantees.** The read and the keystroke are two calls to the OS, not one. A
+window that takes the focus between them receives that one character or key, and no more.
+On X11 and macOS the focus is what the window manager or the Accessibility API reports,
+which can lag the real change by a moment. On macOS with a character delay of 0, text is
+sent in events of up to 20 UTF-16 units and the focus is read before each event, so up to
+20 units can reach the new window; the `after` keys are still checked one by one.
+
+**Cost.** One read per character. Measured on X11 (XWayland, a development laptop): about
+50 µs a read, so about 4 ms for an 80-character code. Windows (`GetForegroundWindow`) and
+macOS (Accessibility queries) have not been measured.
+
+The Wayland portal and uinput backends report no focus, so none of this applies to them:
+a scan is sent to the OS in one piece.
 
 ## 8. Profiles
 
@@ -711,7 +767,7 @@ default** and can be switched off in Settings.
 - Columns: `typed_at`, `scanned_at`, `status`, `phone`, `device_id`, `seq`, `code`,
   `format`, `profile`, then one column per field of the profile (label as header).
 - `status` is `typed`, or `uncertain` for scans whose typing was interrupted by a crash
-  (they may have been typed).
+  or a focus change (they may have been typed, whole or in part).
 - Durability: when the PC writes `typing` to the ledger, the row's data is stored with
   it as a **pending log row**. After `typed` is recorded, the PC tries to append the row
   to the CSV and fsync it; on success the row data is removed from the ledger. The

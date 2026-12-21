@@ -76,6 +76,15 @@ pub fn cancel(current: Status) -> Option<Status> {
     matches!(current, Status::Received | Status::Deferred).then_some(Status::Cancelled)
 }
 
+/// Takes a scan out of `typing` in the one case where the running PC knows that no key was
+/// sent: it goes back to `received`, and from there is handed back like any queued scan.
+///
+/// Deliberately not part of [`can_transition`], so that no other path leads back to `typing`.
+/// Never for an entry found in `typing` on start: see [`recover_on_start`].
+pub fn withdraw(current: Status) -> Option<Status> {
+    (current == Status::Typing).then_some(Status::Received)
+}
+
 /// What happens to an entry found on start, left by a previous run.
 ///
 /// - `typing`: the injector may or may not have run: `uncertain/crashed`, never retried.
@@ -180,6 +189,23 @@ mod tests {
         assert_eq!(cancel(Status::Received), Some(Status::Cancelled));
         assert_eq!(cancel(Status::Typing), None);
         assert_eq!(cancel(Status::Typed), None);
+    }
+
+    #[test]
+    fn only_a_scan_being_typed_can_be_withdrawn() {
+        assert_eq!(withdraw(Status::Typing), Some(Status::Received));
+        for s in [
+            Status::Received,
+            Status::Typed,
+            Status::Deferred,
+            Status::Rejected,
+            Status::Failed,
+            Status::Uncertain,
+            Status::Cancelled,
+            Status::Unknown,
+        ] {
+            assert_eq!(withdraw(s), None, "{s:?}");
+        }
     }
 
     #[test]

@@ -2,8 +2,12 @@
 //! writes of SPEC §6.5 around each injection.
 //!
 //! Order for every scan: checks → ledger `typing` (durable) → inject → ledger `typed`,
-//! `failed` or `uncertain`. A refusal happens before `typing` is written, so a refused scan
-//! is guaranteed untyped and can be handed back as `deferred`.
+//! `failed` or `uncertain`. A refused scan is guaranteed untyped and can be handed back as
+//! `deferred`.
+//!
+//! Where the backend watches focus, the focused window is read again before every character
+//! and key. Nothing is sent while it is not the expected one, and typing stops if it does not
+//! become it again within [`FOCUS_GRACE`].
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use bb_core::ident::DeviceId;
 use bb_core::msg::{Reason, Status};
-use bb_inject::{Injector, Unavailable};
+use bb_inject::{Action, BackendKind, InjectError, Injector, MAC_UNITS_PER_EVENT, Unavailable};
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::ledger::Ledger;
@@ -22,6 +26,11 @@ use crate::render::Rendered;
 
 /// How long to wait for physical modifier keys to be released (SPEC §7).
 pub const MODIFIER_WAIT: Duration = Duration::from_secs(2);
+
+/// How long a focus read that is not the expected window is given to become it: a window
+/// being activated, or an application slow to answer, is not a change of window.
+pub const FOCUS_GRACE: Duration = Duration::from_millis(150);
+const FOCUS_REREAD: Duration = Duration::from_millis(5);
 
 #[derive(Debug, Default)]
 enum ScanStart {
@@ -63,8 +72,9 @@ pub struct Job {
     pub char_delay_ms: u32,
     pub scan_delay_ms: u32,
     /// Focused window the scan was released into (SPEC §6.6 rule 6). If the window in focus
-    /// is not this one when its turn comes, it is refused with `focus_changed`. `None` for
-    /// live scans and where the OS exposes no focus.
+    /// is not this one when its turn comes, or while it is typed, it stops. `None` for live
+    /// scans, which keep the window that has focus when they start, and where the OS exposes
+    /// no focus.
     pub expect_focus: Option<String>,
     pub(crate) control: Arc<ScanControl>,
 }
@@ -82,6 +92,9 @@ pub enum Outcome {
     Failed,
     /// The injector crashed mid-scan: it may or may not have typed.
     Uncertain,
+    /// The focused window changed or could not be read after part of the scan was typed:
+    /// the rest was not.
+    Interrupted,
     /// Not typed; nothing was injected.
     Refused(Reason),
 }
@@ -92,6 +105,7 @@ impl Outcome {
             Outcome::Typed => (Status::Typed, None),
             Outcome::Failed => (Status::Failed, None),
             Outcome::Uncertain => (Status::Uncertain, Some(Reason::Crashed)),
+            Outcome::Interrupted => (Status::Uncertain, Some(Reason::FocusChanged)),
             Outcome::Refused(r) => (Status::Deferred, Some(r)),
         }
     }
@@ -243,6 +257,19 @@ impl Drop for Typist {
     }
 }
 
+/// The checks of SPEC P6 that need no wait: why the PC may not type at this moment.
+fn unsafe_now(inj: &mut dyn Injector, self_focused: &AtomicBool) -> Option<Reason> {
+    if inj.screen_locked() {
+        Some(Reason::ScreenLocked)
+    } else if inj.secure_input() {
+        Some(Reason::SecureInput)
+    } else if self_focused.load(Ordering::SeqCst) || inj.foreground_is_self() {
+        Some(Reason::SelfFocused)
+    } else {
+        None
+    }
+}
+
 /// The safety checks of SPEC P6, in order. `Ok` carries the focused window title (not on
 /// Wayland); `Err` is the reason to refuse, and nothing was injected.
 fn preflight(
@@ -255,14 +282,8 @@ fn preflight(
         let _ = events.send(TypistEvent::Availability(Err(u)));
         return Err(unavailable_reason(u));
     }
-    if inj.screen_locked() {
-        return Err(Reason::ScreenLocked);
-    }
-    if inj.secure_input() {
-        return Err(Reason::SecureInput);
-    }
-    if self_focused.load(Ordering::SeqCst) || inj.foreground_is_self() {
-        return Err(Reason::SelfFocused);
+    if let Some(reason) = unsafe_now(inj, self_focused) {
+        return Err(reason);
     }
     let start = Instant::now();
     loop {
@@ -290,14 +311,153 @@ fn run_test(
     if let Err(reason) = preflight(inj, self_focused, events, || None) {
         return Outcome::Refused(reason);
     }
+    let expected = match focus_to_keep(inj, None, self_focused) {
+        Ok(expected) => expected,
+        Err(reason) => return Outcome::Refused(reason),
+    };
     let char_delay = char_delay_ms.max(rendered.char_delay_ms);
     match catch_unwind(AssertUnwindSafe(|| {
-        inj.type_actions(&rendered.actions, char_delay)
+        type_watched(inj, &rendered.actions, char_delay, expected.as_deref())
     })) {
         Ok(Ok(())) => Outcome::Typed,
-        Ok(Err(_)) => Outcome::Failed,
+        Ok(Err(stop)) => stop.outcome(),
         Err(_) => Outcome::Uncertain,
     }
+}
+
+/// The window a scan must stay in: the one it was released into, or else, where the backend
+/// watches focus, the one in focus now. `None` where the OS exposes no focus.
+fn focus_to_keep(
+    inj: &mut dyn Injector,
+    released_into: Option<&str>,
+    self_focused: &AtomicBool,
+) -> Result<Option<String>, Reason> {
+    if let Some(expected) = released_into {
+        return if focus_stays(inj, expected) {
+            Ok(Some(expected.to_owned()))
+        } else {
+            Err(Reason::FocusChanged)
+        };
+    }
+    if !inj.kind().watches_focus() {
+        return Ok(None);
+    }
+    if let Some(id) = inj.focus_id() {
+        return Ok(Some(id));
+    }
+    let id = reread_focus(inj, |_| true).ok_or(Reason::FocusChanged)?;
+    // The checks of P6 ran while there was no window to look at: make them again.
+    match unsafe_now(inj, self_focused) {
+        Some(reason) => Err(reason),
+        None => Ok(Some(id)),
+    }
+}
+
+/// Whether `expected` has focus, now or within [`FOCUS_GRACE`]. No wait if it has it now.
+fn focus_stays(inj: &mut dyn Injector, expected: &str) -> bool {
+    inj.focus_id().as_deref() == Some(expected) || reread_focus(inj, |id| id == expected).is_some()
+}
+
+/// Reads the focus again until a read is `wanted` or [`FOCUS_GRACE`] is over. Always reads at
+/// least once more, however long the reads take.
+fn reread_focus(inj: &mut dyn Injector, wanted: impl Fn(&str) -> bool) -> Option<String> {
+    let start = Instant::now();
+    loop {
+        thread::sleep(FOCUS_REREAD);
+        let id = inj.focus_id().filter(|id| wanted(id));
+        if id.is_some() || start.elapsed() >= FOCUS_GRACE {
+            return id;
+        }
+    }
+}
+
+/// Why a scan stopped before its end.
+enum Stop {
+    /// `typed`: whether any character or key had gone out.
+    Focus {
+        typed: bool,
+    },
+    Failed(InjectError),
+}
+
+impl Stop {
+    fn outcome(&self) -> Outcome {
+        match self {
+            Stop::Focus { typed: false } => Outcome::Refused(Reason::FocusChanged),
+            Stop::Focus { typed: true } => Outcome::Interrupted,
+            Stop::Failed(_) => Outcome::Failed,
+        }
+    }
+}
+
+/// Most UTF-16 units typed between two focus reads: one character. The exception is macOS
+/// without a character delay, where text goes out in events of up to
+/// [`MAC_UNITS_PER_EVENT`] units and each event is one piece.
+fn piece_units(kind: BackendKind, char_delay_ms: u32) -> usize {
+    if kind == BackendKind::Macos && char_delay_ms == 0 {
+        MAC_UNITS_PER_EVENT
+    } else {
+        1
+    }
+}
+
+/// `actions` with the text cut into pieces of at most `max_units` UTF-16 units, never inside
+/// a character.
+fn pieces(actions: &[Action], max_units: usize) -> Vec<Action> {
+    let mut out = Vec::new();
+    for action in actions {
+        let Action::Text(text) = action else {
+            out.push(action.clone());
+            continue;
+        };
+        let mut piece = String::new();
+        let mut units = 0;
+        for c in text.chars() {
+            if units > 0 && units + c.len_utf16() > max_units {
+                out.push(Action::Text(std::mem::take(&mut piece)));
+                units = 0;
+            }
+            piece.push(c);
+            units += c.len_utf16();
+        }
+        if !piece.is_empty() {
+            out.push(Action::Text(piece));
+        }
+    }
+    out
+}
+
+/// Types `actions`. With an `expected` window, reads the focus before every piece of text
+/// and every key, and stops if that window does not have it (see [`focus_stays`]).
+fn type_watched(
+    inj: &mut dyn Injector,
+    actions: &[Action],
+    char_delay_ms: u32,
+    expected: Option<&str>,
+) -> Result<(), Stop> {
+    let Some(expected) = expected else {
+        return inj
+            .type_actions(actions, char_delay_ms)
+            .map_err(Stop::Failed);
+    };
+    inj.check_actions(actions).map_err(Stop::Failed)?;
+    let max_units = piece_units(inj.kind(), char_delay_ms);
+    let mut typed = false;
+    for (i, piece) in pieces(actions, max_units).iter().enumerate() {
+        let keystroke = !matches!(piece, Action::Delay(_));
+        if keystroke && !focus_stays(inj, expected) {
+            return Err(Stop::Focus { typed });
+        }
+        let piece = std::slice::from_ref(piece);
+        if i == 0 {
+            inj.type_actions(piece, char_delay_ms)
+        } else {
+            inj.type_more(piece, char_delay_ms)
+        }
+        .map_err(Stop::Failed)?;
+        typed |= keystroke;
+    }
+    Ok(())
 }
 
 fn run(
@@ -314,11 +474,10 @@ fn run(
     };
     // A released scan goes only to the window the countdown showed. Nothing is written to
     // the ledger and nothing is injected if the user has moved on.
-    if let Some(expected) = &job.expect_focus
-        && inj.focus_id().as_deref() != Some(expected.as_str())
-    {
-        return (Outcome::Refused(Reason::FocusChanged), None);
-    }
+    let expected = match focus_to_keep(inj, job.expect_focus.as_deref(), self_focused) {
+        Ok(expected) => expected,
+        Err(reason) => return (Outcome::Refused(reason), None),
+    };
 
     // Durable `typing` before the first keystroke. If it cannot be written, do not type.
     {
@@ -336,21 +495,32 @@ fn run(
 
     let char_delay = job.char_delay_ms.max(job.rendered.char_delay_ms);
     let result = catch_unwind(AssertUnwindSafe(|| {
-        inj.type_actions(&job.rendered.actions, char_delay)
+        type_watched(inj, &job.rendered.actions, char_delay, expected.as_deref())
     }));
     let outcome = match result {
         Ok(Ok(())) => Outcome::Typed,
-        Ok(Err(e)) => {
-            tracing::warn!("seq {} failed: {e}", job.seq);
-            Outcome::Failed
+        Ok(Err(stop)) => {
+            if let Stop::Failed(e) = &stop {
+                tracing::warn!("seq {} failed: {e}", job.seq);
+            }
+            stop.outcome()
         }
         Err(_) => {
             tracing::error!("injector panicked during seq {}", job.seq);
             Outcome::Uncertain
         }
     };
-    let (status, reason) = outcome.status();
     let mut l = ledger.lock().unwrap_or_else(|e| e.into_inner());
+    // Stopped before the first keystroke: back to `received`, which the hub moves to
+    // `deferred` as for every refusal.
+    if matches!(outcome, Outcome::Refused(_)) {
+        if let Err(e) = l.withdraw_typing(&job.device, job.seq, clock()) {
+            // The entry stays `typing`: it is never typed again.
+            tracing::error!("cannot withdraw seq {}: {e}", job.seq);
+        }
+        return (outcome, target);
+    }
+    let (status, reason) = outcome.status();
     if let Err(e) = l.set_status(&job.device, job.seq, status, reason, clock()) {
         // The entry stays `typing` and becomes `uncertain` on the next start; the phone is
         // still told the truth now.
@@ -362,7 +532,7 @@ fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bb_inject::{Action, BackendKind, InjectError};
+    use bb_inject::{Key, recording::RecordingInjector};
 
     /// Keeps the character delay the typist asked for.
     #[derive(Default)]
@@ -377,6 +547,9 @@ mod tests {
         }
         fn ready(&mut self) -> Result<(), Unavailable> {
             Ok(())
+        }
+        fn focus_id(&mut self) -> Option<String> {
+            Some("win".into())
         }
         fn type_actions(&mut self, _: &[Action], char_delay_ms: u32) -> Result<(), InjectError> {
             self.0 = Some(char_delay_ms);
@@ -428,5 +601,183 @@ mod tests {
             let (outcome, _) = run(&mut probe, &ledger, &self_focused, &job, &clock, &events);
             assert_eq!((outcome, probe.0), (Outcome::Typed, Some(expected)));
         }
+    }
+
+    fn key(key: Key) -> Action {
+        Action::Key { key, mods: vec![] }
+    }
+
+    fn text(t: &str) -> Action {
+        Action::Text(t.into())
+    }
+
+    /// Types `actions` into a window that changes after `n` characters and keys.
+    fn switch_after(
+        inj: &mut RecordingInjector,
+        actions: &[Action],
+        n: usize,
+        char_delay_ms: u32,
+    ) -> (Outcome, String) {
+        inj.with(|s| s.switch_focus_after_keys = Some((n, Some(("other".into(), "".into())))));
+        let outcome = match type_watched(inj, actions, char_delay_ms, Some("win-1")) {
+            Ok(()) => Outcome::Typed,
+            Err(stop) => stop.outcome(),
+        };
+        (outcome, inj.with(|s| s.typed_text()))
+    }
+
+    #[test]
+    fn the_focus_is_read_before_every_character_and_every_before_and_after_key() {
+        let actions = [
+            key(Key::Tab),
+            text("ab"),
+            Action::Delay(1),
+            key(Key::Down),
+            key(Key::Enter),
+        ];
+        let sent = ["<Tab>", "a", "b", "<Down>", "<Enter>"];
+        for n in 1..sent.len() {
+            let mut inj = RecordingInjector::new();
+            assert_eq!(
+                switch_after(&mut inj, &actions, n, 0),
+                (Outcome::Interrupted, sent[..n].concat())
+            );
+        }
+        // Moved before the first key: nothing at all.
+        let mut inj = RecordingInjector::new();
+        inj.with(|s| s.focus = Some(("other".into(), "".into())));
+        let stop = type_watched(&mut inj, &actions, 0, Some("win-1")).unwrap_err();
+        assert_eq!(stop.outcome(), Outcome::Refused(Reason::FocusChanged));
+        assert_eq!(inj.with(|s| s.typed_text()), "");
+    }
+
+    #[test]
+    fn the_expected_window_at_the_first_read_adds_no_read_and_no_wait() {
+        let mut inj = RecordingInjector::new();
+        let actions = [text("abc"), key(Key::Enter)];
+        assert!(type_watched(&mut inj, &actions, 0, Some("win-1")).is_ok());
+        assert_eq!(inj.with(|s| s.focus_reads), 4, "one read per keystroke");
+    }
+
+    #[test]
+    fn a_focus_that_does_not_come_back_is_waited_for_and_then_given_up() {
+        let mut inj = RecordingInjector::new();
+        inj.with(|s| s.focus = None);
+        let start = Instant::now();
+        let stop = type_watched(&mut inj, &[text("abc")], 0, Some("win-1")).unwrap_err();
+        assert!(start.elapsed() >= FOCUS_GRACE);
+        assert_eq!(stop.outcome(), Outcome::Refused(Reason::FocusChanged));
+        assert!(inj.with(|s| s.focus_reads) > 2, "it kept looking");
+        assert_eq!(inj.with(|s| s.typed_text()), "");
+    }
+
+    /// Has no window at the first read and is this program's window after it.
+    #[derive(Default)]
+    struct TurnsIntoSelf(u32);
+
+    impl Injector for TurnsIntoSelf {
+        fn kind(&self) -> BackendKind {
+            BackendKind::Recording
+        }
+        fn prepare(&mut self) -> Result<(), Unavailable> {
+            Ok(())
+        }
+        fn ready(&mut self) -> Result<(), Unavailable> {
+            Ok(())
+        }
+        fn foreground_is_self(&mut self) -> bool {
+            self.0 > 1
+        }
+        fn focus_id(&mut self) -> Option<String> {
+            self.0 += 1;
+            (self.0 > 1).then(|| "beepbridge".into())
+        }
+        fn type_actions(&mut self, _: &[Action], _: u32) -> Result<(), InjectError> {
+            panic!("nothing may be typed")
+        }
+    }
+
+    #[test]
+    fn a_window_that_turns_up_late_is_checked_like_any_other() {
+        let self_focused = AtomicBool::new(false);
+        let kept = focus_to_keep(&mut TurnsIntoSelf::default(), None, &self_focused);
+        assert_eq!(kept, Err(Reason::SelfFocused));
+    }
+
+    #[test]
+    fn a_backend_without_focus_watch_gets_the_whole_scan_in_one_call() {
+        let mut inj = RecordingInjector::new();
+        inj.with(|s| s.backend = Some(BackendKind::Portal));
+        let actions = [text("abc"), key(Key::Enter)];
+        assert!(type_watched(&mut inj, &actions, 0, None).is_ok());
+        assert_eq!(
+            inj.with(|s| (s.calls.clone(), s.focus_reads)),
+            (vec![actions.to_vec()], 0)
+        );
+    }
+
+    #[test]
+    fn macos_without_a_character_delay_sends_events_of_up_to_twenty_units() {
+        let code = "x".repeat(45);
+        let actions = [text(&code), key(Key::Enter)];
+
+        // The event on its way is typed whole; the next one and the Enter are not.
+        let mut inj = RecordingInjector::new();
+        inj.with(|s| s.backend = Some(BackendKind::Macos));
+        assert_eq!(
+            switch_after(&mut inj, &actions, 3, 0),
+            (Outcome::Interrupted, "x".repeat(20))
+        );
+
+        // With a delay it is one character at a time, like everywhere else.
+        let mut inj = RecordingInjector::new();
+        inj.with(|s| s.backend = Some(BackendKind::Macos));
+        assert_eq!(
+            switch_after(&mut inj, &actions, 3, 1),
+            (Outcome::Interrupted, "xxx".into())
+        );
+    }
+
+    #[test]
+    fn pieces_never_split_a_character() {
+        let actions = [text("a\u{1f600}b"), Action::Delay(2)];
+        assert_eq!(
+            pieces(&actions, 1),
+            vec![text("a"), text("\u{1f600}"), text("b"), Action::Delay(2)]
+        );
+        assert_eq!(
+            pieces(&[text("abc\u{1f600}")], 4),
+            vec![text("abc"), text("\u{1f600}")]
+        );
+    }
+
+    /// A backend that knows before typing that it cannot type the whole scan.
+    struct Unable;
+
+    impl Injector for Unable {
+        fn kind(&self) -> BackendKind {
+            BackendKind::Macos
+        }
+        fn prepare(&mut self) -> Result<(), Unavailable> {
+            Ok(())
+        }
+        fn ready(&mut self) -> Result<(), Unavailable> {
+            Ok(())
+        }
+        fn focus_id(&mut self) -> Option<String> {
+            Some("win".into())
+        }
+        fn check_actions(&mut self, _: &[Action]) -> Result<(), InjectError> {
+            Err(InjectError("no such key".into()))
+        }
+        fn type_actions(&mut self, _: &[Action], _: u32) -> Result<(), InjectError> {
+            panic!("nothing may be typed")
+        }
+    }
+
+    #[test]
+    fn a_scan_the_backend_cannot_type_whole_fails_before_the_first_piece() {
+        let stop = type_watched(&mut Unable, &[text("a")], 0, Some("win")).unwrap_err();
+        assert_eq!(stop.outcome(), Outcome::Failed);
     }
 }
