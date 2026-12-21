@@ -1,9 +1,12 @@
 //! Renders a scan into injector actions using the PC's own copy of the profile (SPEC §5.6,
 //! §8). Phone data is only ever typed as text; key presses come from the profile.
 
+use std::collections::BTreeMap;
+
 use bb_core::msg::{Reason, Scan};
 use bb_core::profile::{
-    Charset, ControlMapping, ControlPolicy, HARD_MAX_LEN, Profile, ProfileSet, Token,
+    Charset, CodeRules, ControlMapping, ControlPolicy, FieldDef, FieldType, HARD_MAX_LEN,
+    MAX_FIELD_VALUE_CHARS, Profile, ProfileSet, Token,
 };
 use bb_inject::{Action, Key, Modifier};
 
@@ -43,9 +46,67 @@ impl Out {
     }
 }
 
-/// Text of a field value: control characters are always removed from field values.
-fn clean_field(v: &str) -> String {
+/// `v` without control characters.
+fn without_control(v: &str) -> String {
     v.chars().filter(|c| !is_control(*c)).collect()
+}
+
+/// A field value from the phone, through the control-character rules of the code (SPEC
+/// §5.6), except that a field never presses a key: a character mapped to a key is removed,
+/// so a line break cannot become Enter. The Unicode line and paragraph separators count as
+/// control characters here.
+fn filter_field(v: &str, rules: &CodeRules) -> String {
+    let mut out = String::with_capacity(v.len());
+    for c in v.chars() {
+        if !is_control(c) && !matches!(c, '\u{2028}' | '\u{2029}') {
+            out.push(c);
+            continue;
+        }
+        match rules.control {
+            ControlPolicy::Strip => {}
+            ControlPolicy::Space => out.push(' '),
+            ControlPolicy::Map => {
+                if let Some(ControlMapping::Text { text }) =
+                    rules.map.get(&format!("U+{:04X}", c as u32))
+                {
+                    out.push_str(&without_control(text));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The text one field adds to a scan, or why the scan must not be typed. `raw` is what the
+/// scan carries: absent when the phone did not know the field, empty when the user left it so.
+fn field_value(def: &FieldDef, raw: Option<&String>, rules: &CodeRules) -> Result<String, Reason> {
+    let value = match raw {
+        Some(v) => filter_field(v, rules),
+        // A required field is never filled in for the user, not even with its default.
+        None if def.required => return Err(Reason::MissingField),
+        None => filter_field(def.default.as_deref().unwrap_or_default(), rules),
+    };
+    let value = if def.kind == FieldType::Number {
+        value.trim().to_owned()
+    } else {
+        value
+    };
+    if value.trim().is_empty() {
+        return if def.required {
+            Err(Reason::MissingField)
+        } else {
+            Ok(String::new())
+        };
+    }
+    if value.chars().count() > MAX_FIELD_VALUE_CHARS {
+        return Err(Reason::TooLong);
+    }
+    // The profile changed type or options since the phone asked: the value is not one of the
+    // field any more.
+    if !def.accepts(&value) {
+        return Err(Reason::MissingField);
+    }
+    Ok(value)
 }
 
 fn render_code(profile: &Profile, code: &str, out: &mut Out) -> Result<(), Reason> {
@@ -95,7 +156,7 @@ fn render_code(profile: &Profile, code: &str, out: &mut Out) -> Result<(), Reaso
     for p in parts {
         match p {
             Ok(text) => out.text(&text),
-            Err(ControlMapping::Text { text }) => out.text(&clean_field(text)),
+            Err(ControlMapping::Text { text }) => out.text(&without_control(text)),
             Err(ControlMapping::Key { key }) => out.key(key, vec![])?,
         }
     }
@@ -103,9 +164,8 @@ fn render_code(profile: &Profile, code: &str, out: &mut Out) -> Result<(), Reaso
 }
 
 fn render_tokens(
-    profile: &Profile,
     tokens: &[Token],
-    scan: &Scan,
+    values: &BTreeMap<&str, String>,
     out: &mut Out,
 ) -> Result<(), Reason> {
     for t in tokens {
@@ -115,19 +175,9 @@ fn render_tokens(
                 out.key(key, mods.iter().copied().map(map_modifier).collect())?
             }
             Token::Delay { delay_ms } => out.0.push(Action::Delay(*delay_ms)),
+            // Profiles are validated when loaded: a token always names one of the fields.
             Token::Field { field } => {
-                let def = profile.fields.iter().find(|f| &f.id == field);
-                let value = scan
-                    .fields
-                    .get(field)
-                    .filter(|v| !v.is_empty())
-                    .cloned()
-                    .or_else(|| def.and_then(|d| d.default.clone()));
-                match value {
-                    Some(v) => out.text(&clean_field(&v)),
-                    None if def.is_some_and(|d| d.required) => return Err(Reason::MissingField),
-                    None => {}
-                }
+                out.text(values.get(field.as_str()).ok_or(Reason::MissingField)?)
             }
         }
     }
@@ -145,16 +195,17 @@ pub struct Rendered {
 /// Renders a scan. Errors are the `rejected` reason.
 pub fn render(profiles: &ProfileSet, scan: &Scan) -> Result<Rendered, Reason> {
     let profile = profiles.get(&scan.profile).ok_or(Reason::ProfileMissing)?;
-    for f in profile.fields.iter().filter(|f| f.required) {
-        let present = scan.fields.get(&f.id).is_some_and(|v| !v.is_empty()) || f.default.is_some();
-        if !present {
-            return Err(Reason::MissingField);
-        }
+    // Every field is checked before anything is rendered, also those no token types. Values
+    // of fields the profile does not have (any more) are ignored.
+    let mut values = BTreeMap::new();
+    for def in &profile.fields {
+        let value = field_value(def, scan.fields.get(&def.id), &profile.code)?;
+        values.insert(def.id.as_str(), value);
     }
     let mut out = Out(Vec::new());
-    render_tokens(profile, &profile.before, scan, &mut out)?;
+    render_tokens(&profile.before, &values, &mut out)?;
     render_code(profile, &scan.code, &mut out)?;
-    render_tokens(profile, &profile.after, scan, &mut out)?;
+    render_tokens(&profile.after, &values, &mut out)?;
     Ok(Rendered {
         actions: out.0,
         char_delay_ms: profile.char_delay_ms,
@@ -162,7 +213,23 @@ pub fn render(profiles: &ProfileSet, scan: &Scan) -> Result<Rendered, Reason> {
     })
 }
 
-/// Renders `profile` for a sample code, exactly as a scan of that code would be.
+/// The value the preview and the test give a field: its default, else the first option,
+/// `1` for a number, or its label.
+fn sample_value(def: &FieldDef) -> String {
+    let default = def
+        .default
+        .as_deref()
+        .filter(|d| !d.is_empty() && def.accepts(d));
+    match (default, def.kind) {
+        (Some(d), _) => d.to_owned(),
+        (None, FieldType::Choice) => def.options.first().cloned().unwrap_or_default(),
+        (None, FieldType::Number) => "1".to_owned(),
+        (None, FieldType::Text) => def.label.clone(),
+    }
+}
+
+/// Renders `profile` for a sample code, exactly as a scan of that code would be, with a
+/// sample value for every field.
 pub fn render_sample(profile: &Profile, code: &str) -> Result<Rendered, Reason> {
     let set = ProfileSet {
         rev: 0,
@@ -174,7 +241,11 @@ pub fn render_sample(profile: &Profile, code: &str) -> Result<Rendered, Reason> 
         fmt: "sample".into(),
         at: "1970-01-01T00:00:00Z".into(),
         profile: profile.id.clone(),
-        fields: Default::default(),
+        fields: profile
+            .fields
+            .iter()
+            .map(|f| (f.id.clone(), sample_value(f)))
+            .collect(),
         release: None,
     };
     render(&set, &scan)
@@ -211,7 +282,6 @@ pub fn preview(profile: &Profile, code: &str) -> Result<Vec<PreviewStep>, Reason
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::BTreeMap;
 
     fn scan(code: &str) -> Scan {
         Scan {
@@ -327,37 +397,194 @@ mod tests {
         assert_eq!(render(&set, &s), Err(Reason::ProfileMissing));
     }
 
-    #[test]
-    fn fields_are_text_only() {
+    fn inventory() -> ProfileSet {
         let raw = r#"{"rev":2,"items":[{"id":"inv","name":"Inv",
             "before":[{"text":"LOT-"},{"field":"lot"},{"key":"Tab"}],
             "after":[{"key":"Tab"},{"field":"qty"},{"key":"Enter","mods":["ctrl"]}],
             "fields":[{"id":"lot","label":"Lot","type":"text","mode":"batch","required":true},
                       {"id":"qty","label":"Qty","type":"number","mode":"each","default":"1"}]}]}"#;
-        let set: ProfileSet = serde_json::from_str(raw).unwrap();
+        serde_json::from_str(raw).unwrap()
+    }
+
+    fn with_fields(pairs: &[(&str, &str)]) -> Scan {
         let mut s = scan("ABC");
         s.profile = "inv".into();
-        assert_eq!(render(&set, &s), Err(Reason::MissingField));
-        s.fields.insert("lot".into(), "A7\n".into());
-        let r = render(&set, &s).unwrap();
+        s.fields = pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect();
+        s
+    }
+
+    /// The text of every step, keys as `<Name>`.
+    fn typed(set: &ProfileSet, scan: &Scan) -> Result<String, Reason> {
+        Ok(render(set, scan)?
+            .actions
+            .into_iter()
+            .map(|a| match a {
+                Action::Text(t) => t,
+                Action::Key { key, .. } => format!("<{}>", key.name()),
+                Action::Delay(_) => String::new(),
+            })
+            .collect())
+    }
+
+    #[test]
+    fn fields_are_typed_where_their_tokens_are() {
+        let s = with_fields(&[("lot", "A7"), ("qty", "3")]);
         assert_eq!(
-            r.actions,
+            typed(&inventory(), &s).unwrap(),
+            "LOT-A7<Tab>ABC<Tab>3<Enter>"
+        );
+    }
+
+    #[test]
+    fn a_missing_required_field_types_nothing() {
+        let set = inventory();
+        for s in [
+            with_fields(&[]),
+            with_fields(&[("lot", "")]),
+            with_fields(&[("lot", "   ")]),
+            // Nothing is left once the control characters are gone.
+            with_fields(&[("lot", "\r\n")]),
+        ] {
+            assert_eq!(
+                render(&set, &s),
+                Err(Reason::MissingField),
+                "{:?}",
+                s.fields
+            );
+        }
+        // A default does not stand in for a required field the scan lacks.
+        let mut set = inventory();
+        set.items[0].fields[0].default = Some("L1".into());
+        assert_eq!(render(&set, &with_fields(&[])), Err(Reason::MissingField));
+        // Required fields no token types are checked too.
+        let mut set = inventory();
+        set.items[0]
+            .before
+            .retain(|t| !matches!(t, Token::Field { .. }));
+        assert_eq!(render(&set, &with_fields(&[])), Err(Reason::MissingField));
+    }
+
+    #[test]
+    fn an_optional_field_left_empty_stays_empty() {
+        let set = inventory();
+        // Absent: the phone did not know the field, so the default is typed.
+        assert_eq!(
+            typed(&set, &with_fields(&[("lot", "A")])).unwrap(),
+            "LOT-A<Tab>ABC<Tab>1<Enter>"
+        );
+        // Empty: the user removed it, so the default is not typed.
+        assert_eq!(
+            typed(&set, &with_fields(&[("lot", "A"), ("qty", "")])).unwrap(),
+            "LOT-A<Tab>ABC<Tab><Enter>"
+        );
+    }
+
+    #[test]
+    fn a_line_break_in_a_field_is_never_a_key() {
+        let value = "a\r\nb\tc\u{1b}d\u{2028}e\u{2029}f\u{85}g";
+        let s = with_fields(&[("lot", value)]);
+        let mut set = inventory();
+        assert_eq!(typed(&set, &s).unwrap(), "LOT-abcdefg<Tab>ABC<Tab>1<Enter>");
+        set.items[0].code.control = ControlPolicy::Space;
+        assert_eq!(
+            typed(&set, &s).unwrap(),
+            "LOT-a  b c d e f g<Tab>ABC<Tab>1<Enter>"
+        );
+        // Mapping CR, LF and HT to keys applies to the code only.
+        set.items[0].code.control = ControlPolicy::Map;
+        for (name, key) in [("U+000D", "Enter"), ("U+000A", "Enter"), ("U+0009", "Tab")] {
+            set.items[0]
+                .code
+                .map
+                .insert(name.into(), ControlMapping::Key { key: key.into() });
+        }
+        set.items[0]
+            .code
+            .map
+            .insert("U+001B".into(), ControlMapping::Text { text: "^[".into() });
+        assert_eq!(
+            typed(&set, &s).unwrap(),
+            "LOT-abc^[defg<Tab>ABC<Tab>1<Enter>"
+        );
+        let keys = render(&set, &s)
+            .unwrap()
+            .actions
+            .iter()
+            .filter(|a| matches!(a, Action::Key { .. }))
+            .count();
+        assert_eq!(keys, 3, "the keys of the profile and no other");
+    }
+
+    #[test]
+    fn a_value_that_no_longer_fits_types_nothing() {
+        let set = inventory();
+        for qty in ["many", "1.", "3\n4a"] {
+            let s = with_fields(&[("lot", "A"), ("qty", qty)]);
+            assert_eq!(render(&set, &s), Err(Reason::MissingField), "{qty:?}");
+        }
+        let mut set = inventory();
+        set.items[0].fields[1].kind = FieldType::Choice;
+        set.items[0].fields[1].options = vec!["S".into(), "M".into()];
+        let s = with_fields(&[("lot", "A"), ("qty", "XL")]);
+        assert_eq!(render(&set, &s), Err(Reason::MissingField));
+        let s = with_fields(&[("lot", &"x".repeat(MAX_FIELD_VALUE_CHARS + 1))]);
+        assert_eq!(render(&set, &s), Err(Reason::TooLong));
+    }
+
+    #[test]
+    fn values_of_fields_the_profile_lacks_are_not_typed() {
+        let s = with_fields(&[("lot", "A"), ("gone", "secret")]);
+        assert_eq!(
+            typed(&inventory(), &s).unwrap(),
+            "LOT-A<Tab>ABC<Tab>1<Enter>"
+        );
+    }
+
+    #[test]
+    fn field_values_are_not_bound_by_the_charset_of_the_code() {
+        let mut set = inventory();
+        set.items[0].code.charset = Charset::Digits;
+        set.items[0].code.max_len = 3;
+        let mut s = with_fields(&[("lot", "Lot-Ñ")]);
+        s.code = "123".into();
+        assert_eq!(typed(&set, &s).unwrap(), "LOT-Lot-Ñ<Tab>123<Tab>1<Enter>");
+    }
+
+    #[test]
+    fn preview_and_test_use_sample_values() {
+        let mut p = inventory().items.remove(0);
+        p.fields.push(FieldDef {
+            id: "size".into(),
+            label: "Size".into(),
+            kind: FieldType::Choice,
+            mode: bb_core::profile::FieldMode::Each,
+            required: true,
+            default: None,
+            options: vec!["S".into(), "M".into()],
+        });
+        p.after.push(Token::Field {
+            field: "size".into(),
+        });
+        let set = ProfileSet {
+            rev: 0,
+            items: vec![p.clone()],
+        };
+        let mut s = scan("9");
+        s.profile = "inv".into();
+        assert_eq!(render(&set, &s), Err(Reason::MissingField));
+        assert_eq!(
+            preview(&p, "9").unwrap(),
             vec![
-                Action::Text("LOT-A7".into()),
-                Action::Key {
-                    key: Key::Tab,
-                    mods: vec![]
-                },
-                Action::Text("ABC".into()),
-                Action::Key {
-                    key: Key::Tab,
-                    mods: vec![]
-                },
-                Action::Text("1".into()),
-                Action::Key {
-                    key: Key::Enter,
-                    mods: vec![Modifier::Ctrl]
-                },
+                PreviewStep::Text("LOT-Lot".into()),
+                PreviewStep::Key("Tab".into()),
+                PreviewStep::Text("9".into()),
+                PreviewStep::Key("Tab".into()),
+                PreviewStep::Text("1".into()),
+                PreviewStep::Key("Ctrl+Enter".into()),
+                PreviewStep::Text("S".into()),
             ]
         );
     }
