@@ -8,12 +8,37 @@ use std::fmt;
 use std::io;
 use std::path::PathBuf;
 
+use bb_core::frame::MAX_FRAME;
 use bb_core::ident::to_hex;
-use bb_core::profile::{DEFAULT_PROFILE_ID, Profile, ProfileSet};
+use bb_core::msg::PcMsg;
+use bb_core::profile::{DEFAULT_PROFILE_ID, FieldProblem, Profile, ProfileSet};
 use bb_core::rng::SharedRng;
 use serde::Serialize;
 
 use crate::store;
+
+/// Largest `profiles` message: one frame less the Noise tag. A larger set could not be sent
+/// and every phone would lose its connection.
+const MAX_PROFILES_BYTES: usize = MAX_FRAME - 16;
+
+fn message_bytes(set: &ProfileSet) -> usize {
+    PcMsg::Profiles {
+        rev: set.rev,
+        items: set.items.clone(),
+    }
+    .encode()
+    .len()
+}
+
+/// A profile must be valid to be stored. A broken field gets its own error, which the window
+/// translates.
+fn check(p: &Profile) -> Result<(), ProfileError> {
+    p.check_fields().map_err(|e| ProfileError::Field {
+        problem: e.problem,
+        number: e.index + 1,
+    })?;
+    p.validate().map_err(ProfileError::Invalid)
+}
 
 /// Why a profile operation was refused. `code()` is stable and the window translates it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -21,6 +46,13 @@ use crate::store;
 pub enum ProfileError {
     /// The profile breaks a rule (unknown key, text with control characters…).
     Invalid(String),
+    /// A field definition breaks a rule; `number` counts from 1.
+    Field {
+        problem: FieldProblem,
+        number: usize,
+    },
+    /// The profiles together are too large to be sent to the phones.
+    TooLarge,
     /// The built-in profile cannot be deleted.
     DefaultUndeletable,
     NotFound,
@@ -36,6 +68,8 @@ impl ProfileError {
     pub fn code(&self) -> &'static str {
         match self {
             ProfileError::Invalid(_) => "invalid",
+            ProfileError::Field { .. } => "field",
+            ProfileError::TooLarge => "too_large",
             ProfileError::DefaultUndeletable => "default_undeletable",
             ProfileError::NotFound => "not_found",
             ProfileError::Io(_) => "io",
@@ -52,6 +86,9 @@ impl fmt::Display for ProfileError {
             | ProfileError::Io(d)
             | ProfileError::ImportFormat(d)
             | ProfileError::CannotTest(d) => write!(f, "{}: {d}", self.code()),
+            ProfileError::Field { problem, number } => {
+                write!(f, "{}: {number} {problem:?}", self.code())
+            }
             _ => f.write_str(self.code()),
         }
     }
@@ -110,6 +147,11 @@ impl Profiles {
     fn commit(&mut self, mut next: ProfileSet) -> Result<(), ProfileError> {
         next.rev = self.set.rev + 1;
         next.validate().map_err(ProfileError::Invalid)?;
+        // A set that is already too large (an edited file) can still be made smaller.
+        let size = message_bytes(&next);
+        if size > MAX_PROFILES_BYTES && size > message_bytes(&self.set) {
+            return Err(ProfileError::TooLarge);
+        }
         self.write(&next)
             .map_err(|e| ProfileError::Io(e.to_string()))?;
         self.set = next;
@@ -140,7 +182,7 @@ impl Profiles {
             // An unknown, non-empty id is a new profile with a chosen id (import, tests).
             next.items.push(p.clone());
         }
-        p.validate().map_err(ProfileError::Invalid)?;
+        check(&p)?;
         self.commit(next)?;
         Ok(p.id)
     }
@@ -182,7 +224,7 @@ impl Profiles {
         let mut next = self.set.clone();
         for mut p in items {
             p.name = p.name.trim().to_owned();
-            p.validate().map_err(ProfileError::Invalid)?;
+            check(&p)?;
             if p.id.is_empty() {
                 p.id = to_hex(&{
                     let mut b = [0u8; 8];
@@ -323,9 +365,49 @@ mod tests {
         std::fs::write(dir.path().join("profiles.json"), raw).unwrap();
         let p = open(dir.path());
         let inv = p.set().get("inv").unwrap();
-        assert!(inv.needs_fields());
         assert_eq!(inv.fields.len(), 1);
         assert_eq!(p.rev(), 2, "nothing to repair");
+    }
+
+    #[test]
+    fn a_broken_field_is_refused_and_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = open(dir.path());
+        let rev = p.rev();
+        let ghost = r#"{"id":"g","name":"G","after":[{"field":"nope"}]}"#;
+        assert!(matches!(
+            p.import(ghost, &rng()),
+            Err(ProfileError::Invalid(_))
+        ));
+        let twice = r#"{"id":"t","name":"T","fields":[
+            {"id":"a","label":"A","type":"text","mode":"each"},
+            {"id":"a","label":"B","type":"text","mode":"each"}]}"#;
+        assert_eq!(
+            p.import(twice, &rng()),
+            Err(ProfileError::Field {
+                problem: FieldProblem::DuplicateId,
+                number: 2
+            })
+        );
+        assert_eq!(p.rev(), rev, "nothing changed");
+    }
+
+    #[test]
+    fn the_set_must_fit_in_one_message() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = open(dir.path());
+        let big = |name: &str| Profile {
+            id: String::new(),
+            name: name.into(),
+            before: vec![text(&"x".repeat(256)); 64],
+            after: vec![text(&"x".repeat(256)); 64],
+            ..Profile::builtin_default()
+        };
+        let first = p.save(big("One"), &rng()).unwrap();
+        let rev = p.rev();
+        assert_eq!(p.save(big("Two"), &rng()), Err(ProfileError::TooLarge));
+        assert_eq!(p.rev(), rev);
+        p.delete(&first).unwrap();
     }
 
     #[test]
