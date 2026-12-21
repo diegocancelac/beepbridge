@@ -279,7 +279,7 @@ async fn a_window_change_while_typing_stops_the_release_and_hands_back_the_rest(
     release(&mut phone, 1, "r-1", &["A", "B", "C", "D"]).await;
     // After the second scan the user (or the application) moves to another window.
     pc.inj
-        .with(|s| s.switch_focus_after = Some((2, ("win-9".into(), "Other".into()))));
+        .with(|s| s.switch_focus_after_keys = Some((4, Some(("win-9".into(), "Other".into())))));
     pc.advance(5_100);
 
     let done = answers(&mut phone, 4).await;
@@ -303,7 +303,7 @@ async fn a_window_change_does_not_stop_scans_of_another_phone() {
     let mut b = pc.paired_phone(2).await;
     release(&mut a, 1, "r-1", &["A", "B"]).await;
     pc.inj
-        .with(|s| s.switch_focus_after = Some((1, ("win-9".into(), "Other".into()))));
+        .with(|s| s.switch_focus_after_keys = Some((2, Some(("win-9".into(), "Other".into())))));
     pc.advance(5_100);
     let done = answers(&mut a, 2).await;
     assert_eq!(done[0].1, Status::Typed);
@@ -520,7 +520,7 @@ async fn missing_focus_at_the_deadline_can_recover_and_guard_the_release() {
     .expect("focus read at the deadline");
     pc.inj.with(|s| {
         s.focus = Some(("win-2".into(), "Recovered".into()));
-        s.switch_focus_after = Some((1, ("win-3".into(), "Other".into())));
+        s.switch_focus_after_keys = Some((2, Some(("win-3".into(), "Other".into()))));
     });
 
     assert_eq!(

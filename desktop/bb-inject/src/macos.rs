@@ -109,7 +109,7 @@ struct Focus {
     title: Option<String>,
 }
 
-fn focus() -> Option<Focus> {
+fn focus(with_title: bool) -> Option<Focus> {
     if !trusted() {
         return None;
     }
@@ -123,15 +123,19 @@ fn focus() -> Option<Focus> {
     // SAFETY: `app` is a live AX element and `pid` a valid slot.
     unsafe { AXUIElementGetPid(app.as_CFTypeRef(), &mut pid) };
     let window = attribute(app.as_CFTypeRef(), "AXFocusedWindow");
-    let (hash, title) = match &window {
-        // SAFETY: `w` is a live CF object.
-        Some(w) => (
-            unsafe { CFHash(w.as_CFTypeRef()) },
-            text_attribute(w.as_CFTypeRef(), "AXTitle"),
-        ),
-        None => (0, None),
-    };
-    let mut title = title.or_else(|| text_attribute(app.as_CFTypeRef(), "AXTitle"));
+    // SAFETY: `w` is a live CF object.
+    let hash = window
+        .as_ref()
+        .map_or(0, |w| unsafe { CFHash(w.as_CFTypeRef()) });
+    // The identity is read before every character of a scan: skip the title queries there.
+    let mut title = with_title
+        .then(|| {
+            window
+                .as_ref()
+                .and_then(|w| text_attribute(w.as_CFTypeRef(), "AXTitle"))
+                .or_else(|| text_attribute(app.as_CFTypeRef(), "AXTitle"))
+        })
+        .flatten();
     if let Some(title) = &mut title
         && let Some((end, _)) = title.char_indices().nth(MAX_TITLE_CHARS)
     {
@@ -211,7 +215,7 @@ impl Injector for MacInjector {
     }
 
     fn foreground_is_self(&mut self) -> bool {
-        focus().is_some_and(|f| u32::try_from(f.pid).is_ok_and(|p| p == std::process::id()))
+        focus(false).is_some_and(|f| u32::try_from(f.pid).is_ok_and(|p| p == std::process::id()))
     }
 
     fn modifiers_held(&mut self) -> bool {
@@ -220,11 +224,15 @@ impl Injector for MacInjector {
     }
 
     fn focused_title(&mut self) -> Option<String> {
-        focus().and_then(|f| f.title)
+        focus(true).and_then(|f| f.title)
     }
 
     fn focus_id(&mut self) -> Option<String> {
-        focus().map(|f| format!("{}:{:x}", f.pid, f.window))
+        focus(false).map(|f| format!("{}:{:x}", f.pid, f.window))
+    }
+
+    fn check_actions(&mut self, actions: &[Action]) -> Result<(), InjectError> {
+        plan(actions, 0).map(drop).map_err(InjectError)
     }
 
     fn type_actions(&mut self, actions: &[Action], char_delay_ms: u32) -> Result<(), InjectError> {

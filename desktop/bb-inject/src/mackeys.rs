@@ -15,7 +15,7 @@ pub(crate) const FLAGS_ANY_MODIFIER: u64 =
     FLAG_SHIFT | FLAG_CONTROL | FLAG_ALTERNATE | FLAG_COMMAND;
 
 /// Most UTF-16 units one keyboard event carries reliably.
-pub(crate) const MAX_UNITS: usize = 20;
+pub const MAX_UNITS: usize = 20;
 
 /// Virtual key code (`kVK_*`) of a profile key, or `None` if a Mac keyboard has no such key.
 pub(crate) fn virtual_key(k: Key) -> Option<u16> {
