@@ -256,6 +256,8 @@
   "profiles.field_options": "Options, one per line",
   "profiles.field_unnamed": "Field {n}",
   "profiles.field_delete_used": "“{name}” is used in what is typed. Deleting it also removes it from there. Delete?",
+  "profiles.field_delete": "Delete field",
+  "profiles.field_keep": "Keep it",
   "profiles.preview_fields": "Fields show a sample value: the default, the first option, 1 for a number or the label. “Test in 5 s” types the same.",
   "profiles.error.field.too_many": "a profile has at most 16 fields",
   "profiles.error.field.id": "field {n} has no valid ID",

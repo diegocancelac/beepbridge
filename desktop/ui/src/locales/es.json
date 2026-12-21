@@ -256,6 +256,8 @@
   "profiles.field_options": "Opciones, una por línea",
   "profiles.field_unnamed": "Campo {n}",
   "profiles.field_delete_used": "«{name}» se usa en lo que se teclea. Al borrarlo también se quita de ahí. ¿Borrar?",
+  "profiles.field_delete": "Borrar campo",
+  "profiles.field_keep": "Conservarlo",
   "profiles.preview_fields": "Los campos muestran un valor de ejemplo: el valor por defecto, la primera opción, 1 para un número o la etiqueta. «Probar en 5 s» teclea lo mismo.",
   "profiles.error.field.too_many": "un perfil tiene como máximo 16 campos",
   "profiles.error.field.id": "el campo {n} no tiene un ID válido",

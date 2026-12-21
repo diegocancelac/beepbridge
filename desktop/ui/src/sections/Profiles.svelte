@@ -76,17 +76,17 @@
     return p;
   }
 
+  const types = (id: string) => (tok: Token) => "field" in tok && tok.field === id;
+
+  const fieldUsed = (id: string) =>
+    draft !== null && (draft.before.some(types(id)) || draft.after.some(types(id)));
+
+  /** Deletes a field and the tokens that type it. */
   function removeField(i: number): void {
-    if (!draft) return;
-    const f = draft.fields[i];
-    if (!f) return;
-    const uses = (tok: Token) => "field" in tok && tok.field === f.id;
-    if (draft.before.some(uses) || draft.after.some(uses)) {
-      const name = f.label || t("profiles.field_unnamed", { n: i + 1 });
-      if (!confirm(t("profiles.field_delete_used", { name }))) return;
-      draft.before = draft.before.filter((tok) => !uses(tok));
-      draft.after = draft.after.filter((tok) => !uses(tok));
-    }
+    const f = draft?.fields[i];
+    if (!draft || !f) return;
+    draft.before = draft.before.filter((tok) => !types(f.id)(tok));
+    draft.after = draft.after.filter((tok) => !types(f.id)(tok));
     draft.fields.splice(i, 1);
   }
 
@@ -313,7 +313,9 @@
           {t("profiles.name")}
           <input bind:value={draft.name} maxlength="64" required />
         </label>
-        <FieldList bind:fields={draft.fields} onremove={removeField} />
+        {#key draft.id}
+          <FieldList bind:fields={draft.fields} used={fieldUsed} onremove={removeField} />
+        {/key}
         <TokenList bind:tokens={draft.before} fields={draft.fields} label={t("profiles.before")} />
         <div class="code-row"><span class="badge mono">{t("profiles.code_here")}</span></div>
         <TokenList bind:tokens={draft.after} fields={draft.fields} label={t("profiles.after")} />

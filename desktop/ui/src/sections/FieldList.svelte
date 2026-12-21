@@ -2,7 +2,30 @@
   import { MAX_FIELDS, type FieldDef, type FieldType } from "../lib/api";
   import { t } from "../lib/i18n.svelte";
 
-  let { fields = $bindable(), onremove }: { fields: FieldDef[]; onremove: (index: number) => void } = $props();
+  let {
+    fields = $bindable(),
+    used,
+    onremove,
+  }: {
+    fields: FieldDef[];
+    /** Whether a token types the field. */
+    used: (id: string) => boolean;
+    onremove: (index: number) => void;
+  } = $props();
+
+  // The field waiting for the user to confirm its deletion. Asked in the page: not every
+  // webview shows `confirm()`.
+  let asking = $state<string | null>(null);
+
+  function ask(i: number, id: string): void {
+    if (used(id) && asking !== id) asking = id;
+    else remove(i);
+  }
+
+  function remove(i: number): void {
+    asking = null;
+    onremove(i);
+  }
 
   /** A new random ID: a field added again is never the one a waiting scan was taken for. */
   function newId(): string {
@@ -99,9 +122,19 @@
           <span class="ctl">
             <button type="button" onclick={() => move(i, -1)} disabled={i === 0} aria-label={t("profiles.up")}>↑</button>
             <button type="button" onclick={() => move(i, 1)} disabled={i === fields.length - 1} aria-label={t("profiles.down")}>↓</button>
-            <button type="button" class="danger" onclick={() => onremove(i)} aria-label={t("profiles.remove")}>✕</button>
+            <button type="button" class="danger" onclick={() => ask(i, f.id)} aria-label={t("profiles.remove")}>✕</button>
           </span>
         </div>
+        {#if asking === f.id}
+          <div class="row warning" role="alert">
+            <span class="grow">
+              <span aria-hidden="true">⚠</span>
+              {t("profiles.field_delete_used", { name: f.label || t("profiles.field_unnamed", { n: i + 1 }) })}
+            </span>
+            <button type="button" class="danger" onclick={() => remove(i)}>{t("profiles.field_delete")}</button>
+            <button type="button" onclick={() => (asking = null)}>{t("profiles.field_keep")}</button>
+          </div>
+        {/if}
       </li>
     {/each}
   </ol>
@@ -154,6 +187,13 @@
   .grow select {
     width: 100%;
     min-width: 0;
+  }
+
+  .warning {
+    align-items: center;
+    border-left: 4px solid var(--amber);
+    padding: 0.25rem 0.5rem;
+    margin-bottom: 0.5rem;
   }
 
   .ctl {
