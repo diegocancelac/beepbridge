@@ -358,3 +358,75 @@ fn run(
     }
     (outcome, target)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bb_inject::{Action, BackendKind, InjectError};
+
+    /// Keeps the character delay the typist asked for.
+    #[derive(Default)]
+    struct DelayProbe(Option<u32>);
+
+    impl Injector for DelayProbe {
+        fn kind(&self) -> BackendKind {
+            BackendKind::Recording
+        }
+        fn prepare(&mut self) -> Result<(), Unavailable> {
+            Ok(())
+        }
+        fn ready(&mut self) -> Result<(), Unavailable> {
+            Ok(())
+        }
+        fn type_actions(&mut self, _: &[Action], char_delay_ms: u32) -> Result<(), InjectError> {
+            self.0 = Some(char_delay_ms);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn the_character_delay_is_the_larger_of_the_setting_and_the_profile() {
+        let device = DeviceId::of(&[1; 32]);
+        let ledger = Mutex::new(Ledger::in_memory().unwrap());
+        let self_focused = AtomicBool::new(false);
+        let clock: Clock = Arc::new(|| 0);
+        let (events, _rx) = tokio::sync::mpsc::unbounded_channel();
+
+        let cases = [
+            (0, 0, 0),
+            (15, 0, 15),
+            (0, 30, 30),
+            (15, 30, 30),
+            (30, 15, 30),
+        ];
+        for (seq, (setting, profile, expected)) in (1..).zip(cases) {
+            let rendered = Rendered {
+                actions: vec![Action::Text("1".into())],
+                char_delay_ms: profile,
+                scan_delay_ms: 0,
+            };
+
+            let mut probe = DelayProbe::default();
+            let outcome = run_test(&mut probe, &self_focused, &rendered, setting, &events);
+            assert_eq!((outcome, probe.0), (Outcome::Typed, Some(expected)));
+
+            ledger
+                .lock()
+                .unwrap()
+                .insert_received(&device, seq, 0)
+                .unwrap();
+            let job = Job {
+                device,
+                seq,
+                rendered,
+                char_delay_ms: setting,
+                scan_delay_ms: 0,
+                expect_focus: None,
+                control: Arc::default(),
+            };
+            let mut probe = DelayProbe::default();
+            let (outcome, _) = run(&mut probe, &ledger, &self_focused, &job, &clock, &events);
+            assert_eq!((outcome, probe.0), (Outcome::Typed, Some(expected)));
+        }
+    }
+}
