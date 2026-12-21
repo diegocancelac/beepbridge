@@ -649,7 +649,7 @@ by eye whether a scan reached the PC:
 
 | Outcome | When | Sound | Vibration | Visible notice |
 |---|---|---|---|---|
-| Captured | Code accepted by the scanner | none | short tick | aim frame flashes |
+| Captured | Code accepted by the scanner | none | one medium pulse | aim frame flashes |
 | **Sent** | `typed` ack received | short high beep | none | row turns to the "typed" icon |
 | **Pending** | Stored as pending at capture (offline, PC paused/unavailable, backlog exists), or a sent scan comes back `deferred`/`unknown`, or no `received` within 3 s | distinct two-tone falling chime | two short pulses | amber snackbar "Saved as pending — not typed" with the reason and pending count; amber badge on the scanner |
 | Failed | `rejected`, `failed` or `uncertain` | low double buzz | long pulse | red snackbar with the reason, persistent until dismissed |

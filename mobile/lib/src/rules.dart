@@ -22,7 +22,7 @@ enum Outcome {
 
 enum Sound { sent, pending, failed }
 
-enum Haptic { tick, twoPulses, longPulse }
+enum Haptic { pulse, twoPulses, longPulse }
 
 enum Notice {
   /// The aim frame flashes.
@@ -47,7 +47,7 @@ class FeedbackSpec {
 }
 
 FeedbackSpec feedbackFor(Outcome o) => switch (o) {
-      Outcome.captured => const FeedbackSpec(null, Haptic.tick, Notice.flash),
+      Outcome.captured => const FeedbackSpec(null, Haptic.pulse, Notice.flash),
       Outcome.sent => const FeedbackSpec(Sound.sent, null, Notice.row),
       Outcome.pending =>
         const FeedbackSpec(Sound.pending, Haptic.twoPulses, Notice.pendingSnackbar),
