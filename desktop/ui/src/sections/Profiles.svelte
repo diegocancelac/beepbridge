@@ -515,6 +515,17 @@
     gap: 0 1rem;
   }
 
+  /* A long option must not widen its column: the label wraps and the control shrinks. */
+  .grid .field {
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+  }
+
+  .grid select,
+  .grid input:not([type="checkbox"]) {
+    width: 100%;
+  }
+
   .maps {
     list-style: none;
     padding: 0;
