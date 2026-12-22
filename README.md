@@ -17,9 +17,9 @@ The specification is [`docs/SPEC.md`](docs/SPEC.md); the wire format is
 Phases 1 and 2: pair, scan, type, confirm on Linux (Wayland portal, X11 and an opt-in
 `uinput` backend), Windows and macOS, with an Android app. Phase 2 adds burst scanning,
 the offline queue with a grace window, backlog release with a countdown, profiles edited on
-the PC and several phones at once. Phase 3 has started: profiles can ask for fields
-(quantity, lot…) on the phone and type them with each scan. Not released yet; test builds
-come from CI.
+the PC and several phones at once. Phase 3 adds fields (quantity, lot…) asked on the phone
+and typed with each scan, a CSV scan log on the PC (on by default, can be switched off) and
+a history on the phone with CSV export. Not released yet; test builds come from CI.
 
 A scan is shown as sent on the phone only when the PC reports it **typed**. The PC
 keeps a ledger so a scan is typed at most once; when it cannot tell (a crash in the
@@ -72,7 +72,7 @@ flutter build apk --release --target-platform android-arm64
 Manual checks for each keyboard backend are in
 [`docs/testing/manual-injectors.md`](docs/testing/manual-injectors.md), and the phase 2
 checklist per block and system is in [`docs/testing/phase-2.md`](docs/testing/phase-2.md),
-and the checks for fields in [`docs/testing/phase-3.md`](docs/testing/phase-3.md). For protocol work
+and the checks for phase 3 in [`docs/testing/phase-3.md`](docs/testing/phase-3.md). For protocol work
 without a phone: `cargo run -p bb-desktop --example fake_phone` and
 `--example headless_pc`.
 

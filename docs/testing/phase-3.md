@@ -73,3 +73,66 @@ Set the profile's delay between characters to 200 ms. Scan into a text editor an
 window while it types (Linux/X11, Windows or macOS; Wayland cannot watch the focus). Phone
 and PC say "Typed only in part"; the phone's notice and *Pending* say to delete what was
 written before *Resend*.
+
+## Scan log on the PC
+
+The files are in `Documents/BeepBridge/`. Run this on Linux and Windows, and the first
+block on macOS too.
+
+### Open it in a spreadsheet
+
+1. Scan a few codes with "Inventory", one of them starting with `=` or `-` and one with
+   leading zeros typed by hand (`00123`).
+2. *Status* → *Open scan log folder*: the file manager shows one file per day and profile.
+3. Open the file in Excel (Windows, macOS) or LibreOffice Calc: accents are right and
+   each value is in its column, with the separator of the app's language. The `=` value
+   shows as text with a leading `'` and nothing is calculated. (The spreadsheet may drop
+   leading zeros on its own when it imports numbers; the file itself keeps them.)
+4. *Settings* → *CSV separator*: change it, scan again: a new `_2` file, and the old one is
+   unchanged. The same when *Protect against formulas* is switched off and when a field of
+   the profile is renamed.
+
+### File open while scanning (Windows)
+
+1. With today's file open in Excel, scan three codes. They are typed as usual, no warning
+   appears, and they are in `…_2.csv`.
+2. Close Excel and scan again: the row goes to `…_2.csv`, the newest file.
+3. Note: LibreOffice does not lock the file; saving from it while scanning overwrites rows.
+
+### Folder without permission
+
+1. Make the folder read-only, including its files (Linux: `chmod -R a-w
+   ~/Documents/BeepBridge`; Windows: *Settings* → choose a folder you cannot write, or
+   deny *Write* in its security tab).
+2. Scan three codes into a text editor: they are typed and the phone says *sent*.
+3. Within a few seconds: one notification, the tray icon with the amber dot and the menu's
+   first line "Scan log not saved: 3 rows pending", a red banner on every section, and the
+   banner "PC is not saving the scan log" on the phone.
+4. Quit BeepBridge and start it again: the rows are still pending.
+5. Restore the permission: within 5 s the three rows are written in the order typed, the
+   warnings clear on PC and phone, and one notification says 3 rows were written.
+6. Repeat and use *Choose another folder*: the pending rows are written there. While the
+   folder dialog is open, a scan from the phone is not typed into it.
+7. *Settings* → switch the log off with rows pending: it asks in the page first.
+8. Put the folder on a network share or a USB drive and disconnect it while scanning:
+   typing stays as fast as before and the warning appears.
+
+## History and export (Android, and iOS when it can be tested)
+
+Update the app over the previous version first: the old scans are in *History* with their
+field labels, and an export names their profile.
+
+1. Scanner menu → *History*: batches, newest first; open one. Filter by a code, a field
+   value, a state and, with two PCs, a PC.
+2. Batch menu → *Export CSV* → save to Files or send it to a PC: open it in a spreadsheet
+   and check columns, accents, times with their offset and every state (include a pending,
+   a discarded and a failed scan).
+3. *Export by dates* over two days: only those days are in the file. A range with nothing
+   says so.
+4. Close the share sheet without choosing, then share to an app that is slow to read (mail
+   draft): the attachment still opens.
+5. Delete a batch with a pending scan: the pending one stays. Delete the current batch with
+   duplicate guard *never in batch*: it warns, and those codes scan again. The field sheet
+   no longer suggests last values.
+6. *Settings* → *Keep history* → 30 days: it asks first. Spanish and English, light and
+   dark, large system font: nothing is cut off.
