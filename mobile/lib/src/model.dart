@@ -3,6 +3,8 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show listEquals;
+
 /// ID of the profile every PC has (SPEC §8).
 const defaultProfileId = 'default';
 
@@ -51,6 +53,7 @@ class ScanRecord {
     this.profile = defaultProfileId,
     this.batch = 0,
     this.resentOf,
+    this.fields = const {},
   }) : updatedAt = updatedAt ?? capturedAt;
 
   final String pcId;
@@ -67,6 +70,13 @@ class ScanRecord {
 
   /// `seq` of the uncertain scan this one was created from ("Resend"), if any.
   final int? resentOf;
+
+  /// Field values by field ID, as they were when the scan was taken. Never changed after.
+  final Map<String, String> fields;
+
+  /// The PC stopped part way through typing it because the window in focus changed: some of
+  /// it is in that window.
+  bool get partlyTyped => state == ScanState.uncertain && reason == 'focus_changed';
   ScanState state;
 
   /// Protocol reason (`paused`, `screen_locked`…) or a phone-side one (`offline`,
@@ -86,21 +96,93 @@ class ScanRecord {
         profile: profile,
         batch: batch,
         resentOf: resentOf,
+        fields: fields,
       );
+}
+
+enum FieldType { text, number, choice }
+
+/// Asked after every scan, or once for the whole batch.
+enum FieldMode { each, batch }
+
+/// A field of a profile (SPEC §8).
+class PhoneField {
+  const PhoneField({
+    required this.id,
+    required this.label,
+    this.type = FieldType.text,
+    this.mode = FieldMode.each,
+    this.required = false,
+    this.defaultValue = '',
+    this.options = const [],
+  });
+
+  final String id;
+  final String label;
+  final FieldType type;
+  final FieldMode mode;
+  final bool required;
+  final String defaultValue;
+
+  /// Only for [FieldType.choice].
+  final List<String> options;
+
+  /// Reads one definition; `null` when this app does not know how to ask for it.
+  static PhoneField? parse(Object? raw) {
+    if (raw is! Map<String, dynamic>) return null;
+    final id = raw['id'];
+    final label = raw['label'];
+    final type = FieldType.values.asNameMap()[raw['type']];
+    final mode = FieldMode.values.asNameMap()[raw['mode']];
+    if (id is! String || id.isEmpty || label is! String || type == null || mode == null) return null;
+    final options = type == FieldType.choice
+        ? [...((raw['options'] as List?) ?? const []).whereType<String>()]
+        : const <String>[];
+    if (type == FieldType.choice && options.isEmpty) return null;
+    return PhoneField(
+      id: id,
+      label: label,
+      type: type,
+      mode: mode,
+      required: raw['required'] == true,
+      defaultValue: raw['default'] is String ? raw['default'] as String : '',
+      options: options,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is PhoneField &&
+      other.id == id &&
+      other.label == label &&
+      other.type == type &&
+      other.mode == mode &&
+      other.required == required &&
+      other.defaultValue == defaultValue &&
+      listEquals(other.options, options);
+
+  @override
+  int get hashCode =>
+      Object.hash(id, label, type, mode, required, defaultValue, Object.hashAll(options));
 }
 
 /// A profile of a PC as the phone caches it (SPEC §8). Read-only: profiles are edited on the PC.
 class PhoneProfile {
-  const PhoneProfile(this.id, this.name, {this.needsFields = false});
+  const PhoneProfile(this.id, this.name, {this.fields = const [], this.supported = true});
 
   final String id;
   final String name;
+  final List<PhoneField> fields;
 
-  /// The profile defines fields. This app cannot ask for or send them yet (phase 3), so the
-  /// profile is listed but cannot be picked: every scan would be rejected.
-  final bool needsFields;
+  /// `false` when the profile has a field this app cannot ask for. It is listed but cannot be
+  /// picked: its scans would be rejected.
+  final bool supported;
 
-  bool get selectable => !needsFields;
+  bool get selectable => supported;
+
+  List<PhoneField> get eachFields => [for (final f in fields) if (f.mode == FieldMode.each) f];
+
+  List<PhoneField> get batchFields => [for (final f in fields) if (f.mode == FieldMode.batch) f];
 }
 
 /// Parses the cached `profiles.items` JSON. Anything unreadable gives only the built-in
@@ -115,9 +197,15 @@ List<PhoneProfile> parseProfiles(String? json) {
       final m = raw as Map<String, dynamic>;
       final id = m['id'] as String;
       final name = (m['name'] as String?)?.trim() ?? '';
-      final fields = (m['fields'] as List?) ?? const [];
+      final raws = (m['fields'] as List?) ?? const [];
       if (id.isEmpty || out.any((p) => p.id == id)) continue;
-      out.add(PhoneProfile(id, name.isEmpty ? id : name, needsFields: fields.isNotEmpty));
+      final fields = [for (final f in raws) ?PhoneField.parse(f)];
+      out.add(PhoneProfile(
+        id,
+        name.isEmpty ? id : name,
+        fields: fields,
+        supported: fields.length == raws.length,
+      ));
     }
     final def = out.indexWhere((p) => p.id == defaultProfileId);
     if (def < 0) return [builtin, ...out];

@@ -301,7 +301,8 @@ void main() {
       await until(() => book.countingDown.isNotEmpty);
       expect(book.canCancelRelease, isTrue);
       expect(book.cancelRelease(run), isTrue);
-      await until(() => book.backlog.length == 2);
+      // The backlog is reloaded a moment before the release is closed: wait for both.
+      await until(() => book.backlog.length == 2 && book.countingDown.isEmpty);
       expect(book.backlog.every((s) => s.reason == 'release_cancelled'), isTrue);
       expect(book.countingDown, isEmpty);
       await Future<void>.delayed(const Duration(milliseconds: 500));
@@ -337,7 +338,150 @@ void main() {
       await until(() => book.open.isEmpty, timeout: const Duration(seconds: 15));
       expect(await pc.typed(), 'A<Enter>B<Enter>');
     });
-  });
+  }, skip: skip);
+
+  group('fields', () {
+    late Store store;
+    late ScanBook book;
+    late Connection conn;
+    late ffi.Identity me;
+
+    Map<String, Object?> field(String id, String type, String mode, {bool required = false}) => {
+          'id': id,
+          'label': id,
+          'type': type,
+          'mode': mode,
+          'required': required,
+          if (type == 'choice') 'options': ['S', 'M'],
+        };
+
+    /// `LOT-lot Tab code Tab qty size Tab note Enter`, with line breaks in the *code* mapped to
+    /// Enter: the mapping must never apply to a field.
+    String inventory({bool extraRequired = false}) => jsonEncode({
+          'id': 'inv',
+          'name': 'Inventory',
+          'before': [
+            {'text': 'LOT-'},
+            {'field': 'lot'},
+            {'key': 'Tab'},
+          ],
+          'after': [
+            {'key': 'Tab'},
+            {'field': 'qty'},
+            {'field': 'size'},
+            {'key': 'Tab'},
+            {'field': 'note'},
+            {'key': 'Enter'},
+          ],
+          'fields': [
+            field('lot', 'text', 'batch', required: true),
+            field('qty', 'number', 'each', required: true),
+            field('size', 'choice', 'each'),
+            field('note', 'text', 'each'),
+            if (extraRequired) field('owner', 'text', 'each', required: true),
+          ],
+          'code': {
+            'control': 'map',
+            'map': {
+              'U+000A': {'key': 'Enter'},
+              'U+000D': {'key': 'Enter'},
+            },
+            'charset': 'unicode',
+            'max_len': 512,
+            'trim': true,
+          },
+        });
+
+    Future<void> open() async {
+      store = await Store.open(factory: databaseFactoryFfi, path: '${dir.path}/phone.db');
+      // No grace window: whatever is left from before is backlog.
+      book = ScanBook(store, (await store.pcs()).single, graceWindow: () => Duration.zero);
+      await book.load();
+    }
+
+    Future<void> connect() async {
+      conn = Connection(book: book, store: store, secret: me.secret, device: device)..start();
+      await until(() => conn.status == LinkStatus.online);
+    }
+
+    /// Paired, connected and with the `inv` profile picked.
+    Future<void> paired() async {
+      me = ffi.generateIdentity();
+      final record = await pairWithPc(
+        addresses: ['127.0.0.1'],
+        port: pc.port,
+        code: await pc.ask('pair'),
+        secret: me.secret,
+        device: device,
+      );
+      store = await Store.open(factory: databaseFactoryFfi, path: '${dir.path}/phone.db');
+      await store.savePc(record);
+      await store.close();
+      await open();
+      await connect();
+      expect(await pc.ask('profile ${inventory()}'), 'inv');
+      await until(() => book.pc.profiles.any((p) => p.id == 'inv' && p.selectable));
+      expect(await book.selectProfile('inv'), isTrue);
+    }
+
+    /// The app and its connection are closed; [open] brings the app back.
+    Future<void> close() async {
+      conn.dispose();
+      book.dispose();
+      await store.close();
+    }
+
+    ScanRecord recent(int seq) => book.recent.firstWhere((r) => r.seq == seq);
+
+    test('values are typed in place, and a line break in one is never an Enter', () async {
+      await paired();
+      await book.setBatchValues(book.profile, {'lot': 'A7'});
+      final s = await book.capture('CODE', 'qr',
+          each: {'qty': '3', 'size': 'M', 'note': 'one\ntwo\r\nthree\u2028four'});
+      await until(() => recent(s.seq).state == ScanState.typed);
+      expect(await pc.typed(), 'LOT-A7<Tab>CODE<Tab>3M<Tab>onetwothreefour<Enter>');
+      await close();
+    });
+
+    test('queued offline, kept across a restart and typed with the values of then', () async {
+      await paired();
+      await book.setBatchValues(book.profile, {'lot': 'A7'});
+      conn.dispose();
+      final a = await book.capture('ONE', 'qr', each: {'qty': '1', 'size': '', 'note': ''});
+      await book.setBatchValues(book.profile, {'lot': 'B9'});
+      await book.capture('TWO', 'qr', each: {'qty': '2', 'size': 'S', 'note': 'x'});
+      expect(a.state, ScanState.unsent);
+      book.dispose();
+      await store.close();
+
+      await open();
+      expect(book.backlog.map((s) => s.fields['lot']), ['A7', 'B9']);
+      await pc.ask('countdown 3');
+      await connect();
+      expect(await pc.typed(), '');
+      await book.release();
+      await until(() => book.open.isEmpty, timeout: const Duration(seconds: 15));
+      expect(await pc.typed(),
+          'LOT-A7<Tab>ONE<Tab>1<Tab><Enter>LOT-B9<Tab>TWO<Tab>2S<Tab>x<Enter>');
+      await close();
+    });
+
+    test('a field made required on the PC rejects the queued scan and types nothing', () async {
+      await paired();
+      await book.setBatchValues(book.profile, {'lot': 'A7'});
+      conn.dispose();
+      final s = await book.capture('OLD', 'qr', each: {'qty': '1', 'size': '', 'note': ''});
+      expect(await pc.ask('profile ${inventory(extraRequired: true)}'), 'inv');
+      await pc.ask('countdown 3');
+      await connect();
+      await book.release();
+      await until(() => recent(s.seq).state == ScanState.rejected,
+          timeout: const Duration(seconds: 15));
+      expect(recent(s.seq).reason, 'missing_field');
+      expect(await pc.typed(), '');
+      await close();
+    });
+  }, skip: skip);
 
   test('a wrong code never pairs', () async {
     final me = ffi.generateIdentity();

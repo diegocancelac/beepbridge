@@ -2,6 +2,7 @@
 // The connection feeds it; it never touches sockets itself, so it is tested directly.
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
@@ -72,6 +73,28 @@ class ReleaseRun {
   }
 
   bool counting(DateTime now) => endsAt != null && endsAt!.isAfter(now);
+}
+
+/// A scan was about to be stored without a value for every field of its profile.
+class FieldsIncomplete implements Exception {
+  const FieldsIncomplete(this.fieldId);
+
+  final String fieldId;
+
+  @override
+  String toString() => 'FieldsIncomplete($fieldId)';
+}
+
+/// Values by profile ID and field ID.
+typedef _Values = Map<String, Map<String, String>>;
+
+_Values _parseValues(Object? raw) {
+  if (raw is! Map<String, dynamic>) return {};
+  return {
+    for (final e in raw.entries)
+      if (e.value is Map<String, dynamic>)
+        e.key: (e.value as Map<String, dynamic>).cast<String, String>(),
+  };
 }
 
 String newReleaseId() {
@@ -167,16 +190,23 @@ class ScanBook extends ChangeNotifier {
         hasBacklog: hasBacklog,
       );
 
-  /// Current batch of this PC (1, 2, …). A batch is only a counter in this phase: it groups
-  /// scans for the `never-in-batch` duplicate guard; fields and export come later.
+  /// Current batch of this PC (1, 2, …). It groups scans for the `never-in-batch` duplicate
+  /// guard and is what the values of the batch fields live for.
   int batch = 1;
+
+  _Values _batchValues = {};
+  _Values _lastValues = {};
 
   Future<void> load() async {
     for (final p in pc.profiles) {
       _lastProfileNames[p.id] = p.name;
     }
-    final stored = (await store.readSettings())[Store.batchKey(pc.id)];
-    batch = int.tryParse(stored ?? '') ?? 1;
+    final settings = await store.readSettings();
+    batch = int.tryParse(settings[Store.batchKey(pc.id)] ?? '') ?? 1;
+    final batchJson = jsonDecode(settings[Store.batchValuesKey(pc.id)] ?? '{}') as Map;
+    // Values of an earlier batch are never taken for this one.
+    _batchValues = batchJson['batch'] == batch ? _parseValues(batchJson['values']) : {};
+    _lastValues = _parseValues(jsonDecode(settings[Store.lastValuesKey(pc.id)] ?? '{}'));
     await _reload();
   }
 
@@ -316,12 +346,65 @@ class ScanBook extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Starts a new batch: `never-in-batch` scans everything again.
+  /// Starts a new batch: `never-in-batch` scans everything again and the batch fields are
+  /// asked again.
   Future<void> newBatch() async {
     batch++;
+    _batchValues = {};
     await store.writeSetting(Store.batchKey(pc.id), '$batch');
+    await _storeBatchValues();
     notifyListeners();
   }
+
+  // Fields -------------------------------------------------------------------------------
+
+  /// The profile with [id] as the PC offers it now, or `null`.
+  PhoneProfile? profileById(String id) {
+    for (final p in pc.profiles) {
+      if (p.id == id) return p;
+    }
+    return null;
+  }
+
+  /// The values given to the batch fields of [of] in this batch. A value that no longer fits
+  /// its field (the PC changed it) is left out, so it is asked again.
+  Map<String, String> batchValues([PhoneProfile? of]) {
+    final p = of ?? profile;
+    final stored = _batchValues[p.id] ?? const {};
+    return {
+      for (final f in p.batchFields)
+        if (stored[f.id] case final v? when fieldError(f, v) == null) f.id: v,
+    };
+  }
+
+  /// Whether some batch field of the active profile has no value in this batch yet.
+  bool get needsBatchValues => batchValues().length < profile.batchFields.length;
+
+  /// Sets batch fields of the profile [of]. Scans already taken keep the values they have.
+  Future<void> setBatchValues(PhoneProfile of, Map<String, String> values) async {
+    (_batchValues[of.id] ??= {}).addAll(values);
+    await _storeBatchValues();
+    await _remember(of.id, values);
+    notifyListeners();
+  }
+
+  /// The last value given to a field, to be suggested.
+  String? lastValue(String profileId, String fieldId) => _lastValues[profileId]?[fieldId];
+
+  Future<void> _storeBatchValues() => store.writeSetting(
+        Store.batchValuesKey(pc.id),
+        jsonEncode({'batch': batch, 'values': _batchValues}),
+      );
+
+  Future<void> _remember(String profileId, Map<String, String> values) async {
+    final last = _lastValues[profileId] ??= {};
+    last.addAll({for (final e in values.entries) if (e.value.isNotEmpty) e.key: e.value});
+    await store.writeSetting(Store.lastValuesKey(pc.id), jsonEncode(_lastValues));
+  }
+
+  /// A code was read and its fields are about to be asked: the same "captured" feedback a
+  /// scan without fields gives when it is stored.
+  void announceRead() => _emit(Outcome.captured);
 
   /// Codes already scanned in the current batch.
   Future<Set<String>> batchCodes() => store.codesInBatch(pc.id, batch);
@@ -357,16 +440,40 @@ class ScanBook extends ChangeNotifier {
   // User actions -------------------------------------------------------------------------
 
   /// A code was read (or typed by hand). Stored with its `seq` first, then sent or kept.
-  Future<ScanRecord> capture(String code, String format) => _locked(() async {
+  ///
+  /// [each] holds the answers to the fields asked for this scan and [of] the profile they
+  /// were asked for; the batch fields are taken from the current batch. Throws
+  /// [FieldsIncomplete], storing nothing, unless every field has a value that fits it (an
+  /// empty one for an optional field left blank). [at] is when the code was read, if that
+  /// was before the fields were filled in; [announce] is `false` if [announceRead] was called.
+  Future<ScanRecord> capture(
+    String code,
+    String format, {
+    Map<String, String> each = const {},
+    PhoneProfile? of,
+    DateTime? at,
+    bool announce = true,
+  }) =>
+      _locked(() async {
+        final p = of ?? profile;
+        final batched = batchValues(p);
+        final values = <String, String>{};
+        for (final f in p.fields) {
+          final v = f.mode == FieldMode.batch ? batched[f.id] : each[f.id];
+          if (v == null || fieldError(f, v) != null) throw FieldsIncomplete(f.id);
+          values[f.id] = v;
+        }
         final s = await store.capture(
           pc.id,
           code,
           format,
-          _clock(),
-          profile: profile.id,
+          at ?? _clock(),
+          profile: p.id,
           batch: batch,
+          fields: values,
         );
-        _emit(Outcome.captured, scan: s);
+        if (announce) _emit(Outcome.captured, scan: s);
+        if (each.isNotEmpty) await _remember(p.id, each);
         final reason = pendingReason(view, typingReason: typingReason);
         if (reason == null && _writer != null) {
           // While a countdown runs the PC types in order only if this scan joins it: a live
@@ -485,6 +592,7 @@ class ScanBook extends ChangeNotifier {
           profile: old.profile,
           batch: batch,
           resentOf: seq,
+          fields: old.fields,
         );
         s
           ..reason = 'backlog'

@@ -2,6 +2,7 @@
 
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
@@ -12,6 +13,7 @@ import '../model.dart';
 import '../rules.dart';
 import '../scan_book.dart';
 import 'banner.dart';
+import 'field_sheet.dart';
 import 'pc_detail_screen.dart';
 import 'pending_screen.dart';
 import 'pcs_screen.dart';
@@ -64,10 +66,10 @@ class ScannerScreen extends StatefulWidget {
   final bool camera;
 
   @override
-  State<ScannerScreen> createState() => _ScannerScreenState();
+  State<ScannerScreen> createState() => ScannerScreenState();
 }
 
-class _ScannerScreenState extends State<ScannerScreen> {
+class ScannerScreenState extends State<ScannerScreen> {
   MobileScannerController? _camera;
   StreamSubscription<FeedbackEvent>? _feedbackSub;
   StreamSubscription<String>? _goneSub;
@@ -81,6 +83,13 @@ class _ScannerScreenState extends State<ScannerScreen> {
   );
   late String _formatsKey = app.settings.formats.join(',');
   Size _view = Size.zero;
+
+  /// A field sheet (or the notice that follows it) is open: nothing else is captured.
+  bool _asking = false;
+
+  /// The batch whose fields were last asked for without a scan, so that dismissing the sheet
+  /// does not bring it straight back.
+  String? _offered;
   DateTime _lastHint = DateTime.fromMillisecondsSinceEpoch(0);
 
   AppState get app => widget.app;
@@ -188,9 +197,11 @@ class _ScannerScreenState extends State<ScannerScreen> {
       case Outcome.failed:
         messenger.hideCurrentSnackBar();
         final s = e.scan;
-        final text = s?.state == ScanState.uncertain
-            ? l.uncertainNotice(reasonText(l, e.reason))
-            : l.failedNotice(reasonText(l, e.reason));
+        final text = s != null && s.partlyTyped
+            ? l.partlyTypedNotice
+            : s?.state == ScanState.uncertain
+                ? l.uncertainNotice(reasonText(l, e.reason))
+                : l.failedNotice(reasonText(l, e.reason));
         messenger.showSnackBar(SnackBar(
           backgroundColor: Attention.failedBg(context),
           content: Row(children: [
@@ -219,7 +230,9 @@ class _ScannerScreenState extends State<ScannerScreen> {
 
   Future<void> _onDetect(BarcodeCapture capture) async {
     final book = _book;
-    if (_paused || book == null) return;
+    if (_paused || _asking || book == null) return;
+    // A code that needs a sheet is only taken while the scanner itself is in front.
+    if (book.profile.fields.isNotEmpty && !_onTop) return;
     // Only codes inside the aim window count; the one closest to its centre wins.
     final aim = _aim;
     final inAim = <Barcode>[];
@@ -240,12 +253,165 @@ class _ScannerScreenState extends State<ScannerScreen> {
       if (_guard.explainsRefusals) _hint(L.of(context).duplicateIgnored(value));
       return;
     }
-    if (!_burst) {
+    await onCode(value, formatName(b.format));
+  }
+
+  bool get _onTop => ModalRoute.of(context)?.isCurrent ?? true;
+
+  /// A code that passed the aim window and the duplicate guard, or one typed by hand
+  /// (`fromCamera: false`).
+  @visibleForTesting
+  Future<void> onCode(String value, String format, {bool fromCamera = true}) async {
+    final book = _book;
+    if (book == null || _asking) return;
+    final profile = book.profile;
+    // Set before the first await: no other code is taken until the fields are dealt with.
+    if (profile.fields.isNotEmpty) _asking = true;
+    if (!_burst && fromCamera) {
       // Single mode: one scan, show the result, the camera pauses until tapped.
       setState(() => _paused = true);
       await _camera?.pause();
     }
-    await book.capture(value, formatName(b.format));
+    if (profile.fields.isEmpty) {
+      // `of`: the profile as it was when the code was read, even if it changes meanwhile.
+      await book.capture(value, format, of: profile);
+      return;
+    }
+    var kept = false;
+    try {
+      kept = await _takeWithFields(book, profile, value, format);
+    } finally {
+      _asking = false;
+      if (fromCamera) {
+        final now = DateTime.now();
+        kept ? _guard.settle(value, now) : _guard.dismiss(value, now);
+      }
+    }
+  }
+
+  /// Whether the PC no longer offers [profile] as it was when its fields were asked.
+  bool _changed(ScanBook book, PhoneProfile profile) {
+    final now = book.profileById(profile.id);
+    return !identical(book, _book) ||
+        now == null ||
+        !now.selectable ||
+        !listEquals(now.fields, profile.fields);
+  }
+
+  /// Asks for what is missing and stores the scan. Returns `false` if it was dropped: it is
+  /// then in no queue and nothing of it is sent.
+  Future<bool> _takeWithFields(
+      ScanBook book, PhoneProfile profile, String value, String format) async {
+    final readAt = DateTime.now();
+    final l = L.of(context);
+    book.announceRead();
+    var each = const <String, String>{};
+    var changed = false;
+    var cancelled = false;
+    // A batch whose fields were not answered yet asks for them first.
+    if (book.batchValues(profile).length < profile.batchFields.length) {
+      final a = await _askBatch(book, profile, profile.batchFields, code: value);
+      changed = a.stale;
+      cancelled = a.values == null && !a.stale;
+    }
+    if (mounted && !changed && !cancelled && profile.eachFields.isNotEmpty) {
+      final a = await askFields(
+        context,
+        title: l.scanFieldsTitle,
+        subtitle: value,
+        fields: profile.eachFields,
+        initial: {for (final f in profile.eachFields) f.id: f.defaultValue},
+        suggestions: {for (final f in profile.eachFields) f.id: book.lastValue(profile.id, f.id)},
+        changes: book,
+        stale: () => _changed(book, profile),
+      );
+      changed = a.stale;
+      cancelled = a.values == null && !a.stale;
+      each = a.values ?? const {};
+    }
+    if (!mounted) return false;
+    changed = changed || (!cancelled && _changed(book, profile));
+    if (!cancelled && !changed) {
+      try {
+        await book.capture(value, format, each: each, of: profile, at: readAt, announce: false);
+        return true;
+      } on FieldsIncomplete {
+        changed = true;
+      }
+    }
+    if (!mounted) return false;
+    if (changed) {
+      // A dialog, so that no other notice can push it out of sight.
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          icon: const Icon(Icons.delete_outline),
+          content: Text(l.scanDiscardedProfile(value)),
+          actions: [FilledButton(onPressed: () => Navigator.pop(ctx), child: Text(l.ok))],
+        ),
+      );
+    } else {
+      final messenger = ScaffoldMessenger.of(context);
+      messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(SnackBar(
+        content: Row(children: [
+          Icon(Icons.delete_outline, color: Theme.of(context).colorScheme.onInverseSurface),
+          const SizedBox(width: 12),
+          Expanded(child: Text(l.scanDiscarded(value))),
+        ]),
+        duration: const Duration(seconds: 4),
+      ));
+    }
+    return false;
+  }
+
+  /// Asks for the batch fields in [fields] and keeps the answers for the batch.
+  Future<FieldAnswers> _askBatch(
+      ScanBook book, PhoneProfile profile, List<PhoneField> fields,
+      {String? code}) async {
+    // Asked now: dismissing it must not make it reappear by itself.
+    _offered = _batchKeyOf(book, profile);
+    final current = book.batchValues(profile);
+    final answers = await askFields(
+      context,
+      title: L.of(context).batchFieldsTitle(book.batch),
+      subtitle: code,
+      fields: fields,
+      initial: {for (final f in fields) f.id: current[f.id] ?? f.defaultValue},
+      suggestions: {for (final f in fields) f.id: book.lastValue(profile.id, f.id)},
+      changes: book,
+      stale: () => _changed(book, profile),
+    );
+    final values = answers.values;
+    if (values != null) await book.setBatchValues(profile, values);
+    return answers;
+  }
+
+  /// Opens the batch sheet from the scanner itself: a new batch, or a chip.
+  Future<void> _editBatch(ScanBook book, List<PhoneField> Function(PhoneProfile) fields) async {
+    final profile = book.profile;
+    final wanted = fields(profile);
+    if (_asking || wanted.isEmpty) return;
+    _asking = true;
+    try {
+      await _askBatch(book, profile, wanted);
+    } finally {
+      _asking = false;
+    }
+  }
+
+  String _batchKeyOf(ScanBook book, PhoneProfile profile) =>
+      '${book.pc.id}/${book.batch}/${profile.id}/${Object.hashAll(profile.batchFields)}';
+
+  /// A batch starts with its fields: asked once as soon as the scanner is in front.
+  void _offerBatchSheet(ScanBook book) {
+    if (_asking || !book.needsBatchValues || !_onTop) return;
+    final key = _batchKeyOf(book, book.profile);
+    if (_offered == key) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !identical(book, _book) || _asking || !_onTop || _offered == key) return;
+      unawaited(_editBatch(book, (p) => p.batchFields));
+    });
   }
 
   /// A short notice that is not repeated every frame while the same label stays in view.
@@ -294,8 +460,8 @@ class _ScannerScreenState extends State<ScannerScreen> {
         ],
       ),
     );
-    if (code != null && code.trim().isNotEmpty && _book != null) {
-      await _book!.capture(code.trim(), 'manual');
+    if (code != null && code.trim().isNotEmpty) {
+      await onCode(code.trim(), 'manual', fromCamera: false);
     }
   }
 
@@ -309,6 +475,7 @@ class _ScannerScreenState extends State<ScannerScreen> {
       listenable: Listenable.merge([book, conn]),
       builder: (context, _) {
         final online = conn.status == LinkStatus.online;
+        _offerBatchSheet(book);
         return Scaffold(
           appBar: AppBar(
             title: InkWell(
@@ -376,6 +543,8 @@ class _ScannerScreenState extends State<ScannerScreen> {
           body: Column(children: [
             if (_camera != null) _cameraView(l),
             ..._banners(l, book, conn),
+            if (book.profile.batchFields.isNotEmpty)
+              Align(alignment: Alignment.centerLeft, child: _batchChips(l, book)),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
               child: Align(
@@ -387,6 +556,32 @@ class _ScannerScreenState extends State<ScannerScreen> {
           ]),
         );
       },
+    );
+  }
+
+  /// The batch fields and their values; tapping one edits it for the scans to come.
+  Widget _batchChips(L l, ScanBook book) {
+    final values = book.batchValues();
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+      child: Row(children: [
+        for (final f in book.profile.batchFields)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: ActionChip(
+              key: ValueKey('batch-${f.id}'),
+              tooltip: l.editField(f.label),
+              avatar: Icon(values.containsKey(f.id) ? Icons.edit : Icons.error_outline, size: 16),
+              label: Text(switch (values[f.id]) {
+                null => l.fieldNotSet(f.label),
+                '' => l.fieldValue(f.label, '—'),
+                final v => l.fieldValue(f.label, v),
+              }),
+              onPressed: () => _editBatch(book, (p) => [for (final g in p.batchFields) if (g.id == f.id) g]),
+            ),
+          ),
+      ]),
     );
   }
 
@@ -492,7 +687,9 @@ class _ScannerScreenState extends State<ScannerScreen> {
     if (book.uncertain.isNotEmpty) {
       out.add(AttentionBanner(
         icon: Icons.help,
-        text: l.uncertainBanner(book.uncertain.length),
+        text: book.uncertain.any((s) => s.partlyTyped)
+            ? l.partlyTypedBanner(book.uncertain.length)
+            : l.uncertainBanner(book.uncertain.length),
         actions: [BannerButton(label: l.review, onPressed: () => _review(book))],
       ));
     }
@@ -553,10 +750,10 @@ class ScanList extends StatelessWidget {
         final reason = s.reason == null ? '' : ' · ${reasonText(l, s.reason)}';
         return ListTile(
           key: ValueKey('scan-${s.seq}'),
-          leading: Icon(stateIcon(s.state, online: online), semanticLabel: stateText(l, s.state, online: online)),
+          leading: Icon(stateIcon(s.state, online: online), semanticLabel: scanStateText(l, s, online: online)),
           title: Text(s.code, maxLines: 1, overflow: TextOverflow.ellipsis),
           subtitle: Text(
-              '${stateText(l, s.state, online: online)}$reason · ${time.formatTimeOfDay(TimeOfDay.fromDateTime(s.capturedAt))}'),
+              '${scanStateText(l, s, online: online)}$reason · ${time.formatTimeOfDay(TimeOfDay.fromDateTime(s.capturedAt))}'),
           onTap: () => _details(context, s),
         );
       },
@@ -571,9 +768,19 @@ class ScanList extends StatelessWidget {
         padding: const EdgeInsets.all(20),
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(s.code, style: Theme.of(ctx).textTheme.titleMedium),
+          if (fieldSummary(book.profileById(s.profile), s) case final values when values.isNotEmpty)
+            Text(values),
           const SizedBox(height: 8),
-          Text('#${s.seq} · ${stateText(l, s.state, online: online)}'
+          Text('#${s.seq} · ${scanStateText(l, s, online: online)}'
               '${s.reason == null ? '' : ' · ${reasonText(l, s.reason)}'}'),
+          if (s.partlyTyped) ...[
+            const SizedBox(height: 8),
+            Row(children: [
+              const Icon(Icons.warning_amber),
+              const SizedBox(width: 12),
+              Expanded(child: Text(l.partlyTypedWarning)),
+            ]),
+          ],
           const SizedBox(height: 16),
           if (s.state.canDiscard)
             FilledButton.icon(

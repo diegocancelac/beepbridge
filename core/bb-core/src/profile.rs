@@ -1,6 +1,8 @@
 //! Profile data model (SPEC §8). Profiles are defined on the PC and pushed to phones as a
 //! read-only cache. Rendering a scan into keystrokes happens on the PC only.
 
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 
 /// ID of the built-in profile.
@@ -19,6 +21,17 @@ pub const MAX_NAME_CHARS: usize = 64;
 pub const MAX_TOKENS: usize = 64;
 /// Longest `text` token, in characters.
 pub const MAX_TEXT_CHARS: usize = 256;
+/// Most fields of one profile.
+pub const MAX_PROFILE_FIELDS: usize = 16;
+/// Longest field label, in characters.
+pub const MAX_LABEL_CHARS: usize = 64;
+/// Most options of a `choice` field.
+pub const MAX_OPTIONS: usize = 50;
+/// Longest option of a `choice` field, in characters.
+pub const MAX_OPTION_CHARS: usize = 64;
+/// Longest field value or default, in characters. With [`MAX_PROFILE_FIELDS`] it keeps a
+/// scan inside one frame.
+pub const MAX_FIELD_VALUE_CHARS: usize = 256;
 
 /// Named keys a profile may press.
 pub const KEYS: &[&str] = &[
@@ -120,6 +133,77 @@ pub struct FieldDef {
     pub default: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<String>,
+}
+
+/// Whether `s` is a value of a `number` field: digits with an optional minus sign and an
+/// optional decimal part after a point or a comma.
+pub fn is_number(s: &str) -> bool {
+    let s = s.strip_prefix('-').unwrap_or(s);
+    let (whole, decimals) = match s.split_once(['.', ',']) {
+        Some((w, d)) => (w, Some(d)),
+        None => (s, None),
+    };
+    let digits = |p: &str| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit());
+    digits(whole) && decimals.is_none_or(digits)
+}
+
+impl FieldDef {
+    /// Whether a non-empty value fits the field. Says nothing about its length.
+    pub fn accepts(&self, value: &str) -> bool {
+        match self.kind {
+            FieldType::Text => true,
+            FieldType::Number => is_number(value),
+            FieldType::Choice => self.options.iter().any(|o| o == value),
+        }
+    }
+}
+
+/// What is wrong with a field definition.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FieldProblem {
+    /// More than [`MAX_PROFILE_FIELDS`] fields.
+    TooMany,
+    Id,
+    DuplicateId,
+    Label,
+    /// A `choice` field without options, or with a blank, repeated or too long one.
+    Options,
+    /// The default does not fit the field.
+    Default,
+}
+
+/// The first broken field definition of a profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FieldError {
+    pub problem: FieldProblem,
+    /// Position of the field in `fields`.
+    pub index: usize,
+}
+
+impl fmt::Display for FieldError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let n = self.index + 1;
+        match self.problem {
+            FieldProblem::TooMany => write!(f, "at most {MAX_PROFILE_FIELDS} fields"),
+            FieldProblem::Id => write!(f, "field {n}: the id must have 1 to {MAX_ID_BYTES} bytes"),
+            FieldProblem::DuplicateId => write!(f, "field {n}: the id is used twice"),
+            FieldProblem::Label => write!(
+                f,
+                "field {n}: the label must have 1 to {MAX_LABEL_CHARS} printable characters"
+            ),
+            FieldProblem::Options => write!(
+                f,
+                "field {n}: a choice needs 1 to {MAX_OPTIONS} different options of up to {MAX_OPTION_CHARS} characters"
+            ),
+            FieldProblem::Default => write!(f, "field {n}: the default value does not fit it"),
+        }
+    }
+}
+
+/// Text shown or typed: not blank, bounded and without control characters.
+fn printable(s: &str, max: usize) -> bool {
+    !s.trim().is_empty() && s.chars().count() <= max && !s.chars().any(char::is_control)
 }
 
 /// How control characters (U+0000–U+001F, U+007F–U+009F) in scanned values are handled.
@@ -257,10 +341,41 @@ impl Profile {
         }
     }
 
-    /// True when the profile asks for fields. Phones before phase 3 cannot fill them in, so
-    /// they list such profiles without letting the user pick them.
-    pub fn needs_fields(&self) -> bool {
-        !self.fields.is_empty()
+    /// Checks the field definitions. An empty `default` means none, and `options` of a
+    /// field that is not a `choice` are ignored.
+    pub fn check_fields(&self) -> Result<(), FieldError> {
+        let fail = |problem, index| Err(FieldError { problem, index });
+        if self.fields.len() > MAX_PROFILE_FIELDS {
+            return fail(FieldProblem::TooMany, MAX_PROFILE_FIELDS);
+        }
+        for (i, f) in self.fields.iter().enumerate() {
+            if f.id.is_empty() || f.id.len() > MAX_ID_BYTES || f.id.chars().any(char::is_control) {
+                return fail(FieldProblem::Id, i);
+            }
+            if self.fields[..i].iter().any(|g| g.id == f.id) {
+                return fail(FieldProblem::DuplicateId, i);
+            }
+            if !printable(&f.label, MAX_LABEL_CHARS) {
+                return fail(FieldProblem::Label, i);
+            }
+            if f.kind == FieldType::Choice
+                && (f.options.is_empty()
+                    || f.options.len() > MAX_OPTIONS
+                    || f.options.iter().enumerate().any(|(j, o)| {
+                        !printable(o, MAX_OPTION_CHARS) || f.options[..j].contains(o)
+                    }))
+            {
+                return fail(FieldProblem::Options, i);
+            }
+            if let Some(d) = f.default.as_deref().filter(|d| !d.is_empty())
+                && (d.chars().count() > MAX_FIELD_VALUE_CHARS
+                    || d.chars().any(char::is_control)
+                    || !f.accepts(d))
+            {
+                return fail(FieldProblem::Default, i);
+            }
+        }
+        Ok(())
     }
 
     /// Checks internal consistency. Returns a human-readable problem.
@@ -287,14 +402,7 @@ impl Profile {
         if self.char_delay_ms > MAX_DELAY_MS || self.scan_delay_ms > MAX_DELAY_MS {
             return Err("delay too long".into());
         }
-        for f in &self.fields {
-            if f.id.is_empty() || f.id.len() > MAX_ID_BYTES {
-                return Err("field id must have 1 to 64 bytes".into());
-            }
-            if f.kind == FieldType::Choice && f.options.is_empty() {
-                return Err(format!("choice field {:?} has no options", f.id));
-            }
-        }
+        self.check_fields().map_err(|e| e.to_string())?;
         for t in self.before.iter().chain(&self.after) {
             match t {
                 Token::Key { key, .. } if !KEYS.contains(&key.as_str()) => {
@@ -436,5 +544,127 @@ mod tests {
         assert!(set.validate().is_err(), "duplicate id");
         set.items.clear();
         assert!(set.validate().is_err(), "no default");
+    }
+
+    fn field(id: &str, kind: FieldType) -> FieldDef {
+        FieldDef {
+            id: id.into(),
+            label: "Lot".into(),
+            kind,
+            mode: FieldMode::Each,
+            required: true,
+            default: None,
+            options: vec![],
+        }
+    }
+
+    fn problem_of(fields: Vec<FieldDef>) -> Option<(FieldProblem, usize)> {
+        let mut p = Profile::builtin_default();
+        p.fields = fields;
+        assert_eq!(p.validate().is_ok(), p.check_fields().is_ok());
+        p.check_fields().err().map(|e| (e.problem, e.index))
+    }
+
+    #[test]
+    fn field_definitions_are_checked() {
+        let text = field("a", FieldType::Text);
+        assert_eq!(problem_of(vec![text.clone()]), None);
+
+        let many: Vec<_> = (0..=MAX_PROFILE_FIELDS)
+            .map(|i| field(&i.to_string(), FieldType::Text))
+            .collect();
+        assert_eq!(
+            problem_of(many[..MAX_PROFILE_FIELDS].to_vec()),
+            None,
+            "the limit itself is fine"
+        );
+        assert_eq!(problem_of(many).unwrap().0, FieldProblem::TooMany);
+
+        for bad in ["", "a\nb", &"x".repeat(MAX_ID_BYTES + 1)] {
+            assert_eq!(
+                problem_of(vec![field(bad, FieldType::Text)]),
+                Some((FieldProblem::Id, 0)),
+                "{bad:?}"
+            );
+        }
+        assert_eq!(
+            problem_of(vec![text.clone(), field("a", FieldType::Number)]),
+            Some((FieldProblem::DuplicateId, 1))
+        );
+        for bad in ["", "  ", "two\nlines", &"x".repeat(MAX_LABEL_CHARS + 1)] {
+            let mut f = text.clone();
+            f.label = bad.into();
+            assert_eq!(
+                problem_of(vec![f]),
+                Some((FieldProblem::Label, 0)),
+                "{bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn choice_options_and_defaults_are_checked() {
+        let choice = |options: &[&str]| {
+            let mut f = field("c", FieldType::Choice);
+            f.options = options.iter().map(|o| (*o).to_owned()).collect();
+            f
+        };
+        assert_eq!(problem_of(vec![choice(&["A", "B"])]), None);
+        let long = "x".repeat(MAX_OPTION_CHARS + 1);
+        for bad in [&[][..], &[""], &[" "], &["A", "A"], &["a\tb"], &[&long]] {
+            assert_eq!(
+                problem_of(vec![choice(bad)]),
+                Some((FieldProblem::Options, 0)),
+                "{bad:?}"
+            );
+        }
+        let numbers: Vec<String> = (0..=MAX_OPTIONS).map(|i| i.to_string()).collect();
+        let many: Vec<&str> = numbers.iter().map(String::as_str).collect();
+        assert!(problem_of(vec![choice(&many)]).is_some());
+
+        let mut f = choice(&["A", "B"]);
+        f.default = Some("B".into());
+        assert_eq!(problem_of(vec![f.clone()]), None);
+        f.default = Some("C".into());
+        assert_eq!(
+            problem_of(vec![f.clone()]),
+            Some((FieldProblem::Default, 0))
+        );
+        f.default = Some(String::new());
+        assert_eq!(problem_of(vec![f]), None, "an empty default is none");
+
+        let mut n = field("n", FieldType::Number);
+        n.default = Some("one".into());
+        assert_eq!(problem_of(vec![n]), Some((FieldProblem::Default, 0)));
+        let mut t = field("t", FieldType::Text);
+        t.default = Some("a\nb".into());
+        assert_eq!(
+            problem_of(vec![t.clone()]),
+            Some((FieldProblem::Default, 0))
+        );
+        t.default = Some("x".repeat(MAX_FIELD_VALUE_CHARS + 1));
+        assert_eq!(problem_of(vec![t]), Some((FieldProblem::Default, 0)));
+    }
+
+    #[test]
+    fn numbers() {
+        for ok in ["0", "12", "-3", "1.5", "1,5", "-0,25"] {
+            assert!(is_number(ok), "{ok}");
+        }
+        for bad in [
+            "", "-", "1.", ".5", "1,000.5", "1e3", "+1", " 1", "1 ", "٣", "0x1",
+        ] {
+            assert!(!is_number(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn unknown_field_types_and_modes_do_not_parse() {
+        for bad in [
+            r#"{"id":"a","label":"A","type":"date","mode":"each"}"#,
+            r#"{"id":"a","label":"A","type":"text","mode":"once"}"#,
+        ] {
+            assert!(serde_json::from_str::<FieldDef>(bad).is_err(), "{bad}");
+        }
     }
 }

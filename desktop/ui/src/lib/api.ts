@@ -102,6 +102,22 @@ export type Token =
   | { field: string }
   | { delay_ms: number };
 
+export type FieldType = "text" | "number" | "choice";
+export type FieldMode = "each" | "batch";
+
+export interface FieldDef {
+  id: string;
+  label: string;
+  type: FieldType;
+  mode: FieldMode;
+  required?: boolean;
+  default?: string;
+  options?: string[];
+}
+
+/** Most fields of one profile (SPEC §8). */
+export const MAX_FIELDS = 16;
+
 export type ControlPolicy = "strip" | "space" | "map";
 export type Charset = "digits" | "alnum" | "ascii-printable" | "unicode";
 
@@ -118,8 +134,7 @@ export interface Profile {
   name: string;
   before: Token[];
   after: Token[];
-  /** Field definitions are kept as they are: the editor does not edit them until phase 3. */
-  fields: unknown[];
+  fields: FieldDef[];
   code: CodeRules;
   char_delay_ms: number;
   scan_delay_ms: number;
@@ -143,8 +158,17 @@ export type PreviewStep =
 
 /** Error of a profile operation; `code` is translated as `profiles.error.<code>`. */
 export interface ProfileError {
-  code: "invalid" | "default_undeletable" | "not_found" | "io" | "import_format" | "cannot_test";
-  detail?: string;
+  code:
+    | "invalid"
+    | "field"
+    | "too_large"
+    | "default_undeletable"
+    | "not_found"
+    | "io"
+    | "import_format"
+    | "cannot_test";
+  /** Text, or for `field` which field (from 1) breaks which rule. */
+  detail?: string | { problem: string; number: number };
 }
 
 /** Keys a profile can press (SPEC §8). */

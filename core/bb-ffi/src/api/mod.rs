@@ -1,6 +1,8 @@
 //! Surface exposed to Dart. Everything is synchronous and fast (no I/O): Dart owns sockets,
 //! timers and storage.
 
+use std::collections::HashMap;
+
 use bb_core::ident::{StaticKey, to_hex};
 use bb_core::pair_uri::PairUri;
 use bb_core::rng::SharedRng;
@@ -216,6 +218,7 @@ impl Link {
         self.0.hello(info, next_seq, &unconfirmed, profiles_rev)
     }
 
+    #[allow(clippy::too_many_arguments)] // one per field of the message
     #[frb(sync)]
     pub fn scan(
         &mut self,
@@ -224,9 +227,11 @@ impl Link {
         format: String,
         at_ms: i64,
         profile: String,
+        fields: HashMap<String, String>,
         release: Option<String>,
     ) -> Result<Vec<u8>, LinkError> {
-        self.0.scan(seq, code, format, at_ms, profile, release)
+        self.0
+            .scan(seq, code, format, at_ms, profile, fields, release)
     }
 
     #[frb(sync)]

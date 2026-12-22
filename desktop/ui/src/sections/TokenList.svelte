@@ -1,15 +1,22 @@
 <script lang="ts">
-  import { PROFILE_KEYS, type Modifier, type Token } from "../lib/api";
+  import { PROFILE_KEYS, type FieldDef, type Modifier, type Token } from "../lib/api";
   import { t } from "../lib/i18n.svelte";
 
-  let { tokens = $bindable(), label }: { tokens: Token[]; label: string } = $props();
+  let {
+    tokens = $bindable(),
+    label,
+    fields,
+  }: { tokens: Token[]; label: string; fields: FieldDef[] } = $props();
 
   const MODS: Modifier[] = ["ctrl", "alt", "shift", "meta"];
   const MAX_TOKENS = 64;
 
-  function add(kind: "text" | "key" | "delay"): void {
+  function add(kind: "text" | "key" | "delay" | "field"): void {
     if (tokens.length >= MAX_TOKENS) return;
-    if (kind === "text") tokens.push({ text: "" });
+    const first = fields[0];
+    if (kind === "field") {
+      if (first) tokens.push({ field: first.id });
+    } else if (kind === "text") tokens.push({ text: "" });
     else if (kind === "key") tokens.push({ key: "Enter" });
     else tokens.push({ delay_ms: 200 });
   }
@@ -71,8 +78,11 @@
           <span class="muted">ms</span>
         {:else}
           <span class="kind">{t("profiles.token.field")}</span>
-          <span class="badge mono">{tok.field}</span>
-          <span class="muted grow">{t("profiles.token.field_kept")}</span>
+          <select bind:value={tok.field} aria-label={t("profiles.token.field")}>
+            {#each fields as f, j (f.id)}
+              <option value={f.id}>{f.label || t("profiles.field_unnamed", { n: j + 1 })}</option>
+            {/each}
+          </select>
         {/if}
         <span class="ctl">
           <button type="button" onclick={() => move(i, -1)} disabled={i === 0} aria-label={t("profiles.up")}>↑</button>
@@ -86,6 +96,7 @@
     <button type="button" onclick={() => add("text")}>+ {t("profiles.token.text")}</button>
     <button type="button" onclick={() => add("key")}>+ {t("profiles.token.key")}</button>
     <button type="button" onclick={() => add("delay")}>+ {t("profiles.token.delay")}</button>
+    <button type="button" onclick={() => add("field")} disabled={fields.length === 0}>+ {t("profiles.token.field")}</button>
   </div>
 </fieldset>
 

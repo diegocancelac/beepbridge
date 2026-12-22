@@ -9,8 +9,10 @@
     type Profile,
     type ProfileError,
     type Snapshot,
+    type Token,
   } from "../lib/api";
   import { reason, t } from "../lib/i18n.svelte";
+  import FieldList from "./FieldList.svelte";
   import TokenList from "./TokenList.svelte";
 
   let { snap }: { snap: Snapshot } = $props();
@@ -58,6 +60,36 @@
     };
   }
 
+  /** The draft as it is saved: what the form leaves blank is left out. */
+  function clean(p: Profile): Profile {
+    for (const f of p.fields) {
+      f.label = f.label.trim();
+      if (f.type === "choice") {
+        f.options = (f.options ?? []).map((o) => o.trim()).filter((o) => o !== "");
+        if (f.default !== undefined && !f.options.includes(f.default)) delete f.default;
+      } else {
+        delete f.options;
+        if (f.type === "number") f.default = f.default?.trim();
+      }
+      if (!f.default) delete f.default;
+    }
+    return p;
+  }
+
+  const types = (id: string) => (tok: Token) => "field" in tok && tok.field === id;
+
+  const fieldUsed = (id: string) =>
+    draft !== null && (draft.before.some(types(id)) || draft.after.some(types(id)));
+
+  /** Deletes a field and the tokens that type it. */
+  function removeField(i: number): void {
+    const f = draft?.fields[i];
+    if (!draft || !f) return;
+    draft.before = draft.before.filter((tok) => !types(f.id)(tok));
+    draft.after = draft.after.filter((tok) => !types(f.id)(tok));
+    draft.fields.splice(i, 1);
+  }
+
   function load(p: Profile): void {
     draft = structuredClone($state.snapshot(p));
     original = JSON.stringify(draft);
@@ -86,8 +118,12 @@
   function message(e: unknown): string {
     const err = e as Partial<ProfileError> | undefined;
     if (err && typeof err.code === "string") {
+      if (err.code === "field" && typeof err.detail === "object") {
+        const { problem, number } = err.detail;
+        return `${t("profiles.error.invalid")}: ${t(`profiles.error.field.${problem}`, { n: number })}`;
+      }
       const base = t(`profiles.error.${err.code}`);
-      if (err.code === "cannot_test") return `${base} (${reason(err.detail)})`;
+      if (err.code === "cannot_test") return `${base} (${reason(String(err.detail))})`;
       return err.detail && err.code !== "default_undeletable" ? `${base}: ${err.detail}` : base;
     }
     return String(e);
@@ -97,6 +133,7 @@
     if (!draft) return;
     error = notice = null;
     try {
+      clean(draft);
       const id = await api.saveProfile($state.snapshot(draft));
       draft.id = id;
       original = JSON.stringify($state.snapshot(draft));
@@ -186,7 +223,7 @@
   // Live preview: the same rendering a real scan gets, computed by the PC core.
   $effect(() => {
     if (!draft) return;
-    const d = $state.snapshot(draft);
+    const d = clean($state.snapshot(draft) as Profile);
     const s = sample;
     const timer = setTimeout(() => {
       api
@@ -276,12 +313,12 @@
           {t("profiles.name")}
           <input bind:value={draft.name} maxlength="64" required />
         </label>
-        {#if draft.fields.length > 0}
-          <p class="card attention">{t("profiles.fields_kept", { n: draft.fields.length })}</p>
-        {/if}
-        <TokenList bind:tokens={draft.before} label={t("profiles.before")} />
+        {#key draft.id}
+          <FieldList bind:fields={draft.fields} used={fieldUsed} onremove={removeField} />
+        {/key}
+        <TokenList bind:tokens={draft.before} fields={draft.fields} label={t("profiles.before")} />
         <div class="code-row"><span class="badge mono">{t("profiles.code_here")}</span></div>
-        <TokenList bind:tokens={draft.after} label={t("profiles.after")} />
+        <TokenList bind:tokens={draft.after} fields={draft.fields} label={t("profiles.after")} />
 
         <fieldset class="rules">
           <legend>{t("profiles.rules")}</legend>
@@ -357,6 +394,7 @@
             {t("profiles.sample")}
             <input class="mono" bind:value={sample} maxlength="200" />
           </label>
+          {#if draft.fields.length > 0}<p class="muted">{t("profiles.preview_fields")}</p>{/if}
           {#if previewReason}
             <p class="error-text">⛔ {reason(previewReason)}</p>
           {:else}

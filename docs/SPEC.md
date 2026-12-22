@@ -1,6 +1,6 @@
 # BeepBridge — Specification
 
-Status: v0.4. Phases 1 and 2 are implemented (§16); neither is released yet. This document is the
+Status: v0.5. Phases 1 and 2 and the fields of phase 3 are implemented (§16); none is released yet. This document is the
 source of truth for scope, architecture, protocol and security. Changes to decided items go through a PR that
 updates this file first.
 
@@ -267,9 +267,15 @@ renders keystrokes from **its own** copy of the profile. Consequently:
 - Code and field values are typed as **text only**. Control characters (U+0000–U+001F,
   U+007F–U+009F) are handled per profile: `strip` (default), `space`, or `map` (e.g. GS
   → configurable text, CR/LF → Enter, HT → Tab). `map` must be chosen on the PC.
+- **A field value never presses a key.** It goes through the same control policy as the
+  code, except that under `map` a character mapped to a key is removed (only text mappings
+  apply, without control characters of their own), so a line break in a field can never
+  become Enter. The line and paragraph separators (U+2028, U+2029) count as control
+  characters in field values.
 - Per-profile `charset`: `digits`, `alnum`, `ascii-printable`, `unicode` (default:
   `unicode` without control characters). Violations fail the scan with `rejected`.
-- Per-profile `max_len` (default 512 characters, hard cap 4096).
+- Per-profile `max_len` (default 512 characters, hard cap 4096). `charset` and `max_len`
+  are about the code; a field value has its own limit of 256 characters.
 
 ### 5.7 Privacy
 
@@ -352,7 +358,8 @@ past the 2 s wait), `profile_missing`, `missing_field`,
 `uncertain`). Protocol 1.1 adds `focus_changed` (the focused window changed or could not
 be verified where focus is watched) and `release_cancelled`, both with `deferred`.
 `focus_changed` also comes with `uncertain`: typing stopped part way through the scan
-(§7.1). A peer that does not know a reason reads it as `other`.
+(§7.1). `missing_field` means a field of the profile has no value that fits it (§8);
+`too_long` also covers a field value over its limit. A peer that does not know a reason reads it as `other`.
 
 ### 6.3 Protocol versioning
 
@@ -638,24 +645,44 @@ PC**.
   arrows, F1–F24, Space; modifiers ctrl, alt, shift, meta.
 - Field types: `text`, `number`, `choice` (list of options). Modes: `each` (asked after
   every scan) and `batch` (asked at batch start, fixed until changed or the batch ends).
-- A field not referenced by any token is still recorded and exported to CSV.
-- The PC always renders with its current profile. If the scan lacks a field that the
-  profile now requires, the scan is `rejected/missing_field` rather than typed
-  incomplete. If the profile no longer exists: `rejected/profile_missing`.
+- A field not referenced by any token is still asked, recorded and exported to CSV.
+- **Definitions.** A field has an `id` (1–64 bytes, unique in the profile), a `label`
+  (1–64 printable characters), a `type`, a `mode`, `required` (default false) and an
+  optional `default` that must fit the field. A `choice` has 1–50 different options of up
+  to 64 characters; `options` means nothing for other types. A number is
+  `-?digits([.,]digits)?` and is typed as entered. At most 16 fields per profile and 256
+  characters per value. A token that names a field the profile does not have, or any
+  broken definition, makes the profile invalid: it is not saved, not imported and not
+  loaded. The editor gives each new field a random ID, so a field added later never takes
+  over the values of a deleted one.
+- The PC always renders with its current profile, and it is the PC that decides whether
+  the values of a scan can be typed. Every field is checked before anything is typed, also
+  the ones no token uses:
+  - A required field that is absent, blank or left with only control characters:
+    `rejected/missing_field`. A default never fills in a required field on the PC.
+  - A value that no longer fits its field (type or options changed):
+    `rejected/missing_field`. A value over 256 characters: `rejected/too_long`.
+  - An optional field the scan does not carry (a field added since the phone took the
+    scan) is typed with its default, or as nothing. An optional field sent empty was left
+    empty by the user and stays empty.
+  - Values of fields the profile no longer has are ignored.
+- If the profile no longer exists: `rejected/profile_missing`.
 - Built-in profile "Default": code followed by Enter. Cannot be deleted.
 - Import/export of `profiles.json` from the desktop window. Import accepts a whole
   export, a list of profiles or a single profile; items with the same ID are replaced
   and nothing is imported if any item is invalid. Import never deletes a profile.
 - Limits: name ≤ 64 characters, ≤ 64 tokens per list, text tokens ≤ 256 characters; no
-  control characters in names or text tokens (a key press is a `key` token). An invalid
-  save is refused whole and `rev` does not change. `rev` grows by one for every change
+  control characters in names or text tokens (a key press is a `key` token). The whole set
+  must fit in one `profiles` message (§6.1): a change that would make it larger is refused.
+  An invalid save is refused whole and `rev` does not change. `rev` grows by one for every change
   that is written. A `profiles.json` that cannot be parsed is kept aside as
   `profiles.json.corrupt` and the built-in profile is used; invalid or duplicate items
   are dropped on load (and the revision grows, so phones fetch the repaired set).
-- **Fields (phase 3).** Until the fields UI exists, the desktop editor does not edit
-  `fields`, but it keeps them as they are, and a profile that has fields is shown on the
-  phone as not selectable ("uses fields"). A phone whose active profile disappears or
-  becomes unselectable goes back to "Default" and tells the user once.
+- A phone lists a profile as not selectable only if it has a kind of field that app
+  version does not know. A phone whose active profile disappears or becomes unselectable
+  goes back to "Default" and tells the user once.
+- **Preview and Test in 5 s** give every field a sample value: its default, else the
+  first option, `1` for a number, or its label.
 - **Test in 5 s** types a sample code with a saved profile after five seconds, through
   the same refusals as a real scan (§7). It is not a scan: it writes no ledger entry and
   appears neither in the recent scans nor in the scan log.
@@ -677,9 +704,10 @@ PC**.
   `cooldown` (N seconds, counted from the accepted scan). Only the code that won the
   aim window is judged. Modes where a refusal is not just the label staying in view
   (`never-in-batch`, `cooldown`) tell the user "Already scanned", at most every 3 s.
-- A **batch** is, until phase 3, only a number per PC: every scan records the batch it was
-  captured in, "New batch" in the scanner menu starts the next one, and `never-in-batch`
-  looks at the scans of the current batch (discarded ones do not count).
+- A **batch** is a number per PC plus the values of its batch fields (§9.5): every scan
+  records the batch it was captured in, "New batch" in the scanner menu starts the next
+  one, and `never-in-batch` looks at the scans of the current batch (discarded ones do not
+  count).
 - Enabled formats are configurable (default: QR, EAN-13, EAN-8, UPC-A, UPC-E, Code 128,
   Code 39, ITF, DataMatrix; Code 93, Codabar, PDF417 and Aztec can be switched on). Fewer
   formats mean fewer misreads; at least one stays enabled.
@@ -720,6 +748,10 @@ by eye whether a scan reached the PC:
 | **Pending** | Stored as pending at capture (offline, PC paused/unavailable, backlog exists), or a sent scan comes back `deferred`/`unknown`, or no `received` within 3 s | distinct two-tone falling chime | two short pulses | amber snackbar "Saved as pending — not typed" with the reason and pending count; amber badge on the scanner |
 | Failed | `rejected`, `failed` or `uncertain` | low double buzz | long pulse | red snackbar with the reason, persistent until dismissed |
 
+- `uncertain` with `focus_changed` is not a doubt: **part of the scan was typed**. Phone
+  and PC say so ("Typed only in part") and tell the user to delete what was written before
+  choosing Resend, which types the whole scan again.
+
 - The pending and failed sounds are never the same as the sent sound, and the visible
   notice is shown even with sound and vibration off.
 - Sound and vibration switches are global: it is not possible to silence pending or
@@ -741,12 +773,44 @@ returning safe.
 
 ### 9.4 Local storage
 
-SQLite: scans (all states, with fields, PC, profile, batch), batches, `seq` counters,
+SQLite: scans (all states, with field values, PC, profile, batch), the batch counter, the
+values of the batch fields and the last value of each field (per PC), `seq` counters,
 paired PCs (name, addresses, port, public key, active profile), cached profiles, and
 settings in a key-value table (one store, one fewer dependency than shared
 preferences). Secure storage: the phone's private key (device-only keychain item on
 iOS). All of it is excluded from OS backups (§6.5); on Android with `allowBackup=false`
 and data extraction rules that exclude every domain.
+
+### 9.5 Fields
+
+The phone asks for the fields of the active profile; it keeps the values with each scan
+and sends them all, an empty one for an optional field left blank.
+
+- **`each` fields**: a bottom sheet after every code read, with the code on top. Numbers
+  get a numeric keyboard, choices are chips, the default is filled in and the last value
+  given is offered to be tapped, never filled in by itself.
+- **`batch` fields**: asked in a sheet when the scanner opens with a batch that has not
+  answered them and when a new batch starts; shown as chips on the scanner, each opening
+  the sheet for that field. They last for the batch, app restarts included. A change
+  applies to the scans taken afterwards only. If that sheet was dismissed, the next code
+  asks for them first.
+- **A scan is stored only once it is complete.** Until then it has no `seq`, is in no
+  queue and nothing of it is sent. Cancel, or the back gesture, discards it and says so; a
+  touch outside the sheet or a swipe does nothing. An app closed with the sheet open loses
+  that code, which was never shown as pending or sent. Its age for the grace window
+  (§6.6) counts from when it was read, not from when the sheet was confirmed.
+- **While a sheet is open nothing else is captured.** The label that opened it is not read
+  again until it has left the frame.
+- The phone checks required, number, choice and length so that the user can fix the value
+  at once; the PC checks again and decides (§8).
+- **Values belong to the scan.** They survive restarts and the offline queue, "Resend"
+  copies those of the original, and nothing changes them afterwards. They are shown with
+  the scan in its detail and in Pending.
+- **The profile changes on the PC.** With a sheet open: if its field definitions changed,
+  or the profile is gone or can no longer be used, the sheet closes, the scan is discarded
+  and a dialog says to scan it again. With scans already queued: the phone sends them as
+  they are and the PC applies the rules of §8, so a scan is typed with the current tokens
+  or rejected, never typed incomplete. Batch values that no longer fit are asked again.
 
 ## 10. CSV
 
@@ -869,8 +933,10 @@ Window sections:
    uncertain scans, scan log state and "Open scan log folder".
 2. **Phones**: pair (QR + manual data + countdown), paired devices with fingerprint,
    last seen, rename, revoke.
-3. **Profiles**: list; editor with token builder (text, key, field, delay), fields,
-   code rules; live preview of the rendered sequence; "Test in 5 s" types a sample code.
+3. **Profiles**: list; editor with token builder (text, key, field, delay), fields (add,
+   edit, reorder, delete), code rules; live preview of the rendered sequence; "Test in 5 s"
+   types a sample code. Deleting a field that a token uses asks first and removes its
+   tokens too.
 4. **Settings**: language, theme, port, mDNS, accept non-private networks, start at
    login, typing delays, backlog countdown (default 5 s), scan log on/off (default on)
    and folder, CSV
@@ -1020,12 +1086,15 @@ phase (phase 4).
 - Offline queue, grace window, backlog with release and 5 s countdown, focus watch
   (protocol 1.1).
 - Profiles editor on the PC (text, key and delay tokens, code rules, live preview, test,
-  import/export), sync to phones, active profile per PC. Fields come in phase 3.
+  import/export), sync to phones, active profile per PC.
 - Several phones with the global FIFO. `uinput` manual backend.
 - **macOS**: injector, Accessibility first-run check with the ad-hoc signing steps
   (§15.2), secure input detection, and a macOS CI job.
 
 ### Phase 3 — Fields and CSV
+
+Status: fields are implemented (manual checks in `docs/testing/phase-3.md`); the CSV scan
+log, the history screen and the export are not yet.
 
 - Field definitions, `each`/`batch` modes, batch lifecycle on the phone.
 - CSV scan log on the PC, on by default (§10.1), with the failure warnings and

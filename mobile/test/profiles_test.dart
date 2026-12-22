@@ -55,7 +55,7 @@ void main() {
       expect(ps.last.name, 'Inventory');
     });
 
-    test('profiles with fields are listed but not selectable', () {
+    test('profiles with fields this app cannot read are listed but not selectable', () {
       final ps = parseProfiles(
         profilesJson([
           item('default', 'Default'),
@@ -155,7 +155,7 @@ void main() {
     });
 
     test(
-      'profiles the PC does not offer or that need fields cannot be selected',
+      'profiles the PC does not offer or with unreadable fields cannot be selected',
       () async {
         final json = profilesJson([
           item('default', 'Default'),

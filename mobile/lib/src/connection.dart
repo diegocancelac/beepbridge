@@ -300,6 +300,7 @@ class Connection extends ChangeNotifier {
         format: s.format,
         atMs: s.capturedAt.millisecondsSinceEpoch,
         profile: s.profile,
+        fields: s.fields,
         release: release,
       ));
       return true;

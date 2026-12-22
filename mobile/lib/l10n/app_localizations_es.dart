@@ -374,13 +374,13 @@ class LEs extends L {
   String get reasonProfileMissing => 'perfil no encontrado';
 
   @override
-  String get reasonMissingField => 'falta un campo obligatorio';
+  String get reasonMissingField => 'falta un campo o no es válido';
 
   @override
   String get reasonCharset => 'caracteres no permitidos';
 
   @override
-  String get reasonTooLong => 'código demasiado largo';
+  String get reasonTooLong => 'código o campo demasiado largo';
 
   @override
   String get reasonBinary => 'código binario o vacío';
@@ -409,7 +409,7 @@ class LEs extends L {
 
   @override
   String get profileNeedsFields =>
-      'Usa campos, que esta versión de la app aún no puede rellenar';
+      'Usa un tipo de campo que esta versión de la app no puede rellenar';
 
   @override
   String profileGoneNotice(String name) {
@@ -529,7 +529,7 @@ class LEs extends L {
 
   @override
   String get uncertainHelp =>
-      'El PC no pudo saber si se tecleó. Mira la aplicación de destino: si el texto está, márcalo como tecleado; si no, reenvíalo como un escaneo nuevo.';
+      'El PC no pudo saber si se tecleó. Mira la aplicación de destino: si el texto está, márcalo como tecleado; si no, reenvíalo como un escaneo nuevo. Si solo hay una parte, bórrala antes de reenviar.';
 
   @override
   String get sendAll => 'Enviar todo';
@@ -575,5 +575,87 @@ class LEs extends L {
   @override
   String uncertainBanner(int count) {
     return '$count escaneos pueden haberse tecleado o no.';
+  }
+
+  @override
+  String batchFieldsTitle(int n) {
+    return 'Campos del lote $n';
+  }
+
+  @override
+  String get scanFieldsTitle => 'Campos de este escaneo';
+
+  @override
+  String get confirm => 'Confirmar';
+
+  @override
+  String fieldOptional(String label) {
+    return '$label (opcional)';
+  }
+
+  @override
+  String get fieldRequired => 'Obligatorio';
+
+  @override
+  String get fieldNotNumber => 'Introduce un número, como 12 o 12,5';
+
+  @override
+  String get fieldNotChoice => 'Elige una de las opciones';
+
+  @override
+  String fieldTooLong(int n) {
+    return 'Como máximo $n caracteres';
+  }
+
+  @override
+  String fieldLast(String value) {
+    return 'Último: $value';
+  }
+
+  @override
+  String fieldValue(String label, String value) {
+    return '$label: $value';
+  }
+
+  @override
+  String fieldNotSet(String label) {
+    return '$label: sin rellenar';
+  }
+
+  @override
+  String editField(String label) {
+    return 'Editar $label';
+  }
+
+  @override
+  String scanDiscarded(String code) {
+    return 'Escaneo descartado, no se ha enviado nada: $code';
+  }
+
+  @override
+  String scanDiscardedProfile(String code) {
+    return 'El perfil cambió en el PC mientras se rellenaban sus campos. El escaneo de $code se ha descartado y no se ha enviado nada. Escanéalo de nuevo.';
+  }
+
+  @override
+  String get statePartlyTyped => 'Tecleado solo en parte';
+
+  @override
+  String get partlyTypedNotice =>
+      'Solo se ha tecleado una parte del escaneo: cambió la ventana enfocada. Borra lo que quedó escrito antes de Reenviar.';
+
+  @override
+  String get partlyTypedWarning =>
+      'Borra lo que quedó escrito antes de pulsar Reenviar';
+
+  @override
+  String partlyTypedBanner(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count escaneos por comprobar; alguno se tecleó solo en parte.',
+      one: '1 escaneo se tecleó solo en parte.',
+    );
+    return '$_temp0';
   }
 }

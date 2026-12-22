@@ -76,6 +76,7 @@ abstract class Link implements RustOpaqueInterface {
     required String format,
     required PlatformInt64 atMs,
     required String profile,
+    required Map<String, String> fields,
     String? release,
   });
 

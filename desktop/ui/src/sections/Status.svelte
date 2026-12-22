@@ -30,6 +30,9 @@
     unknown: "?",
   };
   const key = (s: { device_id: string; seq: number }) => `${s.device_id}:${s.seq}`;
+  // Typing stopped part way through: some of the scan is in the window it went to.
+  const partial = (s: { status: string; reason: string | null }) =>
+    s.status === "uncertain" && s.reason === "focus_changed";
 </script>
 
 {#each snap.releases as r (r.due + r.phone)}
@@ -89,13 +92,16 @@
   <section class="card attention">
     <h2>⚠ {t("status.uncertain")}</h2>
     <p class="muted">{t("status.uncertain_help")}</p>
+    {#if snap.uncertain.some(partial)}
+      <p><strong>{t("status.partial_help")}</strong></p>
+    {/if}
     <table>
       <tbody>
         {#each snap.uncertain as s (key(s))}
           <tr>
             <td>{s.phone}</td>
             <td class="mono">#{s.seq}</td>
-            <td>{reason(s.reason)}</td>
+            <td>{partial(s) ? `${t("scan.partial")}: ${reason(s.reason)}` : reason(s.reason)}</td>
             <td class="muted">{clock(s.at)}</td>
           </tr>
         {/each}
@@ -117,7 +123,7 @@
             <td>{s.phone}</td>
             <td>
               <span aria-hidden="true">{statusIcon[s.status]}</span>
-              {t(`scan.${s.status}`)}
+              {t(partial(s) ? "scan.partial" : `scan.${s.status}`)}
               {#if s.reason}<span class="muted">({reason(s.reason)})</span>{/if}
             </td>
             <td class="mono">

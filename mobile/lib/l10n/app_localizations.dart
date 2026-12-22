@@ -739,7 +739,7 @@ abstract class L {
   /// No description provided for @reasonMissingField.
   ///
   /// In en, this message translates to:
-  /// **'required field missing'**
+  /// **'a field is missing or not valid'**
   String get reasonMissingField;
 
   /// No description provided for @reasonCharset.
@@ -751,7 +751,7 @@ abstract class L {
   /// No description provided for @reasonTooLong.
   ///
   /// In en, this message translates to:
-  /// **'code too long'**
+  /// **'code or field too long'**
   String get reasonTooLong;
 
   /// No description provided for @reasonBinary.
@@ -805,7 +805,7 @@ abstract class L {
   /// No description provided for @profileNeedsFields.
   ///
   /// In en, this message translates to:
-  /// **'Uses fields, which this app version cannot fill in yet'**
+  /// **'Uses a kind of field this app version cannot fill in'**
   String get profileNeedsFields;
 
   /// No description provided for @profileGoneNotice.
@@ -997,7 +997,7 @@ abstract class L {
   /// No description provided for @uncertainHelp.
   ///
   /// In en, this message translates to:
-  /// **'The PC could not tell whether these were typed. Look at the target app: if the text is there, mark it as typed; if not, resend it as a new scan.'**
+  /// **'The PC could not tell whether these were typed. Look at the target app: if the text is there, mark it as typed; if not, resend it as a new scan. If only part of it is there, delete that part before resending.'**
   String get uncertainHelp;
 
   /// No description provided for @sendAll.
@@ -1065,6 +1065,114 @@ abstract class L {
   /// In en, this message translates to:
   /// **'{count} scans may or may not have been typed.'**
   String uncertainBanner(int count);
+
+  /// No description provided for @batchFieldsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Batch {n} fields'**
+  String batchFieldsTitle(int n);
+
+  /// No description provided for @scanFieldsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Fields for this scan'**
+  String get scanFieldsTitle;
+
+  /// No description provided for @confirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Confirm'**
+  String get confirm;
+
+  /// No description provided for @fieldOptional.
+  ///
+  /// In en, this message translates to:
+  /// **'{label} (optional)'**
+  String fieldOptional(String label);
+
+  /// No description provided for @fieldRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Required'**
+  String get fieldRequired;
+
+  /// No description provided for @fieldNotNumber.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a number, such as 12 or 12.5'**
+  String get fieldNotNumber;
+
+  /// No description provided for @fieldNotChoice.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose one of the options'**
+  String get fieldNotChoice;
+
+  /// No description provided for @fieldTooLong.
+  ///
+  /// In en, this message translates to:
+  /// **'At most {n} characters'**
+  String fieldTooLong(int n);
+
+  /// No description provided for @fieldLast.
+  ///
+  /// In en, this message translates to:
+  /// **'Last: {value}'**
+  String fieldLast(String value);
+
+  /// No description provided for @fieldValue.
+  ///
+  /// In en, this message translates to:
+  /// **'{label}: {value}'**
+  String fieldValue(String label, String value);
+
+  /// No description provided for @fieldNotSet.
+  ///
+  /// In en, this message translates to:
+  /// **'{label}: not set'**
+  String fieldNotSet(String label);
+
+  /// No description provided for @editField.
+  ///
+  /// In en, this message translates to:
+  /// **'Edit {label}'**
+  String editField(String label);
+
+  /// No description provided for @scanDiscarded.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan discarded, nothing was sent: {code}'**
+  String scanDiscarded(String code);
+
+  /// No description provided for @scanDiscardedProfile.
+  ///
+  /// In en, this message translates to:
+  /// **'The profile changed on the PC while its fields were being filled in. The scan of {code} was discarded and nothing was sent. Scan it again.'**
+  String scanDiscardedProfile(String code);
+
+  /// No description provided for @statePartlyTyped.
+  ///
+  /// In en, this message translates to:
+  /// **'Typed only in part'**
+  String get statePartlyTyped;
+
+  /// No description provided for @partlyTypedNotice.
+  ///
+  /// In en, this message translates to:
+  /// **'Only part of the scan was typed: the window in focus changed. Delete what was written before you Resend it.'**
+  String get partlyTypedNotice;
+
+  /// No description provided for @partlyTypedWarning.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete what was written before pressing Resend'**
+  String get partlyTypedWarning;
+
+  /// No description provided for @partlyTypedBanner.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 scan was typed only in part.} other{{count} scans to check, some typed only in part.}}'**
+  String partlyTypedBanner(int count);
 }
 
 class _LDelegate extends LocalizationsDelegate<L> {
