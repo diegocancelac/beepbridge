@@ -90,7 +90,18 @@ async fn wait_view(pc: &Pc, what: &str, ok: impl Fn(&ScanLogView) -> bool) -> Sc
 
 async fn wait_file(path: &Path, rows: usize) {
     let until = Instant::now() + T;
-    while !path.is_file() || read(path).len() < rows + 1 {
+    // A new file is there before its content is.
+    let ready = || {
+        fs::read(path).is_ok_and(|bytes| {
+            bytes
+                .strip_prefix(bb_desktop::csv::BOM)
+                .is_some_and(|text| {
+                    let text = String::from_utf8_lossy(text);
+                    bb_desktop::csv::records(&text, ',').len() > rows
+                })
+        })
+    };
+    while !ready() {
         assert!(
             Instant::now() < until,
             "waiting for {rows} rows in {path:?}"
