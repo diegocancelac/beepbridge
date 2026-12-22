@@ -22,6 +22,20 @@
   const rule = `KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"`;
 </script>
 
+{#if snap.scan_log.error}
+  <section class="card error" role="alert">
+    <h2><span aria-hidden="true">✕</span> {t("log.banner_title")}</h2>
+    <p>{t(`log.error.${snap.scan_log.error.kind}`)} {t("log.banner_text", { n: snap.scan_log.pending })}</p>
+    <p class="muted mono path">{snap.scan_log.folder}</p>
+    {#if snap.scan_log.error.detail}<p class="muted">{snap.scan_log.error.detail}</p>{/if}
+    <div class="row">
+      <button class="primary" onclick={() => void api.retryScanLog()}>{t("log.retry")}</button>
+      <button onclick={() => void api.chooseScanLogFolder()}>{t("log.choose")}</button>
+      <button onclick={() => void api.openScanLogFolder().catch(() => {})}>{t("log.open")}</button>
+    </div>
+  </section>
+{/if}
+
 {#if uinputProblem}
   <section class="card attention" role="alert">
     <h2>⚠ {t("check.uinput.title")}</h2>
@@ -69,3 +83,9 @@ sudo udevadm trigger --name-match=uinput</pre></li>
     <p>{t("check.tray.text")}</p>
   </section>
 {/if}
+
+<style>
+  .path {
+    word-break: break-all;
+  }
+</style>

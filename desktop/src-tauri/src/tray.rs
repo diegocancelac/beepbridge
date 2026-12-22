@@ -139,6 +139,15 @@ pub async fn refresh(app: &AppHandle) {
     };
     let lang = i18n::resolve(&snap.settings.language);
     let connected = snap.phones.iter().filter(|p| p.connected).count();
+    // Nothing being typed is the more urgent news; otherwise a log that is not saved.
+    let log = snap
+        .scan_log
+        .error
+        .as_ref()
+        .map(|_| match snap.scan_log.pending {
+            0 => i18n::t(lang, "log.unwritable", &[]),
+            n => i18n::t(lang, "log.not_saved", &[("n", n.to_string())]),
+        });
     let status = match snap.typing {
         Typing::Unavailable => i18n::t(
             lang,
@@ -159,8 +168,14 @@ pub async fn refresh(app: &AppHandle) {
         Typing::Armed if connected == 0 => i18n::t(lang, "tray.idle", &[]),
         Typing::Armed => i18n::t(lang, "tray.connected", &[("n", connected.to_string())]),
     };
+    let failing = log.is_some();
+    let status = match log {
+        Some(log) if snap.typing != Typing::Unavailable => log,
+        _ => status,
+    };
     let counting = !snap.releases.is_empty();
-    let look = if snap.typing == Typing::Unavailable || !snap.uncertain.is_empty() || counting {
+    let attention = snap.typing == Typing::Unavailable || failing || counting;
+    let look = if attention || !snap.uncertain.is_empty() {
         Look::Attention
     } else if snap.typing == Typing::Paused {
         Look::Grey

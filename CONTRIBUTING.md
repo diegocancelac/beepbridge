@@ -44,6 +44,14 @@ commit `desktop/ui/src/generated/third-party.json` and `mobile/assets/licenses/r
 (CI fails when they are stale, or when a dependency has a disallowed licence or no
 licence text). Dart packages are covered by Flutter's own licence registry.
 
+Desktop dependencies added after the first release of the window, and why:
+
+| Crate | Why |
+|---|---|
+| `tauri-plugin-dialog` | The system's folder dialog for "Choose another folder" of the scan log (Apache-2.0/MIT, Tauri team). Called from Rust only, so the window gets no dialog or file permission. Brings `rfd` (MIT) and `tauri-plugin-fs` (Apache-2.0/MIT). |
+| `libc`, `windows-sys` | Already in the tree; the scan log needs the local time offset, and a time crate would be a new dependency. |
+| `tracing-subscriber` (tests of `bb-desktop`) | Already used by the app; a test captures the diagnostic log to prove that scanned values are not in it. |
+
 Phone app dependencies and why:
 
 | Package | Why |

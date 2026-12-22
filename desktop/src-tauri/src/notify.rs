@@ -1,11 +1,14 @@
-//! The system notice for a backlog release (SPEC §6.6 rule 5): "Typing 12 scans in 5 s into:
+//! System notices. The one for a backlog release (SPEC §6.6 rule 5): "Typing 12 scans in 5 s into:
 //! window title". It is informative: Cancel is in the tray menu, in the window and on the
 //! phone, because desktop notification buttons are not available on every system.
 //!
 //! The title of the window is shown to the user only; it is never written to a log.
+//!
+//! The scan log notices (§10.1) come from the core, which decides when there is one.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use tauri::{AppHandle, Manager};
@@ -19,6 +22,31 @@ const GATHER: Duration = Duration::from_millis(700);
 
 /// Releases already announced, by their end time, with the target the notice named.
 static ANNOUNCED: Mutex<Option<HashMap<i64, Option<String>>>> = Mutex::new(None);
+
+/// The last scan log notice shown.
+static LOG_NOTICE: AtomicU64 = AtomicU64::new(0);
+
+/// Call after every change of the core: shows a new notice about the scan log.
+pub async fn scan_log(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let Some(snap) = state.handle.snapshot().await else {
+        return;
+    };
+    let Some(notice) = snap.scan_log.notice else {
+        return;
+    };
+    if LOG_NOTICE.swap(notice.id, Ordering::SeqCst) == notice.id {
+        return;
+    }
+    let lang = i18n::resolve(&snap.settings.language);
+    let key = match (notice.failing, notice.rows) {
+        (true, 0) => "log.unwritable",
+        (true, _) => "log.not_saved",
+        (false, _) => "log.recovered",
+    };
+    let body = i18n::t(lang, key, &[("n", notice.rows.to_string())]);
+    show(app, &i18n::t(lang, "app.name", &[]), &body);
+}
 
 fn now_ms() -> i64 {
     std::time::SystemTime::now()

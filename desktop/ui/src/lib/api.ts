@@ -25,6 +25,10 @@ export interface Settings {
   scan_delay_ms: number;
   backlog_countdown_s: number;
   scan_log_enabled: boolean;
+  /** Empty for the default folder; only changed by the folder dialog. */
+  scan_log_dir: string;
+  csv_separator: "system" | "comma" | "semicolon";
+  csv_formula_guard: boolean;
   linux_backend: "auto" | "x11" | "portal" | "uinput";
   uinput_layout: string;
   uinput_variant: string;
@@ -73,6 +77,18 @@ export interface ScanView {
   at: number;
 }
 
+/** The CSV scan log on this PC (SPEC §10.1). */
+export interface ScanLogView {
+  enabled: boolean;
+  folder: string;
+  /** Rows typed and not written yet. */
+  pending: number;
+  error: {
+    kind: "folder_missing" | "no_permission" | "disk_full" | "not_responding" | "io";
+    detail: string;
+  } | null;
+}
+
 export interface Snapshot {
   name: string;
   fingerprint: string;
@@ -93,6 +109,7 @@ export interface Snapshot {
   profiles: ProfileSet;
   profile_test: ProfileTest | null;
   releases: ReleaseView[];
+  scan_log: ScanLogView;
 }
 
 export type Modifier = "ctrl" | "alt" | "shift" | "meta";
@@ -204,6 +221,10 @@ export const api = {
   testProfile: (id: string, code: string) => invoke<void>("test_profile", { id, code }),
   previewProfile: (profile: Profile, code: string) =>
     invoke<PreviewStep[]>("preview_profile", { profile, code }),
+  retryScanLog: () => invoke<void>("retry_scan_log"),
+  chooseScanLogFolder: () => invoke<void>("choose_scan_log_folder"),
+  defaultScanLogFolder: () => invoke<void>("default_scan_log_folder"),
+  openScanLogFolder: () => invoke<void>("open_scan_log_folder"),
   openLink: (target: "site" | "repo") => invoke<void>("open_link", { target }),
   onChanged: (f: () => void): Promise<UnlistenFn> => listen("bb://changed", () => f()),
   onNavigate: (f: (section: string) => void): Promise<UnlistenFn> =>

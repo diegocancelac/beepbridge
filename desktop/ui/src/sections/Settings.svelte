@@ -7,8 +7,17 @@
   // Edited copy; the live snapshot keeps refreshing underneath while the form is open.
   let draft = $state<Settings>(untrack(() => structuredClone($state.snapshot(snap.settings))));
   let saved = $state(false);
+  // Switching the log off drops the rows still waiting: ask first.
+  let confirmingOff = $state(false);
 
-  async function save(): Promise<void> {
+  async function save(confirmed = false): Promise<void> {
+    const dropsRows =
+      !draft.scan_log_enabled && snap.settings.scan_log_enabled && snap.scan_log.pending > 0;
+    if (dropsRows && !confirmed) {
+      confirmingOff = true;
+      return;
+    }
+    confirmingOff = false;
     await api.saveSettings($state.snapshot(draft));
     saved = true;
     setTimeout(() => (saved = false), 2000);
@@ -111,8 +120,58 @@
     {/if}
   </section>
 
+  <section class="card">
+    <h2>{t("log.title")}</h2>
+    <label class="check"
+      ><input type="checkbox" bind:checked={draft.scan_log_enabled} onchange={() => (confirmingOff = false)} />
+      <span>{t("settings.log.enabled")}<br /><span class="muted">{t("settings.log.help")}</span></span>
+    </label>
+    <div class="folder">
+      <span>{t("settings.log.folder")}</span>
+      <span class="muted mono path">{snap.scan_log.folder}</span>
+      <div class="row">
+        <button type="button" onclick={() => void api.chooseScanLogFolder()}>{t("log.choose")}</button>
+        {#if snap.settings.scan_log_dir}
+          <button type="button" onclick={() => void api.defaultScanLogFolder()}>{t("settings.log.default")}</button>
+        {/if}
+      </div>
+    </div>
+    <label class="field"
+      >{t("settings.log.separator")}
+      <select bind:value={draft.csv_separator}>
+        <option value="system">{t("settings.log.separator.system")}</option>
+        <option value="comma">{t("settings.log.separator.comma")}</option>
+        <option value="semicolon">{t("settings.log.separator.semicolon")}</option>
+      </select>
+    </label>
+    <label class="check"
+      ><input type="checkbox" bind:checked={draft.csv_formula_guard} />
+      <span>{t("settings.log.guard")}<br /><span class="muted">{t("settings.log.guard_help")}</span></span>
+    </label>
+  </section>
+
+  {#if confirmingOff}
+    <div class="confirm" role="alert">
+      <span class="text">{t("settings.log.off_confirm", { n: snap.scan_log.pending })}</span>
+      <button type="button" class="primary" onclick={() => void save(true)}>{t("settings.log.off_yes")}</button>
+      <button type="button" onclick={() => (confirmingOff = false)}>{t("phones.cancel")}</button>
+    </div>
+  {/if}
+
   <div class="row">
     <button class="primary" type="submit">{t("phones.save")}</button>
     {#if saved}<span role="status">✓ {t("settings.saved")}</span>{/if}
   </div>
 </form>
+
+<style>
+  .folder {
+    display: grid;
+    gap: 0.35rem;
+    margin: 0.75rem 0;
+  }
+
+  .path {
+    word-break: break-all;
+  }
+</style>
