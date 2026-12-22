@@ -65,6 +65,8 @@ Phone app dependencies and why:
 | `nsd` | Find a paired PC by mDNS when its address changed. |
 | `intl`, `flutter_localizations` | Spanish and English. |
 | `path` | Database path. |
+| `share_plus` | The system share sheet for the CSV export (BSD-3-Clause, Flutter Community Plus). The platform has no Flutter API for it. |
+| `path_provider` | The cache directory the exported file lives in until it has been shared (BSD-3-Clause, Flutter team; already in the tree through `audioplayers`). |
 | `url_launcher` | Opens the author and source links of the About screen in the system browser (BSD-3-Clause, Flutter team). |
 
 ## Checks
