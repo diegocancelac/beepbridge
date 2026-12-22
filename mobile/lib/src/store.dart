@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
+import 'history.dart';
 import 'model.dart';
 
 class Store {
@@ -128,6 +129,9 @@ class Store {
     final rows = await _db.query('kv');
     return {for (final r in rows) r['key']! as String: r['value']! as String};
   }
+
+  Future<void> deleteSetting(String key) =>
+      _db.delete('kv', where: 'key = ?', whereArgs: [key]);
 
   Future<void> writeSetting(String key, String value) => _db.insert(
         'kv',
@@ -378,4 +382,48 @@ class Store {
         profileName: r['profile_name']! as String,
         labels: (jsonDecode(r['labels']! as String) as Map<String, dynamic>).cast<String, String>(),
       );
+
+  // History ------------------------------------------------------------------------------
+
+  /// Every scan of every PC, newest first.
+  Future<List<ScanRecord>> history() async {
+    final rows = await _db.query('scans', orderBy: 'captured_at DESC, seq DESC');
+    return rows.map(_scanFrom).toList();
+  }
+
+  /// The current batch of each PC.
+  Future<Map<String, int>> currentBatches() async {
+    final settings = await readSettings();
+    return {
+      for (final pc in await _db.query('pcs', columns: ['id']))
+        pc['id']! as String: int.tryParse(settings[batchKey(pc['id']! as String)] ?? '') ?? 1,
+    };
+  }
+
+  /// Deletes from the history of [pcId] the scans [wanted] picks, as far as it is safe (see
+  /// [deletableSeqs]). It never touches `next_seq`.
+  Future<Deletion> deleteScans(String pcId, bool Function(HistoryRef) wanted) =>
+      _db.transaction((t) async {
+        final rows = await t.query('scans',
+            columns: ['seq', 'state', 'resent_of', 'batch', 'captured_at'],
+            where: 'pc_id = ?',
+            whereArgs: [pcId]);
+        final all = [
+          for (final r in rows)
+            HistoryRef(
+              seq: r['seq']! as int,
+              state: ScanState.parse(r['state']! as String),
+              resentOf: r['resent_of'] as int?,
+              batch: r['batch']! as int,
+              capturedAt: DateTime.fromMillisecondsSinceEpoch(r['captured_at']! as int),
+            ),
+        ];
+        final doomed = deletableSeqs(all, wanted);
+        final batch = t.batch();
+        for (final seq in doomed) {
+          batch.delete('scans', where: 'pc_id = ? AND seq = ?', whereArgs: [pcId, seq]);
+        }
+        await batch.commit(noResult: true);
+        return Deletion(deleted: doomed.length, kept: all.where(wanted).length - doomed.length);
+      });
 }

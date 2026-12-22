@@ -30,6 +30,28 @@ class SettingsScreen extends StatelessWidget {
 
   final AppState app;
 
+  /// A shorter time deletes scans at once, so it is asked about first.
+  Future<void> _setRetention(BuildContext context, int days) async {
+    final s = app.settings;
+    final before = s.retentionDays;
+    if (days != 0 && (before == 0 || days < before)) {
+      final l = L.of(context);
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          content: Text(l.retentionConfirm(days)),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l.cancel)),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(l.ok)),
+          ],
+        ),
+      );
+      if (!(ok ?? false)) return;
+    }
+    await s.set('retention_days', days);
+    await app.applyRetention();
+  }
+
   @override
   Widget build(BuildContext context) {
     final l = L.of(context);
@@ -152,6 +174,44 @@ class SettingsScreen extends StatelessWidget {
                           ]),
                 ),
             ],
+          ),
+          const Divider(),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+            child: Text(l.historySection, style: Theme.of(context).textTheme.titleSmall),
+          ),
+          ListTile(
+            title: Text(l.retention),
+            subtitle: DropdownButton<int>(
+              key: const ValueKey('retention'),
+              isExpanded: true,
+              value: s.retentionDays,
+              items: [
+                for (final n in retentionChoices)
+                  DropdownMenuItem(
+                      value: n, child: Text(n == 0 ? l.retentionForever : l.retentionDays(n))),
+              ],
+              onChanged: (v) => _setRetention(context, v!),
+            ),
+          ),
+          ListTile(
+            title: Text(l.csvSeparator),
+            subtitle: DropdownButton<String>(
+              isExpanded: true,
+              value: s.csvSeparator,
+              items: [
+                DropdownMenuItem(value: 'system', child: Text(l.separatorByLanguage)),
+                DropdownMenuItem(value: 'comma', child: Text(l.separatorComma)),
+                DropdownMenuItem(value: 'semicolon', child: Text(l.separatorSemicolon)),
+              ],
+              onChanged: (v) => s.set('csv_separator', v),
+            ),
+          ),
+          SwitchListTile(
+            title: Text(l.formulaGuard),
+            subtitle: Text(l.formulaGuardHelp),
+            value: s.csvGuard,
+            onChanged: (v) => s.set('csv_guard', v),
           ),
           const Divider(),
           ListTile(

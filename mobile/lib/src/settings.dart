@@ -23,6 +23,9 @@ const defaultFormats = [
 /// Every format the scanner can be asked for, in the order the settings list them.
 const allFormats = [...defaultFormats, 'code93', 'codabar', 'pdf417', 'aztec'];
 
+/// How long the history can be set to be kept, in days; 0 is forever.
+const retentionChoices = [0, 30, 90];
+
 /// Parses the stored comma separated list. Unknown names are dropped; an empty or unreadable
 /// list gives the defaults, because a scanner that reads nothing is never what was meant.
 List<String> parseFormats(String? stored) {
@@ -53,10 +56,32 @@ class Settings extends ChangeNotifier {
   /// short drop (SPEC §6.6 rule 2). 0 turns it off: everything held becomes backlog.
   int graceS = 10;
 
+  /// Days the history is kept; 0 keeps it until the user clears it (SPEC §10.2).
+  int retentionDays = 0;
+
+  /// `system` (by language), `comma` or `semicolon`, for exported files (SPEC §10.3).
+  String csvSeparator = 'system';
+
+  /// Keep a spreadsheet from reading an exported value as a formula.
+  bool csvGuard = true;
+
   /// Enabled barcode formats, by the names the scanner screen maps (`scanFormatNames`).
   List<String> formats = List.of(defaultFormats);
   String? activePc;
   String phoneName = Platform.isIOS ? 'iPhone' : 'Android';
+
+  /// An unreadable value keeps everything: it must never delete by mistake.
+  static int _retention(int? days) => retentionChoices.contains(days) ? days! : 0;
+
+  static String _separator(String? value) =>
+      value == 'comma' || value == 'semicolon' ? value! : 'system';
+
+  /// The separator of an export for an app shown in [languageCode].
+  String separatorFor(String languageCode) => switch (csvSeparator) {
+        'comma' => ',',
+        'semicolon' => ';',
+        _ => languageCode == 'es' ? ';' : ',',
+      };
 
   Future<void> load() async {
     final m = await _store.readSettings();
@@ -71,6 +96,9 @@ class Settings extends ChangeNotifier {
     duplicateCooldownS = (int.tryParse(m['duplicate_cooldown_s'] ?? '') ?? 5).clamp(1, 600);
     formats = parseFormats(m['formats']);
     graceS = (int.tryParse(m['grace_s'] ?? '') ?? 10).clamp(0, 60);
+    retentionDays = _retention(int.tryParse(m['retention_days'] ?? ''));
+    csvSeparator = _separator(m['csv_separator']);
+    csvGuard = (m['csv_guard'] ?? 'true') == 'true';
     final a = m['active_pc'];
     activePc = (a == null || a.isEmpty) ? null : a;
     phoneName = m['phone_name'] ?? phoneName;
@@ -106,6 +134,14 @@ class Settings extends ChangeNotifier {
       case 'grace_s':
         graceS = (value! as int).clamp(0, 60);
         value = graceS;
+      case 'retention_days':
+        retentionDays = _retention(value as int?);
+        value = retentionDays;
+      case 'csv_separator':
+        csvSeparator = _separator(value as String?);
+        value = csvSeparator;
+      case 'csv_guard':
+        csvGuard = value! as bool;
       case 'formats':
         formats = parseFormats((value! as List<String>).join(','));
         value = formats.join(',');
