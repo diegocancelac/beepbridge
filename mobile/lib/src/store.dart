@@ -13,7 +13,7 @@ class Store {
 
   final Database _db;
 
-  static const _version = 5;
+  static const _version = 6;
 
   static Future<Store> open({DatabaseFactory? factory, String? path}) async {
     final f = factory ?? databaseFactory;
@@ -36,6 +36,11 @@ class Store {
           }
           if (from < 5) {
             await db.execute("ALTER TABLE scans ADD COLUMN fields TEXT NOT NULL DEFAULT '{}'");
+          }
+          if (from < 6) {
+            await db.execute("ALTER TABLE scans ADD COLUMN profile_name TEXT NOT NULL DEFAULT ''");
+            await db.execute("ALTER TABLE scans ADD COLUMN labels TEXT NOT NULL DEFAULT '{}'");
+            await _fillNames(db);
           }
         },
         onConfigure: (db) async {
@@ -75,6 +80,8 @@ class Store {
               batch INTEGER NOT NULL DEFAULT 0,
               resent_of INTEGER,
               fields TEXT NOT NULL DEFAULT '{}',
+              profile_name TEXT NOT NULL DEFAULT '',
+              labels TEXT NOT NULL DEFAULT '{}',
               PRIMARY KEY (pc_id, seq)
             )''');
           await db.execute('CREATE INDEX scans_state ON scans (pc_id, state)');
@@ -82,6 +89,35 @@ class Store {
       ),
     );
     return Store._(db);
+  }
+
+  /// Gives the scans from before schema 6 the profile name and field labels their PC has
+  /// cached now: the best there is. What it no longer has keeps its ID.
+  static Future<void> _fillNames(Database db) async {
+    final batch = db.batch();
+    for (final pc in await db.query('pcs', columns: ['id', 'profiles_json'])) {
+      final known = profileNames(pc['profiles_json'] as String?);
+      final rows = await db.query('scans',
+          columns: ['seq', 'profile', 'fields'], where: 'pc_id = ?', whereArgs: [pc['id']]);
+      for (final r in rows) {
+        final id = r['profile']! as String;
+        final values = jsonDecode(r['fields']! as String) as Map<String, dynamic>;
+        final profile = known[id];
+        batch.update(
+          'scans',
+          {
+            'profile_name': profile?.name ?? (id == defaultProfileId ? 'Default' : id),
+            'labels': jsonEncode({
+              for (final e in (profile?.labels ?? const <String, String>{}).entries)
+                if (values.containsKey(e.key)) e.key: e.value,
+            }),
+          },
+          where: 'pc_id = ? AND seq = ?',
+          whereArgs: [pc['id'], r['seq']],
+        );
+      }
+    }
+    await batch.commit(noResult: true);
   }
 
   Future<void> close() => _db.close();
@@ -205,6 +241,8 @@ class Store {
     int batch = 0,
     int? resentOf,
     Map<String, String> fields = const {},
+    String profileName = '',
+    Map<String, String> labels = const {},
   }) =>
       _db.transaction((t) async {
         final rows = await t.query('pcs', columns: ['next_seq'], where: 'id = ?', whereArgs: [pcId]);
@@ -221,6 +259,8 @@ class Store {
           batch: batch,
           resentOf: resentOf,
           fields: fields,
+          profileName: profileName,
+          labels: labels,
         );
         await t.insert('scans', _scanRow(s));
         await t.update('pcs', {'next_seq': seq + 1}, where: 'id = ?', whereArgs: [pcId]);
@@ -318,6 +358,8 @@ class Store {
         'batch': s.batch,
         'resent_of': s.resentOf,
         'fields': jsonEncode(s.fields),
+        'profile_name': s.profileName,
+        'labels': jsonEncode(s.labels),
       };
 
   ScanRecord _scanFrom(Map<String, Object?> r) => ScanRecord(
@@ -333,5 +375,7 @@ class Store {
         batch: r['batch']! as int,
         resentOf: r['resent_of'] as int?,
         fields: (jsonDecode(r['fields']! as String) as Map<String, dynamic>).cast<String, String>(),
+        profileName: r['profile_name']! as String,
+        labels: (jsonDecode(r['labels']! as String) as Map<String, dynamic>).cast<String, String>(),
       );
 }

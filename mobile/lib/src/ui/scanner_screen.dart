@@ -768,7 +768,7 @@ class ScanList extends StatelessWidget {
         padding: const EdgeInsets.all(20),
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(s.code, style: Theme.of(ctx).textTheme.titleMedium),
-          if (fieldSummary(book.profileById(s.profile), s) case final values when values.isNotEmpty)
+          if (fieldSummary(s) case final values when values.isNotEmpty)
             Text(values),
           const SizedBox(height: 8),
           Text('#${s.seq} · ${scanStateText(l, s, online: online)}'

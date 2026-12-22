@@ -71,7 +71,7 @@ class _PendingScreenState extends State<PendingScreen> {
 
   /// The line under a code, with the field values that will be typed with it.
   Widget _details(ScanRecord s, List<String> parts) {
-    final values = fieldSummary(book.profileById(s.profile), s);
+    final values = fieldSummary(s);
     return Text([parts.join(' · '), if (values.isNotEmpty) values].join('\n'));
   }
 

@@ -471,6 +471,8 @@ class ScanBook extends ChangeNotifier {
           profile: p.id,
           batch: batch,
           fields: values,
+          profileName: p.name,
+          labels: {for (final f in p.fields) f.id: f.label},
         );
         if (announce) _emit(Outcome.captured, scan: s);
         if (each.isNotEmpty) await _remember(p.id, each);
@@ -593,6 +595,8 @@ class ScanBook extends ChangeNotifier {
           batch: batch,
           resentOf: seq,
           fields: old.fields,
+          profileName: old.profileName,
+          labels: old.labels,
         );
         s
           ..reason = 'backlog'

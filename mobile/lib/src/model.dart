@@ -54,6 +54,8 @@ class ScanRecord {
     this.batch = 0,
     this.resentOf,
     this.fields = const {},
+    this.profileName = '',
+    this.labels = const {},
   }) : updatedAt = updatedAt ?? capturedAt;
 
   final String pcId;
@@ -73,6 +75,13 @@ class ScanRecord {
 
   /// Field values by field ID, as they were when the scan was taken. Never changed after.
   final Map<String, String> fields;
+
+  /// Name of [profile] when the scan was taken, so that history and exports keep it if the
+  /// profile is renamed or deleted on the PC.
+  final String profileName;
+
+  /// Field labels by field ID when the scan was taken, in the profile's order.
+  final Map<String, String> labels;
 
   /// The PC stopped part way through typing it because the window in focus changed: some of
   /// it is in that window.
@@ -97,6 +106,8 @@ class ScanRecord {
         batch: batch,
         resentOf: resentOf,
         fields: fields,
+        profileName: profileName,
+        labels: labels,
       );
 }
 
@@ -213,6 +224,30 @@ List<PhoneProfile> parseProfiles(String? json) {
   } catch (_) {
     return const [builtin];
   }
+}
+
+/// Profile names and field labels by profile ID, from the cached `profiles.items` JSON,
+/// including fields of kinds this app cannot ask for.
+Map<String, ({String name, Map<String, String> labels})> profileNames(String? json) {
+  final out = <String, ({String name, Map<String, String> labels})>{};
+  if (json == null || json.isEmpty) return out;
+  try {
+    for (final raw in jsonDecode(json) as List) {
+      if (raw case {'id': final String id}) {
+        final name = raw['name'];
+        out[id] = (
+          name: name is String && name.trim().isNotEmpty ? name.trim() : id,
+          labels: {
+            for (final f in (raw['fields'] as List?) ?? const [])
+              if (f case {'id': final String fieldId, 'label': final String label}) fieldId: label,
+          },
+        );
+      }
+    }
+  } catch (_) {
+    // An unreadable cache names nothing.
+  }
+  return out;
 }
 
 /// A paired PC as the phone remembers it.
