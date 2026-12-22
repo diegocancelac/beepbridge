@@ -5,6 +5,9 @@
   let { snap }: { snap: Snapshot } = $props();
   let editing = $state<string | null>(null);
   let newName = $state("");
+  // The phone waiting for the user to confirm its removal. Asked in the page: not every
+  // webview shows the native dialog.
+  let revoking = $state<string | null>(null);
 
   function remaining(expires: number): string {
     const s = Math.max(0, Math.round((expires - Date.now()) / 1000));
@@ -16,8 +19,9 @@
     return t(`pair.result.${r}`);
   }
 
-  async function revoke(id: string, name: string): Promise<void> {
-    if (confirm(t("phones.revoke_confirm", { name }))) await api.revoke(id);
+  async function revoke(id: string): Promise<void> {
+    revoking = null;
+    await api.revoke(id);
   }
 
   async function saveName(id: string): Promise<void> {
@@ -107,9 +111,23 @@
                   newName = ph.name;
                 }}>{t("phones.rename")}</button
               >
-              <button class="danger" onclick={() => void revoke(ph.id, ph.name)}>{t("phones.revoke")}</button>
+              <button class="danger" onclick={() => (revoking = ph.id)}>{t("phones.revoke")}</button>
             </td>
           </tr>
+          {#if revoking === ph.id}
+            <tr>
+              <td colspan="3">
+                <div class="confirm" role="alert">
+                  <span class="text">
+                    <span aria-hidden="true">⚠</span>
+                    {t("phones.revoke_confirm", { name: ph.name })}
+                  </span>
+                  <button class="danger" onclick={() => void revoke(ph.id)}>{t("phones.revoke")}</button>
+                  <button onclick={() => (revoking = null)}>{t("phones.cancel")}</button>
+                </div>
+              </td>
+            </tr>
+          {/if}
         {/each}
       </tbody>
     </table>

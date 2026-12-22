@@ -14,7 +14,7 @@
   } = $props();
 
   // The field waiting for the user to confirm its deletion. Asked in the page: not every
-  // webview shows `confirm()`.
+  // webview shows the native dialog.
   let asking = $state<string | null>(null);
 
   function ask(i: number, id: string): void {
