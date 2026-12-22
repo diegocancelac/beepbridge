@@ -190,6 +190,9 @@ pub struct Rendered {
     pub actions: Vec<Action>,
     pub char_delay_ms: u32,
     pub scan_delay_ms: u32,
+    /// `(label, value)` of every field of the profile, in its order, with the value the scan
+    /// has for it after the rules: what the scan log records.
+    pub fields: Vec<(String, String)>,
 }
 
 /// Renders a scan. Errors are the `rejected` reason.
@@ -206,7 +209,16 @@ pub fn render(profiles: &ProfileSet, scan: &Scan) -> Result<Rendered, Reason> {
     render_tokens(&profile.before, &values, &mut out)?;
     render_code(profile, &scan.code, &mut out)?;
     render_tokens(&profile.after, &values, &mut out)?;
+    let fields = profile
+        .fields
+        .iter()
+        .map(|def| {
+            let value = values.get(def.id.as_str()).cloned().unwrap_or_default();
+            (def.label.clone(), value)
+        })
+        .collect();
     Ok(Rendered {
+        fields,
         actions: out.0,
         char_delay_ms: profile.char_delay_ms,
         scan_delay_ms: profile.scan_delay_ms,

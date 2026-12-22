@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -18,7 +19,7 @@ use bb_core::noise::PeerInfo;
 use bb_core::pair_uri::{self, PairUri};
 use bb_core::profile::{Profile, ProfileSet};
 use bb_core::rng::SharedRng;
-use bb_core::time::rfc3339_utc;
+use bb_core::time::{parse_rfc3339, rfc3339_utc};
 use bb_inject::{BackendKind, Injector, Unavailable};
 use serde::Serialize;
 use tokio::net::TcpListener;
@@ -26,9 +27,11 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 
 use crate::conn::{self, ConnCtx, PairTicket};
 use crate::ledger::Ledger;
+use crate::localtime::{self, Offset};
 use crate::net::{is_private, local_addresses};
 use crate::profiles::{ProfileError, Profiles};
 use crate::render;
+use crate::scanlog::{self, IoHook, LogError, LogReport, LogWriter};
 use crate::store::{self, Devices, Dirs, Settings};
 use crate::typist::{self, Clock, FocusRead, Job, Outcome, ScanControl, Typist, TypistEvent};
 
@@ -38,6 +41,8 @@ pub const QUEUE_LIMIT: usize = 200;
 pub const PAIRING_WINDOW_MS: i64 = 5 * 60 * 1000;
 pub const PAIRING_MAX_FAILURES: u32 = 3;
 const RECENT_LIMIT: usize = 50;
+/// A scan log that stays broken is notified again after this long.
+const LOG_NOTICE_AGAIN_MS: i64 = 15 * 60 * 1000;
 const PURGE_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 /// Housekeeping period. A release re-reads the focused window every second tick.
 const TICK: Duration = Duration::from_millis(250);
@@ -107,6 +112,10 @@ pub enum Command {
     /// Cancels every release that is counting down or waiting to be typed (the tray menu and
     /// the banner). What is already being typed is not interrupted.
     CancelReleases,
+    /// "Retry now" of the scan log warning.
+    RetryScanLog,
+    /// "Choose another folder"; empty goes back to the default one.
+    SetScanLogDir(String),
     /// The injector produced a new Wayland restore token (or cleared it).
     SetPortalToken(Option<String>),
     Shutdown(oneshot::Sender<()>),
@@ -180,6 +189,29 @@ pub struct Snapshot {
     pub profile_test: Option<ProfileTestView>,
     /// Backlog releases counting down, oldest first.
     pub releases: Vec<ReleaseView>,
+    pub scan_log: ScanLogView,
+}
+
+/// The CSV scan log as the window and the tray show it (SPEC §10.1).
+#[derive(Debug, Clone, Serialize)]
+pub struct ScanLogView {
+    pub enabled: bool,
+    pub folder: String,
+    /// Rows typed and not written yet.
+    pub pending: usize,
+    pub error: Option<LogError>,
+    /// The latest thing to tell the user with a system notification.
+    pub notice: Option<LogNotice>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LogNotice {
+    /// Goes up with every notice, so that each one is shown once.
+    pub id: u64,
+    /// `true`: the log cannot be written and `rows` wait. `false`: it recovered and `rows`
+    /// were written.
+    pub failing: bool,
+    pub rows: usize,
 }
 
 /// A backlog release that has not started typing yet (SPEC §6.6).
@@ -224,6 +256,30 @@ pub struct Config {
     /// Override the mDNS setting (tests turn it off).
     pub mdns: Option<bool>,
     pub clock: Option<Clock>,
+    /// `en` or `es`, the language of the system, for what follows it (the CSV separator).
+    pub system_language: String,
+    /// Local time zone of the scan log; `None` is the system's.
+    pub offset: Option<Offset>,
+    pub log: LogOptions,
+}
+
+/// Timings of the scan log writer, which tests shorten.
+#[derive(Clone)]
+pub struct LogOptions {
+    pub retry: Duration,
+    pub stall: Duration,
+    /// Runs before each access to the log folder.
+    pub hook: Option<IoHook>,
+}
+
+impl Default for LogOptions {
+    fn default() -> Self {
+        Self {
+            retry: scanlog::RETRY,
+            stall: scanlog::STALL,
+            hook: None,
+        }
+    }
 }
 
 /// Handle to a running desktop core.
@@ -302,6 +358,8 @@ struct Queued {
     seq: u64,
     rendered: render::Rendered,
     code: String,
+    /// What the scan log will say, if it is on when the scan is typed.
+    row: Option<String>,
     /// The release it came with, if any.
     release: Option<String>,
     /// Focused window it must be typed into (set when its countdown ends).
@@ -365,6 +423,32 @@ struct Hub {
     clock: Clock,
     mdns: Option<crate::mdns::Advertiser>,
     mdns_wanted: bool,
+    system_language: String,
+    offset: Offset,
+    log: LogWriter,
+    log_stall: Duration,
+    log_error: Option<LogError>,
+    /// Rows written while the log was failing, for the "recovered" notice.
+    log_recovered: usize,
+    /// When the failure was last notified.
+    log_notified_at: i64,
+    log_notice: Option<LogNotice>,
+}
+
+/// Where and how the log is written with these settings.
+fn log_target(dirs: &Dirs, settings: &Settings, system_language: &str) -> scanlog::Target {
+    let chosen = !settings.scan_log_dir.is_empty();
+    scanlog::Target {
+        enabled: settings.scan_log_enabled,
+        dir: if chosen {
+            PathBuf::from(&settings.scan_log_dir)
+        } else {
+            dirs.default_scan_log()
+        },
+        create_dir: !chosen,
+        separator: settings.separator(system_language),
+        guard: settings.csv_formula_guard,
+    }
 }
 
 fn now_ms() -> i64 {
@@ -405,6 +489,9 @@ pub async fn start(cfg: Config) -> std::io::Result<Handle> {
     if recovered > 0 {
         tracing::warn!("{recovered} ledger entries recovered after an unclean stop");
     }
+    if let Err(e) = ledger.set_logging(settings.scan_log_enabled) {
+        tracing::error!("cannot drop the pending scan log rows: {e}");
+    }
     if let Err(e) = ledger.purge(clock()) {
         tracing::error!("ledger purge failed: {e}");
     }
@@ -419,12 +506,25 @@ pub async fn start(cfg: Config) -> std::io::Result<Handle> {
     let (typ_tx, typ_rx) = mpsc::unbounded_channel();
     let self_focused = Arc::new(AtomicBool::new(false));
     let backend = cfg.injector.kind();
+    let offset = cfg.offset.unwrap_or_else(localtime::system);
+    // Before the typing thread: what is pending now is what an earlier run left.
+    let (log_tx, log_rx) = mpsc::unbounded_channel();
+    let log = LogWriter::start(
+        scanlog::Params {
+            ledger: ledger.clone(),
+            events: log_tx,
+            retry: cfg.log.retry,
+            hook: cfg.log.hook,
+        },
+        log_target(&cfg.dirs, &settings, &cfg.system_language),
+    );
     let typist = Typist::spawn(
         cfg.injector,
         ledger.clone(),
         self_focused.clone(),
         typ_tx,
         clock.clone(),
+        offset.clone(),
     );
     typist.prepare();
 
@@ -460,6 +560,14 @@ pub async fn start(cfg: Config) -> std::io::Result<Handle> {
         clock,
         mdns: None,
         mdns_wanted,
+        system_language: cfg.system_language,
+        offset,
+        log,
+        log_stall: cfg.log.stall,
+        log_error: None,
+        log_recovered: 0,
+        log_notified_at: 0,
+        log_notice: None,
     };
     hub.update_mdns();
 
@@ -495,7 +603,7 @@ pub async fn start(cfg: Config) -> std::io::Result<Handle> {
     });
 
     tokio::spawn(async move {
-        hub.run(cmd_rx, conn_rx, typ_rx, allow_public).await;
+        hub.run(cmd_rx, conn_rx, typ_rx, log_rx, allow_public).await;
     });
 
     Ok(Handle {
@@ -512,6 +620,7 @@ impl Hub {
         mut cmd: mpsc::UnboundedReceiver<Command>,
         mut conns: mpsc::UnboundedReceiver<FromConn>,
         mut typist: mpsc::UnboundedReceiver<TypistEvent>,
+        mut log: mpsc::UnboundedReceiver<LogReport>,
         allow_public: Arc<AtomicBool>,
     ) {
         let mut tick = tokio::time::interval(TICK);
@@ -530,6 +639,7 @@ impl Hub {
                 }
                 Some(m) = conns.recv() => self.on_conn(m),
                 Some(e) = typist.recv() => self.on_typist(e),
+                Some(r) = log.recv() => self.on_log(r),
                 _ = tick.tick() => self.on_tick(),
                 _ = purge.tick() => {
                     if let Err(e) = self.ledger.lock().unwrap_or_else(|e| e.into_inner()).purge((self.clock)()) {
@@ -564,7 +674,11 @@ impl Hub {
             } else {
                 self.focus.title.clone()
             },
-            warnings: vec![],
+            warnings: self
+                .log_error
+                .iter()
+                .map(|_| "scan_log_failing".to_owned())
+                .collect(),
         }
     }
 
@@ -635,6 +749,77 @@ impl Hub {
             let _ = s.tx.send(ToConn::Close(None));
         }
         self.mdns = None;
+        self.log.stop();
+    }
+
+    // ----- scan log --------------------------------------------------------------------
+
+    fn pending_log_rows(&self) -> usize {
+        self.ledger
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pending_log_rows()
+            .unwrap_or(0)
+    }
+
+    fn notify_log(&mut self, failing: bool, rows: usize) {
+        self.log_notified_at = (self.clock)();
+        let id = self.log_notice.as_ref().map_or(1, |n| n.id + 1);
+        self.log_notice = Some(LogNotice { id, failing, rows });
+    }
+
+    /// Takes in whether the log can be written: warnings start and clear here.
+    fn set_log_error(&mut self, error: Option<LogError>) {
+        match (&self.log_error, &error) {
+            (None, Some(_)) => {
+                self.log_recovered = 0;
+                let pending = self.pending_log_rows();
+                self.notify_log(true, pending);
+            }
+            (Some(_), None) if self.settings.scan_log_enabled => {
+                self.notify_log(false, self.log_recovered);
+            }
+            _ => {}
+        }
+        self.log_error = error;
+    }
+
+    fn on_log(&mut self, r: LogReport) {
+        if !self.log.is_current(r.generation) {
+            return;
+        }
+        let failing = self.log_error.is_some();
+        self.log_recovered += r.written;
+        let error = r.error.filter(|_| self.settings.scan_log_enabled);
+        self.set_log_error(error);
+        // While it fails, the number of pending rows changes too.
+        if failing || self.log_error.is_some() {
+            self.changed();
+        }
+    }
+
+    /// Settings changed: tell the writer, and the ledger whether to keep row data.
+    fn apply_log_settings(&mut self) {
+        let enabled = self.settings.scan_log_enabled;
+        if let Err(e) = self
+            .ledger
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .set_logging(enabled)
+        {
+            tracing::error!("cannot drop the pending scan log rows: {e}");
+        }
+        if !enabled {
+            self.set_log_error(None);
+        }
+        let target = log_target(&self.dirs, &self.settings, &self.system_language);
+        self.log.configure(target, self.log_stall);
+    }
+
+    fn save_settings(&self) {
+        if let Err(e) = store::write_json(&self.dirs.settings(), &self.settings) {
+            tracing::error!("cannot save settings.json: {e}");
+        }
     }
 
     // ----- UI commands -----------------------------------------------------------------
@@ -708,14 +893,16 @@ impl Hub {
             Command::UpdateSettings(s) => {
                 let mut s = *s;
                 s.clamp();
-                // The restore token is owned by the injector, never by the UI.
+                // The restore token is owned by the injector, never by the UI, and the scan
+                // log folder is only changed with `SetScanLogDir`: an open form must not
+                // undo a folder chosen meanwhile.
                 s.portal_restore_token = self.settings.portal_restore_token.clone();
+                s.scan_log_dir = self.settings.scan_log_dir.clone();
                 let mdns_changed = s.mdns != self.settings.mdns
                     || s.display_name() != self.settings.display_name();
                 self.settings = s;
-                if let Err(e) = store::write_json(&self.dirs.settings(), &self.settings) {
-                    tracing::error!("cannot save settings.json: {e}");
-                }
+                self.save_settings();
+                self.apply_log_settings();
                 if mdns_changed {
                     self.mdns = None;
                     self.mdns_wanted = self.settings.mdns;
@@ -750,9 +937,14 @@ impl Hub {
             Command::ResetInjectorPermission => self.typist.reset_permission(),
             Command::SetPortalToken(token) => {
                 self.settings.portal_restore_token = token;
-                if let Err(e) = store::write_json(&self.dirs.settings(), &self.settings) {
-                    tracing::error!("cannot save settings.json: {e}");
-                }
+                self.save_settings();
+            }
+            Command::RetryScanLog => self.log.wake(),
+            Command::SetScanLogDir(dir) => {
+                self.settings.scan_log_dir = dir;
+                self.settings.clamp();
+                self.save_settings();
+                self.apply_log_settings();
             }
             Command::Shutdown(_) => unreachable!("handled in run"),
         }
@@ -832,6 +1024,16 @@ impl Hub {
             warnings: state.warnings,
             profiles: self.profiles.set().clone(),
             profile_test: self.profile_test.clone(),
+            scan_log: ScanLogView {
+                enabled: self.settings.scan_log_enabled,
+                folder: log_target(&self.dirs, &self.settings, &self.system_language)
+                    .dir
+                    .display()
+                    .to_string(),
+                pending: self.pending_log_rows(),
+                error: self.log_error.clone(),
+                notice: self.log_notice.clone(),
+            },
             releases: self
                 .releases
                 .iter()
@@ -922,6 +1124,18 @@ impl Hub {
         {
             self.profile_test = None;
             self.changed();
+        }
+        if self.settings.scan_log_enabled {
+            // A drive that hangs gives no error to report: it is noticed here.
+            if self.log_error.is_none() && self.log.stalled(self.log_stall) {
+                self.set_log_error(Some(LogError::not_responding()));
+                self.changed();
+            } else if self.log_error.is_some() && now - self.log_notified_at >= LOG_NOTICE_AGAIN_MS
+            {
+                let pending = self.pending_log_rows();
+                self.notify_log(true, pending);
+                self.changed();
+            }
         }
         if let Some(p) = &self.pairing
             && p.active_conn.is_none()
@@ -1205,9 +1419,11 @@ impl Hub {
             self.changed();
             return;
         }
+        let row = self.log_row(&device, &scan, &rendered);
         let queued = Queued {
             device,
             seq,
+            row,
             rendered,
             code: scan.code,
             release: scan.release,
@@ -1223,6 +1439,31 @@ impl Hub {
             }
         }
         self.changed();
+    }
+
+    /// What the scan log will say of this scan. Kept in memory until it is typed; whether it
+    /// is stored at all depends on the log being on then.
+    fn log_row(
+        &self,
+        device: &DeviceId,
+        scan: &Scan,
+        rendered: &render::Rendered,
+    ) -> Option<String> {
+        let profile = self.profiles.set().get(&scan.profile)?;
+        let scanned_at = parse_rfc3339(&scan.at)
+            .map(|ms| localtime::rfc3339_local(ms, &self.offset))
+            .unwrap_or_else(|| scan.at.clone());
+        let row = scanlog::Row {
+            scanned_at,
+            phone: self.phone_name(device),
+            device_id: device.to_hex(),
+            seq: scan.seq,
+            code: scan.code.clone(),
+            format: scan.fmt.clone(),
+            profile: profile.name.clone(),
+            fields: rendered.fields.clone(),
+        };
+        serde_json::to_string(&row).ok()
     }
 
     /// Adds a scan to its release, opening the countdown for the first one (SPEC §6.6 rule 5).
@@ -1494,6 +1735,7 @@ impl Hub {
             char_delay_ms: self.settings.char_delay_ms,
             scan_delay_ms: self.settings.scan_delay_ms,
             expect_focus: q.expect_focus.clone(),
+            log_row: q.row.clone(),
             control: control.clone(),
         });
         self.inflight = Some(Inflight { scan: q, control });
@@ -1551,6 +1793,7 @@ impl Hub {
                 outcome,
                 ..
             } => {
+                self.log.wake();
                 let inflight = self
                     .inflight
                     .take()

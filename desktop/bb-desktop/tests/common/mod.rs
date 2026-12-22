@@ -46,8 +46,18 @@ impl Pc {
     }
 
     pub async fn start_with(dir: &Path, inj: RecordingInjector, clock: Arc<AtomicI64>) -> Self {
+        Self::start_config(dir, inj, clock, |_| {}).await
+    }
+
+    /// The same, with changes to the configuration.
+    pub async fn start_config(
+        dir: &Path,
+        inj: RecordingInjector,
+        clock: Arc<AtomicI64>,
+        change: impl FnOnce(&mut Config),
+    ) -> Self {
         let c = clock.clone();
-        let handle = bb_desktop::start(Config {
+        let mut config = Config {
             dirs: Dirs::in_dir(dir),
             injector: Box::new(inj.clone()),
             rng: SharedRng::os(),
@@ -55,9 +65,14 @@ impl Pc {
             bind: Some("127.0.0.1:0".parse().unwrap()),
             mdns: Some(false),
             clock: Some(Arc::new(move || c.load(Ordering::SeqCst))),
-        })
-        .await
-        .expect("desktop core starts");
+            system_language: "en".into(),
+            offset: None,
+            log: Default::default(),
+        };
+        change(&mut config);
+        let handle = bb_desktop::start(config)
+            .await
+            .expect("desktop core starts");
         // Let the typing thread report availability.
         tokio::time::sleep(Duration::from_millis(50)).await;
         Self {
@@ -256,6 +271,26 @@ impl Phone {
                 }
                 Decoded::Msg(m) => return Some(m),
                 Decoded::Ignored(_) => continue,
+            }
+        }
+    }
+
+    /// Waits for a `state` whose warnings are these. Other messages are kept for `recv`.
+    pub async fn warnings_become(&mut self, expected: &[&str]) {
+        loop {
+            let frame = match tokio::time::timeout(T, self.io.read()).await {
+                Ok(Ok(Some(f))) => f,
+                Ok(_) => panic!("connection closed while waiting for a state"),
+                Err(_) => panic!("timed out waiting for warnings {expected:?}"),
+            };
+            let plain = self.t.decrypt(&frame).expect("decrypts");
+            match PcMsg::decode(&plain, Some(PROTOCOL_VERSION)).unwrap() {
+                Decoded::Msg(PcMsg::State(s)) if s.warnings == expected => return,
+                Decoded::Msg(PcMsg::State(_)) | Decoded::Ignored(_) => {}
+                Decoded::Msg(PcMsg::Profiles { rev, items }) => {
+                    self.profiles_seen.push((rev, items));
+                }
+                Decoded::Msg(m) => self.pending.push(m),
             }
         }
     }

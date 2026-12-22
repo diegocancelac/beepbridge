@@ -22,6 +22,7 @@ use bb_inject::{Action, BackendKind, InjectError, Injector, MAC_UNITS_PER_EVENT,
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::ledger::Ledger;
+use crate::localtime::{self, Offset};
 use crate::render::Rendered;
 
 /// How long to wait for physical modifier keys to be released (SPEC §7).
@@ -76,6 +77,8 @@ pub struct Job {
     /// scans, which keep the window that has focus when they start, and where the OS exposes
     /// no focus.
     pub expect_focus: Option<String>,
+    /// The row for the scan log, stored with `typing` if the log is on.
+    pub log_row: Option<String>,
     pub(crate) control: Arc<ScanControl>,
 }
 
@@ -158,6 +161,7 @@ impl Typist {
         self_focused: Arc<AtomicBool>,
         events: UnboundedSender<TypistEvent>,
         clock: Clock,
+        offset: Offset,
     ) -> Self {
         let (tx, rx) = mpsc::channel::<Cmd>();
         let handle = thread::Builder::new()
@@ -180,6 +184,7 @@ impl Typist {
                                 &self_focused,
                                 &job,
                                 &clock,
+                                &offset,
                                 &events,
                             );
                             let _ = events.send(TypistEvent::Done {
@@ -466,6 +471,7 @@ fn run(
     self_focused: &AtomicBool,
     job: &Job,
     clock: &Clock,
+    offset: &Offset,
     events: &UnboundedSender<TypistEvent>,
 ) -> (Outcome, Option<String>) {
     let target = match preflight(inj, self_focused, events, || job.control.stop_reason()) {
@@ -480,15 +486,21 @@ fn run(
     };
 
     // Durable `typing` before the first keystroke. If it cannot be written, do not type.
+    let row;
     {
         let mut start = job.control.0.lock().unwrap_or_else(|e| e.into_inner());
         if let ScanStart::Stopped(reason) = *start {
             return (Outcome::Refused(reason), None);
         }
         let mut l = ledger.lock().unwrap_or_else(|e| e.into_inner());
-        if let Err(e) = l.set_status(&job.device, job.seq, Status::Typing, None, clock()) {
-            tracing::error!("cannot record typing for seq {}: {e}", job.seq);
-            return (Outcome::Refused(Reason::InjectionUnavailable), target);
+        let now = clock();
+        let stamp = localtime::rfc3339_local(now, offset);
+        match l.begin_typing(&job.device, job.seq, job.log_row.as_deref(), &stamp, now) {
+            Ok(id) => row = id,
+            Err(e) => {
+                tracing::error!("cannot record typing for seq {}: {e}", job.seq);
+                return (Outcome::Refused(Reason::InjectionUnavailable), target);
+            }
         }
         *start = ScanStart::Typing;
     }
@@ -514,14 +526,16 @@ fn run(
     // Stopped before the first keystroke: back to `received`, which the hub moves to
     // `deferred` as for every refusal.
     if matches!(outcome, Outcome::Refused(_)) {
-        if let Err(e) = l.withdraw_typing(&job.device, job.seq, clock()) {
+        if let Err(e) = l.withdraw_typing(&job.device, job.seq, row, clock()) {
             // The entry stays `typing`: it is never typed again.
             tracing::error!("cannot withdraw seq {}: {e}", job.seq);
         }
         return (outcome, target);
     }
     let (status, reason) = outcome.status();
-    if let Err(e) = l.set_status(&job.device, job.seq, status, reason, clock()) {
+    let now = clock();
+    let stamp = localtime::rfc3339_local(now, offset);
+    if let Err(e) = l.finish_typing(&job.device, job.seq, row, status, reason, &stamp, now) {
         // The entry stays `typing` and becomes `uncertain` on the next start; the phone is
         // still told the truth now.
         tracing::error!("cannot record final status for seq {}: {e}", job.seq);
@@ -563,6 +577,7 @@ mod tests {
         let ledger = Mutex::new(Ledger::in_memory().unwrap());
         let self_focused = AtomicBool::new(false);
         let clock: Clock = Arc::new(|| 0);
+        let offset: Offset = Arc::new(|_| 0);
         let (events, _rx) = tokio::sync::mpsc::unbounded_channel();
 
         let cases = [
@@ -577,6 +592,7 @@ mod tests {
                 actions: vec![Action::Text("1".into())],
                 char_delay_ms: profile,
                 scan_delay_ms: 0,
+                fields: vec![],
             };
 
             let mut probe = DelayProbe::default();
@@ -595,10 +611,19 @@ mod tests {
                 char_delay_ms: setting,
                 scan_delay_ms: 0,
                 expect_focus: None,
+                log_row: None,
                 control: Arc::default(),
             };
             let mut probe = DelayProbe::default();
-            let (outcome, _) = run(&mut probe, &ledger, &self_focused, &job, &clock, &events);
+            let (outcome, _) = run(
+                &mut probe,
+                &ledger,
+                &self_focused,
+                &job,
+                &clock,
+                &offset,
+                &events,
+            );
             assert_eq!((outcome, probe.0), (Outcome::Typed, Some(expected)));
         }
     }

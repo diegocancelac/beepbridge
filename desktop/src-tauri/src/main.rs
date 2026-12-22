@@ -137,6 +137,9 @@ fn main() {
                 bind: None,
                 mdns: None,
                 clock: None,
+                system_language: i18n::system().into(),
+                offset: None,
+                log: Default::default(),
             }))?;
             // The tray counts as available only when the desktop shows tray icons *and* the
             // icon was really created: closing the window relies on it.

@@ -23,6 +23,15 @@ qrcode = { version = "0.15", default-features = false, features = ["svg"] }
 gethostname = "1"
 dirs = "7"
 
+# The local time offset for the scan log. Both are already in the tree.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Time"] }
+
 [dev-dependencies]
+# Captures the diagnostic log, to prove scanned values are not in it.
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
 tempfile = "3"

@@ -16,6 +16,8 @@ pub struct Dirs {
     pub config: PathBuf,
     /// `ledger.db`, `logs/`.
     pub data: PathBuf,
+    /// The user's documents folder: the scan log goes to `BeepBridge/` inside it.
+    pub documents: PathBuf,
 }
 
 impl Dirs {
@@ -25,6 +27,7 @@ impl Dirs {
             let p = PathBuf::from(home);
             return Ok(Self {
                 config: p.clone(),
+                documents: p.join("Documents"),
                 data: p,
             });
         }
@@ -41,13 +44,25 @@ impl Dirs {
             let d = dirs::config_dir().ok_or_else(missing)?.join("BeepBridge");
             (d.clone(), d)
         };
-        Ok(Self { config, data })
+        // On Linux the XDG user directory, which may not be configured.
+        let documents = std::env::var_os("XDG_DOCUMENTS_DIR")
+            .map(PathBuf::from)
+            .filter(|p| cfg!(target_os = "linux") && p.is_absolute())
+            .or_else(dirs::document_dir)
+            .or_else(|| dirs::home_dir().map(|h| h.join("Documents")))
+            .ok_or_else(missing)?;
+        Ok(Self {
+            config,
+            data,
+            documents,
+        })
     }
 
     pub fn in_dir(dir: &Path) -> Self {
         Self {
             config: dir.to_owned(),
             data: dir.to_owned(),
+            documents: dir.join("Documents"),
         }
     }
 
@@ -79,6 +94,11 @@ impl Dirs {
 
     pub fn logs(&self) -> PathBuf {
         self.data.join("logs")
+    }
+
+    /// Where the scan log goes unless the user chose another folder.
+    pub fn default_scan_log(&self) -> PathBuf {
+        self.documents.join("BeepBridge")
     }
 }
 
@@ -189,6 +209,12 @@ pub struct Settings {
     pub scan_delay_ms: u32,
     pub backlog_countdown_s: u32,
     pub scan_log_enabled: bool,
+    /// Folder of the scan log; empty means `Documents/BeepBridge`.
+    pub scan_log_dir: String,
+    /// `system` (by language), `comma` or `semicolon`.
+    pub csv_separator: String,
+    /// Keep a spreadsheet from reading a value of the scan log as a formula.
+    pub csv_formula_guard: bool,
     pub linux_backend: LinuxBackend,
     /// Keyboard layout (xkb name, e.g. `es`) the `uinput` backend types with; empty means
     /// the system's.
@@ -210,6 +236,9 @@ impl Default for Settings {
             scan_delay_ms: 0,
             backlog_countdown_s: 5,
             scan_log_enabled: true,
+            scan_log_dir: String::new(),
+            csv_separator: "system".into(),
+            csv_formula_guard: true,
             linux_backend: LinuxBackend::Auto,
             uinput_layout: String::new(),
             uinput_variant: String::new(),
@@ -232,6 +261,15 @@ impl Settings {
         if !matches!(self.theme.as_str(), "system" | "light" | "dark") {
             self.theme = "system".into();
         }
+        if !matches!(
+            self.csv_separator.as_str(),
+            "system" | "comma" | "semicolon"
+        ) {
+            self.csv_separator = "system".into();
+        }
+        if !Path::new(&self.scan_log_dir).is_absolute() {
+            self.scan_log_dir.clear();
+        }
         // xkb layout and variant names are short ASCII words; anything else is not one.
         for name in [&mut self.uinput_layout, &mut self.uinput_variant] {
             *name = name
@@ -246,6 +284,21 @@ impl Settings {
             .filter(|c| !c.is_control())
             .take(64)
             .collect();
+    }
+
+    /// The separator of the scan log: the one set, or the usual one of the language, which
+    /// `system_language` (`en` or `es`) gives when the setting follows the system.
+    pub fn separator(&self, system_language: &str) -> char {
+        let language = match self.language.as_str() {
+            "system" => system_language,
+            set => set,
+        };
+        match self.csv_separator.as_str() {
+            "comma" => ',',
+            "semicolon" => ';',
+            _ if language == "es" => ';',
+            _ => ',',
+        }
     }
 
     /// The name phones see.
@@ -366,6 +419,25 @@ mod tests {
     #[test]
     fn there_is_no_default_character_delay_outside_windows() {
         assert_eq!(Settings::default().char_delay_ms, 0);
+    }
+
+    #[test]
+    fn the_separator_follows_the_language_unless_set() {
+        let mut s = Settings::default();
+        assert_eq!((s.separator("en"), s.separator("es")), (',', ';'));
+        s.language = "es".into();
+        assert_eq!(s.separator("en"), ';');
+        s.language = "en".into();
+        assert_eq!(s.separator("es"), ',');
+        s.csv_separator = "semicolon".into();
+        assert_eq!(s.separator("es"), ';');
+        s.csv_separator = "tab".into();
+        s.scan_log_dir = "relative/folder".into();
+        s.clamp();
+        assert_eq!(
+            (s.csv_separator.as_str(), s.scan_log_dir.as_str()),
+            ("system", "")
+        );
     }
 
     #[test]
