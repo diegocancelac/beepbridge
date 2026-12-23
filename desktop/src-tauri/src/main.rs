@@ -13,6 +13,7 @@ mod notify;
 mod tray;
 
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use bb_desktop::store::{self, Dirs, LinuxBackend, Settings};
 use bb_desktop::{Command, Config, Event, Handle};
@@ -24,6 +25,8 @@ pub struct AppState {
     pub handle: Handle,
     pub tray_available: bool,
     pub tray: Mutex<Option<tray::Tray>>,
+    /// The folder dialog is open: it is BeepBridge's own window, so nothing is typed into it.
+    pub folder_dialog: AtomicBool,
 }
 
 /// Shows the window, creating it again if it was closed.
@@ -125,6 +128,7 @@ fn main() {
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_window(app, None);
         }))
@@ -137,6 +141,9 @@ fn main() {
                 bind: None,
                 mdns: None,
                 clock: None,
+                system_language: i18n::system().into(),
+                offset: None,
+                log: Default::default(),
             }))?;
             // The tray counts as available only when the desktop shows tray icons *and* the
             // icon was really created: closing the window relies on it.
@@ -151,6 +158,7 @@ fn main() {
                 handle: handle.clone(),
                 tray_available: tray.is_some() && tray_available(),
                 tray: Mutex::new(tray),
+                folder_dialog: AtomicBool::new(false),
             });
 
             // Forward new Wayland restore tokens to the core, which owns settings.json.
@@ -166,12 +174,14 @@ fn main() {
             let mut events = handle.subscribe();
             tauri::async_runtime::spawn(async move {
                 tray::refresh(&app_handle).await;
+                notify::scan_log(&app_handle).await;
                 loop {
                     match events.recv().await {
                         Ok(Event::Changed) | Ok(Event::Paired(_)) => {
                             let _ = app_handle.emit("bb://changed", ());
                             tray::refresh(&app_handle).await;
                             notify::release_started(&app_handle).await;
+                            notify::scan_log(&app_handle).await;
                         }
                         Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
                             let _ = app_handle.emit("bb://changed", ());
@@ -185,14 +195,19 @@ fn main() {
         .on_window_event(|window, event| {
             let state = window.state::<AppState>();
             match event {
-                WindowEvent::Focused(f) => state.handle.set_self_focused(*f),
+                WindowEvent::Focused(f) => {
+                    let own = *f || state.folder_dialog.load(Ordering::SeqCst);
+                    state.handle.set_self_focused(own);
+                }
                 WindowEvent::CloseRequested { api, .. } => {
                     if close_action(state.tray_available) == CloseAction::KeepMinimised {
                         api.prevent_close();
                         let _ = window.minimize();
                     }
                 }
-                WindowEvent::Destroyed => state.handle.set_self_focused(false),
+                WindowEvent::Destroyed => state
+                    .handle
+                    .set_self_focused(state.folder_dialog.load(Ordering::SeqCst)),
                 _ => {}
             }
         })
@@ -215,6 +230,10 @@ fn main() {
             commands::import_profiles,
             commands::test_profile,
             commands::preview_profile,
+            commands::retry_scan_log,
+            commands::choose_scan_log_folder,
+            commands::default_scan_log_folder,
+            commands::open_scan_log_folder,
         ])
         .build(tauri::generate_context!());
 

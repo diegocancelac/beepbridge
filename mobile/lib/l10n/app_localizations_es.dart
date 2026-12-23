@@ -658,4 +658,142 @@ class LEs extends L {
     );
     return '$_temp0';
   }
+
+  @override
+  String get history => 'Historial';
+
+  @override
+  String get historyEmpty => 'Todavía no hay escaneos';
+
+  @override
+  String get historyNoMatch => 'Ningún escaneo coincide con el filtro';
+
+  @override
+  String get historySearch => 'Buscar código o campo';
+
+  @override
+  String get allStates => 'Todos los estados';
+
+  @override
+  String get allPcs => 'Todos los PC';
+
+  @override
+  String batchTitle(int n) {
+    return 'Lote $n';
+  }
+
+  @override
+  String get earlierScans => 'Escaneos anteriores';
+
+  @override
+  String scanCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count escaneos',
+      one: '1 escaneo',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get currentBatch => 'Lote actual';
+
+  @override
+  String get exportCsv => 'Exportar CSV';
+
+  @override
+  String get exportDates => 'Exportar por fechas';
+
+  @override
+  String get exportNothing => 'No hay escaneos en esas fechas';
+
+  @override
+  String get exportFailed => 'No se ha podido compartir el fichero';
+
+  @override
+  String get deleteBatch => 'Borrar lote';
+
+  @override
+  String get deleteAll => 'Borrar todo el historial';
+
+  @override
+  String get delete => 'Borrar';
+
+  @override
+  String get deleteBatchConfirm =>
+      '¿Borrar este lote del historial? No se puede deshacer.';
+
+  @override
+  String get deleteAllConfirm =>
+      '¿Borrar todo el historial? No se puede deshacer.';
+
+  @override
+  String get deleteKeeps =>
+      'Se conservan los escaneos pendientes y los que aún tienes que revisar. Se olvidan los valores sugeridos de los campos.';
+
+  @override
+  String get deleteCurrentBatch =>
+      'Incluye el lote actual: sus códigos se podrán volver a escanear.';
+
+  @override
+  String deletedSummary(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count escaneos borrados',
+      one: '1 escaneo borrado',
+      zero: 'No se ha borrado nada',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String keptSummary(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Se conservan $count: pendientes o por revisar',
+      one: 'Se conserva 1: pendiente o por revisar',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get historySection => 'Historial y exportación';
+
+  @override
+  String get retention => 'Conservar el historial';
+
+  @override
+  String get retentionForever => 'Hasta que lo borre';
+
+  @override
+  String retentionDays(int n) {
+    return '$n días';
+  }
+
+  @override
+  String retentionConfirm(int n) {
+    return 'Los escaneos de más de $n días se borran ahora y en adelante. Se conservan los pendientes, los que hay que revisar y el lote actual.';
+  }
+
+  @override
+  String get csvSeparator => 'Separador CSV';
+
+  @override
+  String get separatorByLanguage => 'Según el idioma';
+
+  @override
+  String get separatorComma => 'Coma (,)';
+
+  @override
+  String get separatorSemicolon => 'Punto y coma (;)';
+
+  @override
+  String get formulaGuard => 'Proteger contra fórmulas';
+
+  @override
+  String get formulaGuardHelp =>
+      'Antepone \' a los valores que empiezan por = + - @, para que una hoja de cálculo no los ejecute.';
 }

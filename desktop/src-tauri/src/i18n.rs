@@ -20,13 +20,16 @@ pub fn resolve(pref: &str) -> &'static str {
     match pref {
         "en" => "en",
         "es" => "es",
-        _ => {
-            if system_language().starts_with("es") {
-                "es"
-            } else {
-                "en"
-            }
-        }
+        _ => system(),
+    }
+}
+
+/// `en` or `es`, the language of the OS.
+pub fn system() -> &'static str {
+    if system_language().starts_with("es") {
+        "es"
+    } else {
+        "en"
     }
 }
 

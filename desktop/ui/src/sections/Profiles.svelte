@@ -41,6 +41,9 @@
   let mapChar = $state("U+001D");
   let mapKind = $state<"text" | "key">("text");
   let mapValue = $state("|");
+  // The profile waiting for the user to confirm its deletion, by ID. Asked in the page: not
+  // every webview shows the native dialog.
+  let deleting = $state<string | null>(null);
 
   const dirty = $derived(draft !== null && JSON.stringify($state.snapshot(draft)) !== original);
   const isNew = $derived(draft !== null && draft.id === "");
@@ -91,6 +94,7 @@
   }
 
   function load(p: Profile): void {
+    deleting = null;
     draft = structuredClone($state.snapshot(p));
     original = JSON.stringify(draft);
   }
@@ -145,7 +149,7 @@
 
   async function remove(): Promise<void> {
     if (!draft || draft.id === "" || draft.id === "default") return;
-    if (!confirm(t("profiles.delete_confirm", { name: draft.name }))) return;
+    deleting = null;
     error = notice = null;
     try {
       await api.deleteProfile(draft.id);
@@ -420,9 +424,21 @@
           <button type="button" onclick={duplicate}>{t("profiles.duplicate")}</button>
           <div class="spacer"></div>
           {#if !isNew && draft.id !== "default"}
-            <button type="button" class="danger" onclick={() => void remove()}>{t("profiles.delete")}</button>
+            <button type="button" class="danger" onclick={() => (deleting = draft?.id ?? null)}>
+              {t("profiles.delete")}
+            </button>
           {/if}
         </div>
+        {#if deleting !== null && deleting === draft.id}
+          <div class="confirm" role="alert">
+            <span class="text">
+              <span aria-hidden="true">⚠</span>
+              {t("profiles.delete_confirm", { name: draft.name })}
+            </span>
+            <button type="button" class="danger" onclick={() => void remove()}>{t("profiles.delete")}</button>
+            <button type="button" onclick={() => (deleting = null)}>{t("phones.cancel")}</button>
+          </div>
+        {/if}
         {#if dirty && !isNew}<p class="muted">{t("profiles.test_needs_save")}</p>{/if}
         {#if test}
           <p class="card attention" role="status">
@@ -497,6 +513,17 @@
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
     gap: 0 1rem;
+  }
+
+  /* A long option must not widen its column: the label wraps and the control shrinks. */
+  .grid .field {
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+  }
+
+  .grid select,
+  .grid input:not([type="checkbox"]) {
+    width: 100%;
   }
 
   .maps {

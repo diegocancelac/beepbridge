@@ -110,6 +110,7 @@ class ScanBook extends ChangeNotifier {
     this.receivedTimeout = const Duration(seconds: 3),
     Duration Function()? graceWindow,
     String Function()? releaseId,
+    this.onNewBatch,
   })  : _clock = clock ?? DateTime.now,
         _grace = graceWindow ?? (() => const Duration(seconds: 10)),
         _newReleaseId = releaseId ?? newReleaseId;
@@ -121,6 +122,10 @@ class ScanBook extends ChangeNotifier {
   final Duration Function() _grace;
   final String Function() _newReleaseId;
 
+  /// A batch ended: retention may now remove it.
+  final Future<void> Function()? onNewBatch;
+
+  final _historyDeleted = StreamController<void>.broadcast();
   final _feedback = StreamController<FeedbackEvent>.broadcast();
   final _profileGone = StreamController<String>.broadcast();
   final Map<int, Timer> _waitingReceived = {};
@@ -151,6 +156,10 @@ class ScanBook extends ChangeNotifier {
   /// Emits the name of the active profile when the PC removed it (or made it unusable) and the
   /// phone went back to the built-in one.
   Stream<String> get profileGone => _profileGone.stream;
+
+  /// Emits after scans were deleted from the history, so that what was read from it (the
+  /// codes of the batch) is read again.
+  Stream<void> get historyDeleted => _historyDeleted.stream;
 
   /// Profile new scans are captured with (SPEC §8).
   PhoneProfile get profile => pc.effectiveProfile;
@@ -354,7 +363,22 @@ class ScanBook extends ChangeNotifier {
     await store.writeSetting(Store.batchKey(pc.id), '$batch');
     await _storeBatchValues();
     notifyListeners();
+    await onNewBatch?.call();
   }
+
+  // History ------------------------------------------------------------------------------
+
+  /// Scans were deleted. With [forgetSuggestions] (the user cleared history), the values
+  /// last given to the fields go too.
+  Future<void> historyChanged({bool forgetSuggestions = false}) => _locked(() async {
+        if (_disposed) return;
+        if (forgetSuggestions) {
+          _lastValues = {};
+          await store.deleteSetting(Store.lastValuesKey(pc.id));
+        }
+        await _reload();
+        if (!_historyDeleted.isClosed) _historyDeleted.add(null);
+      });
 
   // Fields -------------------------------------------------------------------------------
 
@@ -471,6 +495,8 @@ class ScanBook extends ChangeNotifier {
           profile: p.id,
           batch: batch,
           fields: values,
+          profileName: p.name,
+          labels: {for (final f in p.fields) f.id: f.label},
         );
         if (announce) _emit(Outcome.captured, scan: s);
         if (each.isNotEmpty) await _remember(p.id, each);
@@ -593,6 +619,8 @@ class ScanBook extends ChangeNotifier {
           batch: batch,
           resentOf: seq,
           fields: old.fields,
+          profileName: old.profileName,
+          labels: old.labels,
         );
         s
           ..reason = 'backlog'
@@ -677,6 +705,7 @@ class ScanBook extends ChangeNotifier {
     linkLost();
     _feedback.close();
     _profileGone.close();
+    _historyDeleted.close();
     _disposed = true;
     super.dispose();
   }

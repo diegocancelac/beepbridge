@@ -385,8 +385,8 @@ apps tell the user which one to update.
 - The PC keeps a **ledger** (SQLite) of every `(device_id, seq)` it has received, with
   status and timestamps.
 - Before typing a scan, the PC writes `typing` and syncs to disk; after the injector
-  returns, it writes `typed` (or `failed`) and, if the scan log is on, tries to append
-  its row (§10.1). Then it sends the `ack`.
+  returns, it writes `typed` (or `failed`) and sends the `ack`. The CSV scan log
+  (§10.1) is written from the ledger afterwards and never delays the `ack`.
 - A `scan` whose `(device_id, seq)` is already in the ledger is never queued again; the
   PC re-sends its current status. Retransmissions are therefore harmless.
 - On start, any ledger entry left in `typing` becomes `uncertain/crashed`. It is
@@ -781,6 +781,28 @@ preferences). Secure storage: the phone's private key (device-only keychain item
 iOS). All of it is excluded from OS backups (§6.5); on Android with `allowBackup=false`
 and data extraction rules that exclude every domain.
 
+Each scan also keeps the **profile name and field labels** it was taken with, so that
+history and exports still name them after the profile is changed or deleted on the PC; a
+resend copies them from its original. Scans stored before this was recorded are given what
+the PC's cached profiles say at upgrade, and keep the IDs where nothing is known.
+
+**Deleting history** (clearing by hand, and retention) only removes settled scans: a final
+state, and not an `uncertain` scan that nobody has resent or marked as typed. Pending and
+sent-unconfirmed scans are never touched, and `next_seq` is never reset.
+
+- A scan and everything resent from it form one chain, which is deleted whole or kept
+  whole, and only if all of it can be deleted: an `uncertain` scan counts as dealt with
+  only while the scan that resent it exists, so deleting that one alone would offer the
+  original for "Resend" again and type it twice.
+- **Retention** (30 or 90 days; by default history is kept until cleared) removes chains
+  whose scans are all older than the limit and outside the current batch of their PC. It
+  runs at start, when the app returns to the foreground, when the setting changes and when
+  a batch ends.
+- **Clearing by hand** removes a batch or everything. It may remove the current batch: it
+  says so first, because `never-in-batch` then accepts its codes again. It also forgets
+  the last values suggested for the fields of the PCs cleared (not the values of the
+  current batch fields, which the next scans need).
+
 ### 9.5 Fields
 
 The phone asks for the fields of the active profile; it keeps the values with each scan
@@ -821,63 +843,100 @@ default** and can be switched off in Settings.
 
 - Folder: `Documents/BeepBridge/` in the user's documents directory (Windows
   `%USERPROFILE%\Documents`, macOS `~/Documents`, Linux `$XDG_DOCUMENTS_DIR`, falling
-  back to `~/Documents`). The folder can be changed in Settings.
+  back to `~/Documents`). Another folder can be chosen with the system's folder dialog.
+  The default folder is created when missing; a chosen one is not: if it is gone (a drive
+  that is not plugged in), that is a failure, not a reason to write somewhere else.
 - While the log is off, no row data is kept anywhere on the PC for it; switching it back
   on logs from the next typed scan. Scans typed while it was off are never logged.
-- One file per day and profile: `YYYY-MM-DD_<profile-slug>.csv`. The header is fixed
-  when the file is created; if the profile's field list or the formula-guard setting
-  changes that day, a new file `YYYY-MM-DD_<profile-slug>_2.csv` (then `_3`, …) is
-  started, so a header never lies about its rows.
-- Columns: `typed_at`, `scanned_at`, `status`, `phone`, `device_id`, `seq`, `code`,
-  `format`, `profile`, then one column per field of the profile (label as header).
+- One file per day and profile: `YYYY-MM-DD_<profile-slug>.csv`, the day being that of
+  `typed_at`. The slug holds the letters and digits of the profile name in lower case,
+  with anything else as a single `-`, at most 40 characters, `profile` if nothing is left,
+  and a `-profile` suffix for names Windows reserves (`CON`, `NUL`, `COM1`…), so that no
+  name can leave the folder.
+- A row goes to the highest numbered file of its day and profile that has the same header
+  and formula guard and can be written; otherwise the next one is started, `_2`, `_3`, …
+  So a changed field list, separator or guard, and a file locked by another program
+  (typically Excel on Windows), all continue in a new file, and a header never lies about
+  its rows. The PC records the guard each file was started with and never appends to a
+  non-empty file it has no record of. A program that does not lock the file (LibreOffice
+  on Linux, for instance) does not make the PC move on: saving from it overwrites what was
+  appended meanwhile.
+- Columns: `typed_at`, `scanned_at`, `status`, `phone`, `device_id`, `seq`, `code` (as
+  scanned), `format`, `profile`, then one column per field of the profile (label as
+  header, and the value the profile was typed with).
 - `status` is `typed`, or `uncertain` for scans whose typing was interrupted by a crash
-  or a focus change (they may have been typed, whole or in part).
-- Durability: when the PC writes `typing` to the ledger, the row's data is stored with
-  it as a **pending log row**. After `typed` is recorded, the PC tries to append the row
-  to the CSV and fsync it; on success the row data is removed from the ledger. The
-  `ack` is sent after this attempt, whether it succeeded or not: logging never delays
-  or blocks typing. On start, every pending row is appended (with `uncertain` if its
-  entry was left in `typing`). A crash therefore never loses a log row nor writes one
-  twice: rows carry `device_id` + `seq`, and an append that finds the same key among
-  the file's last rows is skipped.
-- If today's file is locked by another program (typically Excel on Windows), the PC
-  continues in the next suffixed file (`_2`, `_3`, …) with the same header.
-- **If no file can be written** (folder removed, disk full, no permission), the PC
-  **keeps typing** and warns prominently until the log recovers:
+  or a focus change (they may have been typed, whole or in part). Failed, refused and
+  cancelled scans leave no row.
+- **Durability.** The row's data is stored in the ledger database in the same transaction
+  as `typing`, as a **pending log row** in a table of its own whose increasing ID is the
+  order of typing: the rows of a phone that is removed or paired again stay. The final
+  state and the row's status are written in one transaction, and the `ack` goes out then:
+  **it does not wait for the CSV**, because the row is already safe. A separate thread
+  appends the pending rows, oldest first, fsyncs, and removes them. It never holds the
+  ledger lock while it touches the folder, so a slow or dead drive delays neither typing
+  nor the answers to the phones.
+- **After a crash.** On start, the row of an entry left in `typing` becomes `uncertain`.
+  A row pending at start may already be in a file (the run ended between the append and
+  the removal), so before appending it the PC looks for a complete record with the same
+  `typed_at`, `device_id` and `seq` among the files of its day and profile, and cuts off a
+  record left half written. `device_id` + `seq` alone does not name a row for ever: a
+  phone that forgets the PC and pairs again starts at `seq` 1. Rows typed by the running
+  app are never skipped.
+- **If no file can be written** (folder removed, disk full, no permission, or no answer
+  for 10 s), the PC **keeps typing** and warns prominently until the log recovers:
   - the tray icon switches to the attention state and its menu's first line reads
-    "Scan log not saved: N rows pending";
+    "Scan log not saved: N rows pending" ("The scan log folder cannot be written" while
+    nothing is pending); if typing itself is unavailable, that is shown instead;
   - one system notification when the failure starts (not one per scan), repeated only
     if it is still failing after 15 minutes;
   - a persistent red banner at the top of every window section, with the reason, the
     pending row count, "Retry now", "Choose another folder" and "Open folder";
   - `state.warnings` includes `scan_log_failing`, so every connected phone shows a
     persistent banner "PC is not saving the scan log".
-- Pending rows stay in the ledger, in typing order, and are retried every 5 s and
-  whenever the folder setting changes. When writing works again they are appended in
-  order, the warnings clear, and one notification says "Scan log recovered: N rows
-  written". Ledger entries with pending rows are never purged.
-- Switching the log off while rows are pending asks for confirmation ("N pending rows
-  will not be written") and, if confirmed, deletes them.
+- The folder is also tried at start and when the settings change, so that a problem shows
+  before the first scan.
+- Pending rows are retried every 5 s, on "Retry now" and whenever a log setting changes.
+  When writing works again they are appended in order, the warnings clear, and one
+  notification says "Scan log recovered: N rows written". Ledger entries with pending rows
+  are never purged.
+- If another folder is chosen while the old one does not answer, writing moves on to the
+  new one at once. A write that was stuck may still finish in the old folder, so that row
+  can end up in both.
+- Closing the app waits at most 2 s for pending rows; the rest are written at the next
+  start.
+- Switching the log off while rows are pending asks for confirmation ("Pending rows that
+  will not be written: N") and, if confirmed, deletes them.
 - BeepBridge never deletes or rotates these files; they belong to the user.
 - The Status screen has "Open scan log folder".
 
 ### 10.2 Export from the phone
 
-- Exported from the phone, per batch or for a date range, via the system share sheet.
-- Includes every state (typed, pending, failed, discarded), unlike the PC log.
-- Columns: `scanned_at` (RFC 3339 local with offset), `code`, `format`, `pc`,
-  `profile`, `status`, `batch`, then one column per field label (union across profiles).
-- History retention: until the user clears it (setting: keep 30/90 days/forever).
+- Exported from the phone via the system share sheet: one batch (from its menu in
+  History, whole whatever the filter) or a range of dates (local days, both included).
+- Includes every state (`unsent`, `sent`, `queued`, `typed`, `rejected`, `failed`,
+  `uncertain`, `discarded`), unlike the PC log.
+- Columns: `scanned_at` (RFC 3339 local with offset), `code`, `format`, `pc` (the name the
+  phone shows), `profile` (its name when scanned), `status`, `batch`, then one column per
+  field label (union across profiles, in order of first appearance; a label a profile uses
+  twice gets two columns).
+- The file holds scanned codes. It is written to the app's cache directory and deleted at
+  once if the share sheet is closed without picking anything; otherwise after 10 minutes,
+  before the next export, at the next start or when history is cleared, whichever comes
+  first.
+- History retention: until the user clears it (setting: keep 30 days, 90 days, forever;
+  default forever). A shorter time is asked about before it deletes (§9.4).
 
 ### 10.3 Common format rules
 
-- RFC 4180 quoting, UTF-8 with BOM (Excel compatibility). Separator setting on each
-  app: comma (default in English) or semicolon (default in Spanish, matching Excel's
-  locale).
+- RFC 4180 quoting, UTF-8 with BOM (Excel compatibility), CRLF line ends. Values with a
+  comma, semicolon, tab, quote or line break are quoted whichever separator is in use, so
+  that no spreadsheet splits one into a new cell. Separator setting on each app: by
+  language (comma in English, semicolon in Spanish, matching Excel's locale; the default),
+  comma or semicolon.
 - Timestamps in RFC 3339, local time with offset.
 - Formula-injection guard (default on): values starting with `=`, `+`, `-`, `@`, tab or
-  CR get a leading `'`. Can be switched off for purely numeric workflows. On the PC a
-  change starts a new file, so one file never mixes both styles.
+  CR get a leading `'`, headers and names included. Can be switched off for purely numeric
+  workflows. On the PC a change starts a new file, so one file never mixes both styles.
 
 ## 11. Screens
 
@@ -905,7 +964,9 @@ default** and can be switched off in Settings.
    "Mark as typed" when the user checked the target. The scanner shows a banner with
    Review / Send / Discard for the backlog, one for uncertain scans, and a countdown banner
    with Cancel while a release counts down; the pending badge opens this screen.
-7. **History**: batches and scans; filter; export CSV; clear.
+7. **History** (from the scanner's menu): the batches of each PC and their scans, newest
+   first; filter by text (code or field value), state and PC; export a batch or a date
+   range (§10.2); delete a batch or everything (§9.4).
 8. **PC detail**: rename locally, choose profile (one active profile per PC; the choice
    is kept when the PC is paired again), fingerprint, forget (warns with the
    number of sent-unconfirmed scans that may already have been typed).
@@ -1008,8 +1069,8 @@ Owner pushes a tag `vX.Y.Z`; `release.yml` builds everything and attaches it to 
 
 From phase 2 the CI `macos` job already builds the universal (`universal-apple-darwin`) `.app`
 with the ad-hoc signature, checks it (both architectures, `Signature=adhoc`, no team
-identity, `NSLocalNetworkUsageDescription`, `NSBonjourServices`, minimum macOS 12, no home
-paths but the runner's in the binary) and uploads `beepbridge-macos-universal-<hash7>.zip`
+identity, `NSLocalNetworkUsageDescription`, `NSDocumentsFolderUsageDescription`,
+`NSBonjourServices`, minimum macOS 12, no home paths but the runner's in the binary) and uploads `beepbridge-macos-universal-<hash7>.zip`
 as a workflow artifact for 3 days on every pull request and push to `main`.
 | Windows NSIS installer | Tauri bundler, current-user install, adds firewall rule | Unsigned |
 | Windows portable `.exe` | Tauri binary, same `%APPDATA%` settings | Unsigned |
@@ -1093,8 +1154,7 @@ phase (phase 4).
 
 ### Phase 3 — Fields and CSV
 
-Status: fields are implemented (manual checks in `docs/testing/phase-3.md`); the CSV scan
-log, the history screen and the export are not yet.
+Status: implemented; manual checks in `docs/testing/phase-3.md`.
 
 - Field definitions, `each`/`batch` modes, batch lifecycle on the phone.
 - CSV scan log on the PC, on by default (§10.1), with the failure warnings and
@@ -1125,12 +1185,14 @@ log, the history screen and the export are not yet.
   `purged_through` is never typed), scan log recovery after a crash at each step
   (no lost and no duplicated row), locked log file rollover, unwritable folder (typing
   continues, warnings raised, pending rows written in order on recovery), log switched
-  off (no row data kept).
+  off (no row data kept), a folder that does not answer (typing and `ack` go on), rows
+  kept when a phone is removed, upgrade from the previous ledger schema.
 - Phone: feedback mapping (each scan outcome plays the right sound and notice; pending
   and failed never use the sent sound).
 - Injectors: manual test checklist per OS (no CI display server for all of them).
 - Phone: widget tests for state rendering and dedup logic; integration test against a
-  desktop core running in CI.
+  desktop core running in CI; history deletion and retention (nothing open is removed,
+  resend chains stay whole), CSV export and its temporary file, database upgrades.
 
 ## 18. Licensing and dependencies
 

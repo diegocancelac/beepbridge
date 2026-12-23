@@ -1,12 +1,15 @@
 // Application state: storage, identity, paired PCs and the active PC's connection.
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/widgets.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import 'connection.dart';
+import 'export.dart';
 import 'feedback.dart';
+import 'history.dart';
 import 'model.dart';
 import 'rust/api.dart' as ffi;
 import 'scan_book.dart';
@@ -20,14 +23,24 @@ const appVersion = '0.1.0';
 typedef ConnectionFactory = Connection Function(ScanBook book);
 
 class AppState extends ChangeNotifier with WidgetsBindingObserver {
-  AppState(this.store, this.settings, this.identity, {this.connectionFactory})
-      : player = FeedbackPlayer(settings);
+  AppState(
+    this.store,
+    this.settings,
+    this.identity, {
+    this.connectionFactory,
+    Exporter? exporter,
+    DateTime Function()? clock,
+  })  : player = FeedbackPlayer(settings),
+        exporter = exporter ?? Exporter(),
+        _clock = clock ?? DateTime.now;
 
   final Store store;
   final Settings settings;
   final ffi.Identity identity;
   final FeedbackPlayer player;
   final ConnectionFactory? connectionFactory;
+  final Exporter exporter;
+  final DateTime Function() _clock;
 
   List<PcRecord> pcs = [];
   ScanBook? book;
@@ -44,7 +57,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> init() async {
     WidgetsBinding.instance.addObserver(this);
+    // An export left by an earlier run.
+    unawaited(exporter.clear());
     pcs = await store.pcs();
+    await applyRetention();
     final active = settings.activePc;
     if (active != null && pcs.any((p) => p.id == active)) {
       await activate(active);
@@ -65,7 +81,12 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     if (!reload && book?.pc.id == id) return;
     _disposeActive();
     final pc = pcs.firstWhere((p) => p.id == id);
-    final b = ScanBook(store, pc, graceWindow: () => Duration(seconds: settings.graceS));
+    final b = ScanBook(
+      store,
+      pc,
+      graceWindow: () => Duration(seconds: settings.graceS),
+      onNewBatch: applyRetention,
+    );
     await b.load();
     final c = connectionFactory?.call(b) ??
         Connection(book: b, store: store, secret: identity.secret, device: device);
@@ -110,6 +131,40 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
+  // History ------------------------------------------------------------------------------
+
+  /// Deletes what is older than the retention setting, except what is still open and the
+  /// current batch of each PC.
+  Future<void> applyRetention() async {
+    final days = settings.retentionDays;
+    if (days == 0) return;
+    final cutoff = _clock().subtract(Duration(days: days));
+    var deleted = 0;
+    for (final MapEntry(key: pcId, value: current) in (await store.currentBatches()).entries) {
+      final gone = await store.deleteScans(
+          pcId, (s) => s.batch != current && s.capturedAt.isBefore(cutoff));
+      deleted += gone.deleted;
+    }
+    if (deleted > 0) await book?.historyChanged();
+  }
+
+  /// Clears the history: all of it, or one batch of one PC. What is still open stays (see
+  /// [deletableSeqs]). The values suggested for the fields are forgotten too.
+  Future<Deletion> deleteHistory({String? pcId, int? batch}) async {
+    var total = const Deletion();
+    for (final id in pcId != null ? [pcId] : [for (final pc in pcs) pc.id]) {
+      total += await store.deleteScans(id, (s) => batch == null || s.batch == batch);
+      final b = book;
+      if (b != null && b.pc.id == id) {
+        await b.historyChanged(forgetSuggestions: true);
+      } else {
+        await store.deleteSetting(Store.lastValuesKey(id));
+      }
+    }
+    await exporter.clear();
+    return total;
+  }
+
   void _disposeActive() {
     connection?.dispose();
     book?.dispose();
@@ -134,6 +189,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       case AppLifecycleState.resumed:
         connection?.resume();
         _applyWakelock();
+        unawaited(exporter.clear(olderThan: exportLifetime));
+        unawaited(applyRetention());
       case AppLifecycleState.paused:
       case AppLifecycleState.detached:
         connection?.stop();
@@ -148,6 +205,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _disposeActive();
     player.dispose();
+    exporter.dispose();
     super.dispose();
   }
 }

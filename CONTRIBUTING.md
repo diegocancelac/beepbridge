@@ -44,6 +44,14 @@ commit `desktop/ui/src/generated/third-party.json` and `mobile/assets/licenses/r
 (CI fails when they are stale, or when a dependency has a disallowed licence or no
 licence text). Dart packages are covered by Flutter's own licence registry.
 
+Desktop dependencies added after the first release of the window, and why:
+
+| Crate | Why |
+|---|---|
+| `tauri-plugin-dialog` | The system's folder dialog for "Choose another folder" of the scan log (Apache-2.0/MIT, Tauri team). Called from Rust only, so the window gets no dialog or file permission. Brings `rfd` (MIT) and `tauri-plugin-fs` (Apache-2.0/MIT). |
+| `libc`, `windows-sys` | Already in the tree; the scan log needs the local time offset, and a time crate would be a new dependency. |
+| `tracing-subscriber` (tests of `bb-desktop`) | Already used by the app; a test captures the diagnostic log to prove that scanned values are not in it. |
+
 Phone app dependencies and why:
 
 | Package | Why |
@@ -57,6 +65,8 @@ Phone app dependencies and why:
 | `nsd` | Find a paired PC by mDNS when its address changed. |
 | `intl`, `flutter_localizations` | Spanish and English. |
 | `path` | Database path. |
+| `share_plus` | The system share sheet for the CSV export (BSD-3-Clause, Flutter Community Plus). The platform has no Flutter API for it. |
+| `path_provider` | The cache directory the exported file lives in until it has been shared (BSD-3-Clause, Flutter team; already in the tree through `audioplayers`). |
 | `url_launcher` | Opens the author and source links of the About screen in the system browser (BSD-3-Clause, Flutter team). |
 
 ## Checks

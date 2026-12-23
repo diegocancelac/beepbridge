@@ -142,8 +142,9 @@ jobs:
           grep -q "Signature=adhoc" sign.txt
           grep -q "TeamIdentifier=not set" sign.txt
           codesign --verify --deep --strict "$app"
-          # Local network usage text and Bonjour service for the macOS prompt.
+          # Texts of the local network and Documents prompts, and the Bonjour service.
           plutil -extract NSLocalNetworkUsageDescription raw "$app/Contents/Info.plist"
+          plutil -extract NSDocumentsFolderUsageDescription raw "$app/Contents/Info.plist"
           plutil -extract NSBonjourServices.0 raw "$app/Contents/Info.plist" | grep -qx "_beepbridge._tcp"
           plutil -extract LSMinimumSystemVersion raw "$app/Contents/Info.plist" | grep -qx "12.0"
           # No build path other than the runner's ends up in the binary.

@@ -33,6 +33,9 @@ async fn main() {
         bind: Some("127.0.0.1:0".parse().unwrap()),
         mdns: Some(false),
         clock: None,
+        system_language: "en".into(),
+        offset: None,
+        log: Default::default(),
     })
     .await
     .expect("desktop core starts");

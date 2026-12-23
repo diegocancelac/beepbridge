@@ -16,6 +16,12 @@
 
   const seconds = (due: number) => Math.max(0, Math.ceil((due - now) / 1000));
 
+  let openFailed = $state(false);
+  async function openFolder(): Promise<void> {
+    openFailed = false;
+    await api.openScanLogFolder().catch(() => (openFailed = true));
+  }
+
   const connected = $derived(snap.phones.filter((p) => p.connected));
   const icon: Record<string, string> = { armed: "●", paused: "❚❚", unavailable: "✕" };
   const statusIcon: Record<string, string> = {
@@ -144,12 +150,34 @@
 </section>
 
 <section class="card">
+  <h2>{t("log.title")}</h2>
+  {#if !snap.scan_log.enabled}
+    <p class="muted">{t("log.state_off")}</p>
+  {:else}
+    <p>
+      <span aria-hidden="true">{snap.scan_log.error ? "✕" : "✓"}</span>
+      {snap.scan_log.error ? t("log.banner_title") : t("log.state_on")}
+    </p>
+    {#if snap.scan_log.pending > 0}
+      <p class="muted">{t("log.state_pending", { n: snap.scan_log.pending })}</p>
+    {/if}
+  {/if}
+  <p class="muted mono path">{snap.scan_log.folder}</p>
+  <button onclick={() => void openFolder()}>{t("log.open_status")}</button>
+  {#if openFailed}<p role="alert">✕ {t("log.open_failed")}</p>{/if}
+</section>
+
+<section class="card">
   <h2>{t("status.this_pc")}: {snap.name}</h2>
   <div class="muted">{t("status.fingerprint")}: <span class="mono">{snap.fingerprint}</span></div>
   <div class="muted">{t("status.listening", { addresses: snap.addresses.join(", ") || "—", port: snap.port })}</div>
 </section>
 
 <style>
+  .path {
+    word-break: break-all;
+  }
+
   .target {
     font-weight: 600;
     word-break: break-word;

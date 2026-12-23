@@ -1,8 +1,10 @@
-//! The project links of the About screen, opened in the system browser.
+//! The project links of the About screen, opened in the system browser, and the scan log
+//! folder, opened in the file manager.
 //!
-//! The window never navigates and the webview cannot ask for an arbitrary URL: it names one
-//! of two fixed targets and this module maps it to a constant.
+//! The window never navigates and the webview cannot ask for an arbitrary URL or path: it
+//! names one of two fixed link targets, and the folder is the one in the settings.
 
+use std::path::Path;
 use std::process::{Command, Stdio};
 
 pub const SITE: &str = "https://diegocancela.cc";
@@ -40,10 +42,35 @@ fn opener(url: &str) -> Command {
     }
 }
 
+/// The file manager for a folder.
+fn file_manager(folder: &Path) -> Command {
+    #[cfg(target_os = "linux")]
+    let program = "xdg-open";
+    #[cfg(target_os = "macos")]
+    let program = "open";
+    #[cfg(windows)]
+    let program = "explorer";
+    let mut c = Command::new(program);
+    c.arg(folder);
+    c
+}
+
+/// Opens `folder` in the file manager. Only a folder: a file would be run by its handler.
+pub fn open_folder(folder: &Path) -> Result<(), String> {
+    if !folder.is_absolute() || !folder.is_dir() {
+        return Err("not a folder".into());
+    }
+    spawn(file_manager(folder))
+}
+
 /// Opens `target` ("site" or "repo") with the system's default handler. No shell is involved.
 pub fn open(target: &str) -> Result<(), String> {
     let url = url(target).ok_or_else(|| format!("unknown link: {target}"))?;
-    let mut child = opener(url)
+    spawn(opener(url))
+}
+
+fn spawn(mut command: Command) -> Result<(), String> {
+    let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

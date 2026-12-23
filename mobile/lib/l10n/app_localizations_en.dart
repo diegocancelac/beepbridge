@@ -654,4 +654,142 @@ class LEn extends L {
     );
     return '$_temp0';
   }
+
+  @override
+  String get history => 'History';
+
+  @override
+  String get historyEmpty => 'No scans yet';
+
+  @override
+  String get historyNoMatch => 'No scan matches the filter';
+
+  @override
+  String get historySearch => 'Search code or field';
+
+  @override
+  String get allStates => 'All states';
+
+  @override
+  String get allPcs => 'All PCs';
+
+  @override
+  String batchTitle(int n) {
+    return 'Batch $n';
+  }
+
+  @override
+  String get earlierScans => 'Earlier scans';
+
+  @override
+  String scanCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count scans',
+      one: '1 scan',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get currentBatch => 'Current batch';
+
+  @override
+  String get exportCsv => 'Export CSV';
+
+  @override
+  String get exportDates => 'Export by dates';
+
+  @override
+  String get exportNothing => 'No scans in those dates';
+
+  @override
+  String get exportFailed => 'The file could not be shared';
+
+  @override
+  String get deleteBatch => 'Delete batch';
+
+  @override
+  String get deleteAll => 'Delete all history';
+
+  @override
+  String get delete => 'Delete';
+
+  @override
+  String get deleteBatchConfirm =>
+      'Delete this batch from the history? This cannot be undone.';
+
+  @override
+  String get deleteAllConfirm =>
+      'Delete all the history? This cannot be undone.';
+
+  @override
+  String get deleteKeeps =>
+      'Pending scans and the ones you still have to check are kept. The values suggested for the fields are forgotten.';
+
+  @override
+  String get deleteCurrentBatch =>
+      'It includes the current batch: its codes can be scanned again.';
+
+  @override
+  String deletedSummary(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count scans deleted',
+      one: '1 scan deleted',
+      zero: 'Nothing was deleted',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String keptSummary(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count kept: pending or to be checked',
+      one: '1 kept: pending or to be checked',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get historySection => 'History and export';
+
+  @override
+  String get retention => 'Keep history';
+
+  @override
+  String get retentionForever => 'Until I delete it';
+
+  @override
+  String retentionDays(int n) {
+    return '$n days';
+  }
+
+  @override
+  String retentionConfirm(int n) {
+    return 'Scans older than $n days are deleted now and from then on. Pending ones, the ones to check and the current batch are kept.';
+  }
+
+  @override
+  String get csvSeparator => 'CSV separator';
+
+  @override
+  String get separatorByLanguage => 'By language';
+
+  @override
+  String get separatorComma => 'Comma (,)';
+
+  @override
+  String get separatorSemicolon => 'Semicolon (;)';
+
+  @override
+  String get formulaGuard => 'Protect against formulas';
+
+  @override
+  String get formulaGuardHelp =>
+      'Puts \' before values that start with = + - @, so that a spreadsheet does not run them.';
 }

@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
+import 'history.dart';
 import 'model.dart';
 
 class Store {
@@ -13,7 +14,7 @@ class Store {
 
   final Database _db;
 
-  static const _version = 5;
+  static const _version = 6;
 
   static Future<Store> open({DatabaseFactory? factory, String? path}) async {
     final f = factory ?? databaseFactory;
@@ -36,6 +37,11 @@ class Store {
           }
           if (from < 5) {
             await db.execute("ALTER TABLE scans ADD COLUMN fields TEXT NOT NULL DEFAULT '{}'");
+          }
+          if (from < 6) {
+            await db.execute("ALTER TABLE scans ADD COLUMN profile_name TEXT NOT NULL DEFAULT ''");
+            await db.execute("ALTER TABLE scans ADD COLUMN labels TEXT NOT NULL DEFAULT '{}'");
+            await _fillNames(db);
           }
         },
         onConfigure: (db) async {
@@ -75,6 +81,8 @@ class Store {
               batch INTEGER NOT NULL DEFAULT 0,
               resent_of INTEGER,
               fields TEXT NOT NULL DEFAULT '{}',
+              profile_name TEXT NOT NULL DEFAULT '',
+              labels TEXT NOT NULL DEFAULT '{}',
               PRIMARY KEY (pc_id, seq)
             )''');
           await db.execute('CREATE INDEX scans_state ON scans (pc_id, state)');
@@ -82,6 +90,35 @@ class Store {
       ),
     );
     return Store._(db);
+  }
+
+  /// Gives the scans from before schema 6 the profile name and field labels their PC has
+  /// cached now: the best there is. What it no longer has keeps its ID.
+  static Future<void> _fillNames(Database db) async {
+    final batch = db.batch();
+    for (final pc in await db.query('pcs', columns: ['id', 'profiles_json'])) {
+      final known = profileNames(pc['profiles_json'] as String?);
+      final rows = await db.query('scans',
+          columns: ['seq', 'profile', 'fields'], where: 'pc_id = ?', whereArgs: [pc['id']]);
+      for (final r in rows) {
+        final id = r['profile']! as String;
+        final values = jsonDecode(r['fields']! as String) as Map<String, dynamic>;
+        final profile = known[id];
+        batch.update(
+          'scans',
+          {
+            'profile_name': profile?.name ?? (id == defaultProfileId ? 'Default' : id),
+            'labels': jsonEncode({
+              for (final e in (profile?.labels ?? const <String, String>{}).entries)
+                if (values.containsKey(e.key)) e.key: e.value,
+            }),
+          },
+          where: 'pc_id = ? AND seq = ?',
+          whereArgs: [pc['id'], r['seq']],
+        );
+      }
+    }
+    await batch.commit(noResult: true);
   }
 
   Future<void> close() => _db.close();
@@ -92,6 +129,9 @@ class Store {
     final rows = await _db.query('kv');
     return {for (final r in rows) r['key']! as String: r['value']! as String};
   }
+
+  Future<void> deleteSetting(String key) =>
+      _db.delete('kv', where: 'key = ?', whereArgs: [key]);
 
   Future<void> writeSetting(String key, String value) => _db.insert(
         'kv',
@@ -205,6 +245,8 @@ class Store {
     int batch = 0,
     int? resentOf,
     Map<String, String> fields = const {},
+    String profileName = '',
+    Map<String, String> labels = const {},
   }) =>
       _db.transaction((t) async {
         final rows = await t.query('pcs', columns: ['next_seq'], where: 'id = ?', whereArgs: [pcId]);
@@ -221,6 +263,8 @@ class Store {
           batch: batch,
           resentOf: resentOf,
           fields: fields,
+          profileName: profileName,
+          labels: labels,
         );
         await t.insert('scans', _scanRow(s));
         await t.update('pcs', {'next_seq': seq + 1}, where: 'id = ?', whereArgs: [pcId]);
@@ -318,6 +362,8 @@ class Store {
         'batch': s.batch,
         'resent_of': s.resentOf,
         'fields': jsonEncode(s.fields),
+        'profile_name': s.profileName,
+        'labels': jsonEncode(s.labels),
       };
 
   ScanRecord _scanFrom(Map<String, Object?> r) => ScanRecord(
@@ -333,5 +379,51 @@ class Store {
         batch: r['batch']! as int,
         resentOf: r['resent_of'] as int?,
         fields: (jsonDecode(r['fields']! as String) as Map<String, dynamic>).cast<String, String>(),
+        profileName: r['profile_name']! as String,
+        labels: (jsonDecode(r['labels']! as String) as Map<String, dynamic>).cast<String, String>(),
       );
+
+  // History ------------------------------------------------------------------------------
+
+  /// Every scan of every PC, newest first.
+  Future<List<ScanRecord>> history() async {
+    final rows = await _db.query('scans', orderBy: 'captured_at DESC, seq DESC');
+    return rows.map(_scanFrom).toList();
+  }
+
+  /// The current batch of each PC.
+  Future<Map<String, int>> currentBatches() async {
+    final settings = await readSettings();
+    return {
+      for (final pc in await _db.query('pcs', columns: ['id']))
+        pc['id']! as String: int.tryParse(settings[batchKey(pc['id']! as String)] ?? '') ?? 1,
+    };
+  }
+
+  /// Deletes from the history of [pcId] the scans [wanted] picks, as far as it is safe (see
+  /// [deletableSeqs]). It never touches `next_seq`.
+  Future<Deletion> deleteScans(String pcId, bool Function(HistoryRef) wanted) =>
+      _db.transaction((t) async {
+        final rows = await t.query('scans',
+            columns: ['seq', 'state', 'resent_of', 'batch', 'captured_at'],
+            where: 'pc_id = ?',
+            whereArgs: [pcId]);
+        final all = [
+          for (final r in rows)
+            HistoryRef(
+              seq: r['seq']! as int,
+              state: ScanState.parse(r['state']! as String),
+              resentOf: r['resent_of'] as int?,
+              batch: r['batch']! as int,
+              capturedAt: DateTime.fromMillisecondsSinceEpoch(r['captured_at']! as int),
+            ),
+        ];
+        final doomed = deletableSeqs(all, wanted);
+        final batch = t.batch();
+        for (final seq in doomed) {
+          batch.delete('scans', where: 'pc_id = ? AND seq = ?', whereArgs: [pcId, seq]);
+        }
+        await batch.commit(noResult: true);
+        return Deletion(deleted: doomed.length, kept: all.where(wanted).length - doomed.length);
+      });
 }

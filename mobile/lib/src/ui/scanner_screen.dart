@@ -14,6 +14,7 @@ import '../rules.dart';
 import '../scan_book.dart';
 import 'banner.dart';
 import 'field_sheet.dart';
+import 'history_screen.dart';
 import 'pc_detail_screen.dart';
 import 'pending_screen.dart';
 import 'pcs_screen.dart';
@@ -73,6 +74,7 @@ class ScannerScreenState extends State<ScannerScreen> {
   MobileScannerController? _camera;
   StreamSubscription<FeedbackEvent>? _feedbackSub;
   StreamSubscription<String>? _goneSub;
+  StreamSubscription<void>? _deletedSub;
   ScanBook? _book;
   bool _paused = false;
   bool _flash = false;
@@ -94,6 +96,9 @@ class ScannerScreenState extends State<ScannerScreen> {
 
   AppState get app => widget.app;
 
+  @visibleForTesting
+  DuplicateGuard get guard => _guard;
+
   @override
   void initState() {
     super.initState();
@@ -108,13 +113,20 @@ class ScannerScreenState extends State<ScannerScreen> {
     if (identical(_book, app.book)) return;
     _feedbackSub?.cancel();
     _goneSub?.cancel();
+    _deletedSub?.cancel();
     _book = app.book;
     _feedbackSub = _book?.feedback.listen(_onFeedback);
     _goneSub = _book?.profileGone.listen(_onProfileGone);
-    // `never-in-batch` needs what the batch already holds (the app may have restarted).
+    // Codes deleted from the history can be scanned again.
+    _deletedSub = _book?.historyDeleted.listen((_) => _primeGuard());
+    _primeGuard();
+    if (mounted) setState(() {});
+  }
+
+  /// `never-in-batch` needs what the batch already holds (the app may have restarted).
+  void _primeGuard() {
     final book = _book;
     if (book != null) unawaited(book.batchCodes().then(_guard.primeBatch));
-    if (mounted) setState(() {});
   }
 
   /// Every frame is reported (`normal`): the duplicate guard decides what is a new scan, so
@@ -145,6 +157,7 @@ class ScannerScreenState extends State<ScannerScreen> {
     app.scannerVisible(false);
     _feedbackSub?.cancel();
     _goneSub?.cancel();
+    _deletedSub?.cancel();
     _camera?.dispose();
     super.dispose();
   }
@@ -530,8 +543,14 @@ class ScannerScreenState extends State<ScannerScreen> {
                     MaterialPageRoute<void>(builder: (_) => SettingsScreen(app: app))),
               ),
               PopupMenuButton<String>(
-                onSelected: (_) => _startBatch(book),
-                itemBuilder: (_) => [PopupMenuItem(value: 'batch', child: Text(l.newBatch))],
+                onSelected: (v) => v == 'batch'
+                    ? _startBatch(book)
+                    : Navigator.push(context,
+                        MaterialPageRoute<void>(builder: (_) => HistoryScreen(app: app))),
+                itemBuilder: (_) => [
+                  PopupMenuItem(value: 'batch', child: Text(l.newBatch)),
+                  PopupMenuItem(value: 'history', child: Text(l.history)),
+                ],
               ),
             ],
           ),
@@ -768,7 +787,7 @@ class ScanList extends StatelessWidget {
         padding: const EdgeInsets.all(20),
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(s.code, style: Theme.of(ctx).textTheme.titleMedium),
-          if (fieldSummary(book.profileById(s.profile), s) case final values when values.isNotEmpty)
+          if (fieldSummary(s) case final values when values.isNotEmpty)
             Text(values),
           const SizedBox(height: 8),
           Text('#${s.seq} · ${scanStateText(l, s, online: online)}'

@@ -1173,6 +1173,210 @@ abstract class L {
   /// In en, this message translates to:
   /// **'{count, plural, =1{1 scan was typed only in part.} other{{count} scans to check, some typed only in part.}}'**
   String partlyTypedBanner(int count);
+
+  /// No description provided for @history.
+  ///
+  /// In en, this message translates to:
+  /// **'History'**
+  String get history;
+
+  /// No description provided for @historyEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No scans yet'**
+  String get historyEmpty;
+
+  /// No description provided for @historyNoMatch.
+  ///
+  /// In en, this message translates to:
+  /// **'No scan matches the filter'**
+  String get historyNoMatch;
+
+  /// No description provided for @historySearch.
+  ///
+  /// In en, this message translates to:
+  /// **'Search code or field'**
+  String get historySearch;
+
+  /// No description provided for @allStates.
+  ///
+  /// In en, this message translates to:
+  /// **'All states'**
+  String get allStates;
+
+  /// No description provided for @allPcs.
+  ///
+  /// In en, this message translates to:
+  /// **'All PCs'**
+  String get allPcs;
+
+  /// No description provided for @batchTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Batch {n}'**
+  String batchTitle(int n);
+
+  /// No description provided for @earlierScans.
+  ///
+  /// In en, this message translates to:
+  /// **'Earlier scans'**
+  String get earlierScans;
+
+  /// No description provided for @scanCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 scan} other{{count} scans}}'**
+  String scanCount(int count);
+
+  /// No description provided for @currentBatch.
+  ///
+  /// In en, this message translates to:
+  /// **'Current batch'**
+  String get currentBatch;
+
+  /// No description provided for @exportCsv.
+  ///
+  /// In en, this message translates to:
+  /// **'Export CSV'**
+  String get exportCsv;
+
+  /// No description provided for @exportDates.
+  ///
+  /// In en, this message translates to:
+  /// **'Export by dates'**
+  String get exportDates;
+
+  /// No description provided for @exportNothing.
+  ///
+  /// In en, this message translates to:
+  /// **'No scans in those dates'**
+  String get exportNothing;
+
+  /// No description provided for @exportFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'The file could not be shared'**
+  String get exportFailed;
+
+  /// No description provided for @deleteBatch.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete batch'**
+  String get deleteBatch;
+
+  /// No description provided for @deleteAll.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete all history'**
+  String get deleteAll;
+
+  /// No description provided for @delete.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete'**
+  String get delete;
+
+  /// No description provided for @deleteBatchConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete this batch from the history? This cannot be undone.'**
+  String get deleteBatchConfirm;
+
+  /// No description provided for @deleteAllConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete all the history? This cannot be undone.'**
+  String get deleteAllConfirm;
+
+  /// No description provided for @deleteKeeps.
+  ///
+  /// In en, this message translates to:
+  /// **'Pending scans and the ones you still have to check are kept. The values suggested for the fields are forgotten.'**
+  String get deleteKeeps;
+
+  /// No description provided for @deleteCurrentBatch.
+  ///
+  /// In en, this message translates to:
+  /// **'It includes the current batch: its codes can be scanned again.'**
+  String get deleteCurrentBatch;
+
+  /// No description provided for @deletedSummary.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =0{Nothing was deleted} =1{1 scan deleted} other{{count} scans deleted}}'**
+  String deletedSummary(int count);
+
+  /// No description provided for @keptSummary.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 kept: pending or to be checked} other{{count} kept: pending or to be checked}}'**
+  String keptSummary(int count);
+
+  /// No description provided for @historySection.
+  ///
+  /// In en, this message translates to:
+  /// **'History and export'**
+  String get historySection;
+
+  /// No description provided for @retention.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep history'**
+  String get retention;
+
+  /// No description provided for @retentionForever.
+  ///
+  /// In en, this message translates to:
+  /// **'Until I delete it'**
+  String get retentionForever;
+
+  /// No description provided for @retentionDays.
+  ///
+  /// In en, this message translates to:
+  /// **'{n} days'**
+  String retentionDays(int n);
+
+  /// No description provided for @retentionConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Scans older than {n} days are deleted now and from then on. Pending ones, the ones to check and the current batch are kept.'**
+  String retentionConfirm(int n);
+
+  /// No description provided for @csvSeparator.
+  ///
+  /// In en, this message translates to:
+  /// **'CSV separator'**
+  String get csvSeparator;
+
+  /// No description provided for @separatorByLanguage.
+  ///
+  /// In en, this message translates to:
+  /// **'By language'**
+  String get separatorByLanguage;
+
+  /// No description provided for @separatorComma.
+  ///
+  /// In en, this message translates to:
+  /// **'Comma (,)'**
+  String get separatorComma;
+
+  /// No description provided for @separatorSemicolon.
+  ///
+  /// In en, this message translates to:
+  /// **'Semicolon (;)'**
+  String get separatorSemicolon;
+
+  /// No description provided for @formulaGuard.
+  ///
+  /// In en, this message translates to:
+  /// **'Protect against formulas'**
+  String get formulaGuard;
+
+  /// No description provided for @formulaGuardHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'Puts \' before values that start with = + - @, so that a spreadsheet does not run them.'**
+  String get formulaGuardHelp;
 }
 
 class _LDelegate extends LocalizationsDelegate<L> {
