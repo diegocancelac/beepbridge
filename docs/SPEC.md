@@ -1069,8 +1069,8 @@ Owner pushes a tag `vX.Y.Z`; `release.yml` builds everything and attaches it to 
 
 From phase 2 the CI `macos` job already builds the universal (`universal-apple-darwin`) `.app`
 with the ad-hoc signature, checks it (both architectures, `Signature=adhoc`, no team
-identity, `NSLocalNetworkUsageDescription`, `NSBonjourServices`, minimum macOS 12, no home
-paths but the runner's in the binary) and uploads `beepbridge-macos-universal-<hash7>.zip`
+identity, `NSLocalNetworkUsageDescription`, `NSDocumentsFolderUsageDescription`,
+`NSBonjourServices`, minimum macOS 12, no home paths but the runner's in the binary) and uploads `beepbridge-macos-universal-<hash7>.zip`
 as a workflow artifact for 3 days on every pull request and push to `main`.
 | Windows NSIS installer | Tauri bundler, current-user install, adds firewall rule | Unsigned |
 | Windows portable `.exe` | Tauri binary, same `%APPDATA%` settings | Unsigned |

@@ -76,8 +76,8 @@ written before *Resend*.
 
 ## Scan log on the PC
 
-The files are in `Documents/BeepBridge/`. Run this on Linux and Windows, and the first
-block on macOS too.
+The files are in `Documents/BeepBridge/`. Run this on Linux and Windows; on macOS run the
+first block and *Documents permission*.
 
 ### Open it in a spreadsheet
 
@@ -116,6 +116,27 @@ block on macOS too.
 7. *Settings* → switch the log off with rows pending: it asks in the page first.
 8. Put the folder on a network share or a USB drive and disconnect it while scanning:
    typing stays as fast as before and the warning appears.
+
+### Documents permission (macOS)
+
+Needs the `.app` of the CI job with Accessibility already granted. To be asked again, quit
+BeepBridge and run `tccutil reset SystemPolicyDocumentsFolder cc.diegocancela.beepbridge`.
+
+1. **Allow.** Reset and open BeepBridge: macOS asks for access to the Documents folder and
+   shows "BeepBridge saves the CSV log of your scans in your Documents folder." Allow it.
+   No warning appears, and a scan is typed and gets its row in `Documents/BeepBridge/`.
+2. **Don't allow.** Reset, open and refuse. Scan three codes into a text editor: they are
+   typed and the phone says *sent*. The red banner says "There is no permission to write in
+   the folder." with 3 rows waiting, and the phone shows "PC is not saving the scan log".
+3. **Allow later.** With those rows pending, open *System Settings* → *Privacy & Security*
+   → *Files and Folders* → BeepBridge and switch on *Documents Folder*. If macOS offers to
+   quit and reopen BeepBridge, accept. The three rows are written in the order typed
+   (within 5 s, or as soon as it starts again) and the warnings clear.
+4. **Answer after more than 10 s.** Reset and open, and leave the question unanswered.
+   Click into a text editor, so that typed keys do not go to the question, and scan two
+   codes: they are typed as fast as usual. After 10 s the red banner says "The folder does
+   not answer…". Then allow: the two rows are written and the warnings clear. Repeat and
+   refuse: the banner changes to the permission message and the rows stay pending.
 
 ## History and export (Android, and iOS when it can be tested)
 
