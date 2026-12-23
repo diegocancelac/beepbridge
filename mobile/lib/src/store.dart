@@ -385,6 +385,11 @@ class Store {
 
   // History ------------------------------------------------------------------------------
 
+  /// Rows written since the database was opened: while the number stays, nothing in it
+  /// has changed.
+  Future<int> writeCount() async =>
+      (await _db.rawQuery('SELECT total_changes() AS n')).first['n']! as int;
+
   /// Every scan of every PC, newest first.
   Future<List<ScanRecord>> history() async {
     final rows = await _db.query('scans', orderBy: 'captured_at DESC, seq DESC');
