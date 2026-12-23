@@ -1,6 +1,7 @@
 // Scan history (SPEC §9.4, §10.2, §11.1.7): what may be deleted, retention, export and the
 // history screen.
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -363,6 +364,46 @@ void main() {
       await exporter.export('c.csv', 'x');
       expect(File(shared.last.$1).existsSync(), isFalse, reason: 'nobody took it');
     });
+  });
+
+  testWidgets('a second export is kept for its own ten minutes', (tester) async {
+    late Directory dir;
+    await tester.runAsync(() async => dir = await Directory.systemTemp.createTemp('bb-expiry'));
+    final files = <File>[];
+    final exporter = Exporter(
+      cacheDirectory: () async => dir,
+      share: (path, _) async {
+        files.add(File(path));
+        return false;
+      },
+    );
+    // The expiry runs on the test's clock and the file work in real time: give it its turns.
+    Future<void> work() async {
+      for (var i = 0; i < 30; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+        await tester.pump();
+      }
+    }
+
+    unawaited(exporter.export('first.csv', 'x'));
+    await work();
+    await tester.pump(const Duration(minutes: 8));
+    unawaited(exporter.export('second.csv', 'x'));
+    await work();
+    expect(files.last.existsSync(), isTrue);
+
+    // Ten minutes after the first export.
+    await tester.pump(const Duration(minutes: 2));
+    await work();
+    expect(files.last.existsSync(), isTrue, reason: 'the first export must not expire the second');
+
+    // Ten minutes after the second one.
+    await tester.pump(const Duration(minutes: 8));
+    await work();
+    expect(files.last.existsSync(), isFalse);
+
+    exporter.dispose();
+    await tester.runAsync(() => dir.delete(recursive: true));
   });
 
   group('screens', () {

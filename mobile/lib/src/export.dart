@@ -116,6 +116,8 @@ class Exporter {
 
   /// Writes [csv] with a byte order mark as [name] and opens the share sheet.
   Future<void> export(String name, String csv, {Rect? origin}) async {
+    // The expiry of the export before would delete this one early.
+    _expiry?.cancel();
     await clear();
     final dir = Directory(p.join((await _cache()).path, 'export'));
     await dir.create(recursive: true);
