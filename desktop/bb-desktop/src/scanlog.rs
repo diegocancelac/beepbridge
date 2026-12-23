@@ -214,6 +214,7 @@ fn spawn(params: Params, generation: u64, target: Target) -> Worker {
         abandoned: abandoned.clone(),
         failing: false,
         probe: true,
+        stop: false,
         written_not_removed: None,
         maybe_written: None,
     };
@@ -298,6 +299,8 @@ struct Writer {
     failing: bool,
     /// Check that the folder can be written even without a row (first run, new settings).
     probe: bool,
+    /// Told to end: the rows that wait are tried once more first.
+    stop: bool,
     /// A row that is in a file but could not be removed from the ledger.
     written_not_removed: Option<i64>,
     /// A row whose failed write could not be taken back.
@@ -305,11 +308,21 @@ struct Writer {
 }
 
 impl Writer {
+    fn take(&mut self, msg: Msg) {
+        match msg {
+            Msg::Wake => {}
+            Msg::Configure(target) => {
+                self.target = target;
+                self.probe = true;
+            }
+            Msg::Stop => self.stop = true,
+        }
+    }
+
     fn run(&mut self, rx: &mpsc::Receiver<Msg>) {
-        let mut stop = false;
         loop {
-            self.flush();
-            if stop || self.abandoned.load(Ordering::SeqCst) {
+            self.flush(rx);
+            if self.stop || self.abandoned.load(Ordering::SeqCst) {
                 return;
             }
             let msg = if self.failing {
@@ -326,24 +339,25 @@ impl Writer {
             };
             // Everything that waited is one try.
             for m in msg.into_iter().chain(rx.try_iter()) {
-                match m {
-                    Msg::Wake => {}
-                    Msg::Configure(target) => {
-                        self.target = target;
-                        self.probe = true;
-                    }
-                    Msg::Stop => stop = true,
-                }
+                self.take(m);
             }
         }
     }
 
     /// Writes the rows that wait, oldest first, stopping at the first that cannot be written.
-    fn flush(&mut self) {
+    /// What arrives meanwhile is taken in before the next row.
+    fn flush(&mut self, rx: &mpsc::Receiver<Msg>) {
         let mut written = 0;
         let mut error = None;
-        while self.target.enabled {
+        loop {
             let row = lock(&self.params.ledger).next_log_row();
+            // Read after the row: a change made before the row was there has arrived by now.
+            while let Ok(msg) = rx.try_recv() {
+                self.take(msg);
+            }
+            if !self.target.enabled {
+                break;
+            }
             let row = match row {
                 Ok(Some(row)) => row,
                 Ok(None) => break,
@@ -378,8 +392,10 @@ impl Writer {
             }
             self.written_not_removed = None;
         }
-        // Without a row to try, only a test file says whether the folder works.
-        if self.target.enabled && error.is_none() && written == 0 && (self.probe || self.failing) {
+        // Without a row to try, only a test file says whether the folder works. `probe` is
+        // still set if the settings changed after the last row was written.
+        if self.target.enabled && error.is_none() && (self.probe || (self.failing && written == 0))
+        {
             match self.guarded_io(|w| probe(&w.target)) {
                 None => return,
                 Some(Err(e)) => error = Some(LogError::from(e)),
@@ -740,6 +756,9 @@ fn partial(bytes: &[u8], head: &[u8], line: &[u8]) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
+    use bb_core::ident::DeviceId;
+    use bb_core::msg::Status;
+
     use super::*;
 
     #[test]
@@ -827,6 +846,127 @@ mod tests {
             fs::read_to_string(dir.path().join("2026-12-22_stock_4294967295.csv")).unwrap(),
             "theirs"
         );
+    }
+
+    /// Runs a writer over `rows` rows that wait, on `target`. While the first one is being
+    /// written, `meanwhile` arrives, followed by the order to stop.
+    fn write_with_news(
+        target: Target,
+        rows: u64,
+        meanwhile: Target,
+    ) -> (Arc<Mutex<Ledger>>, Vec<LogReport>) {
+        let mut ledger = Ledger::in_memory().unwrap();
+        let device = DeviceId::of(&[1; 32]);
+        for seq in 1..=rows {
+            let row = Row {
+                profile: "Stock".into(),
+                code: format!("C{seq}"),
+                seq,
+                ..Row::default()
+            };
+            let data = serde_json::to_string(&row).unwrap();
+            let at = "2026-12-22T10:00:00.000+01:00";
+            ledger.insert_received(&device, seq, 0).unwrap();
+            let id = ledger
+                .begin_typing(&device, seq, Some(&data), at, 0)
+                .unwrap();
+            ledger
+                .finish_typing(&device, seq, id, Status::Typed, None, at, 0)
+                .unwrap();
+        }
+        let ledger = Arc::new(Mutex::new(ledger));
+        let (tx, rx) = mpsc::channel();
+        let (events, mut reports) = tokio::sync::mpsc::unbounded_channel();
+        let news = tx.clone();
+        let first = AtomicBool::new(true);
+        let hook: IoHook = Arc::new(move || {
+            if first.swap(false, Ordering::SeqCst) {
+                news.send(Msg::Configure(meanwhile.clone())).unwrap();
+                news.send(Msg::Stop).unwrap();
+            }
+        });
+        let mut writer = Writer {
+            params: Params {
+                ledger: ledger.clone(),
+                events,
+                retry: RETRY,
+                hook: Some(hook),
+            },
+            generation: 0,
+            target,
+            recovered_up_to: 0,
+            busy: Arc::default(),
+            abandoned: Arc::default(),
+            failing: false,
+            probe: false,
+            stop: false,
+            written_not_removed: None,
+            maybe_written: None,
+        };
+        // The sender stays: only the order to stop ends the writer.
+        let (done_tx, done) = mpsc::channel();
+        thread::spawn(move || {
+            writer.run(&rx);
+            done_tx.send(()).unwrap();
+        });
+        done.recv_timeout(Duration::from_secs(30))
+            .expect("the writer stops");
+        drop(tx);
+        let mut all = Vec::new();
+        while let Ok(report) = reports.try_recv() {
+            all.push(report);
+        }
+        (ledger, all)
+    }
+
+    fn comma(dir: &Path) -> Target {
+        Target {
+            enabled: true,
+            dir: dir.to_owned(),
+            create_dir: false,
+            separator: ',',
+            guard: true,
+        }
+    }
+
+    #[test]
+    fn new_settings_apply_from_the_next_row() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut semicolon = comma(dir.path());
+        semicolon.separator = ';';
+        let (ledger, reports) = write_with_news(comma(dir.path()), 3, semicolon);
+        let read = |name: &str, separator| {
+            let text = fs::read_to_string(dir.path().join(name)).unwrap();
+            csv::records(&text, separator)
+                .into_iter()
+                .skip(1)
+                .map(|r| r[6].clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(read("2026-12-22_stock.csv", ','), ["C1"]);
+        assert_eq!(read("2026-12-22_stock_2.csv", ';'), ["C2", "C3"]);
+        assert_eq!(lock(&ledger).pending_log_rows().unwrap(), 0);
+        assert_eq!(reports.iter().map(|r| r.written).sum::<usize>(), 3);
+    }
+
+    #[test]
+    fn a_folder_chosen_while_the_last_row_is_written_is_checked() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = comma(&dir.path().join("unplugged"));
+        let (_, reports) = write_with_news(comma(dir.path()), 1, missing);
+        let last = reports.last().unwrap().error.as_ref();
+        assert_eq!(last.map(|e| e.kind), Some("folder_missing"));
+    }
+
+    #[test]
+    fn the_log_switched_off_stops_before_the_next_row() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut off = comma(dir.path());
+        off.enabled = false;
+        let (ledger, reports) = write_with_news(comma(dir.path()), 3, off);
+        // The rows go with the setting; here the writer alone is being told.
+        assert_eq!(lock(&ledger).pending_log_rows().unwrap(), 2);
+        assert_eq!(reports.iter().map(|r| r.written).sum::<usize>(), 1);
     }
 
     #[test]

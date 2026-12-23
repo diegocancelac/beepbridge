@@ -127,6 +127,8 @@ async fn settings(pc: &Pc, change: impl FnOnce(&mut Settings)) {
     let mut s = pc.handle.snapshot().await.unwrap().settings;
     change(&mut s);
     pc.handle.send(Command::UpdateSettings(Box::new(s)));
+    // Commands are taken in order: once this answers, the change is in.
+    pc.handle.snapshot().await.unwrap();
 }
 
 fn row(device: DeviceId, seq: u64, code: &str) -> Row {
