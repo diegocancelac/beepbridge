@@ -198,7 +198,8 @@ async fn the_test_types_after_the_delay_through_the_same_safety_checks() {
     pc.handle.test_profile(id, "1".into()).await.unwrap();
     pc.clock
         .fetch_add(6_000, std::sync::atomic::Ordering::SeqCst);
-    for _ in 0..50 {
+    let until = std::time::Instant::now() + T;
+    while std::time::Instant::now() < until {
         let v = pc.handle.snapshot().await.unwrap().profile_test;
         if v.as_ref().is_some_and(|v| v.state == "refused") {
             assert_eq!(v.unwrap().reason, Some(Reason::SelfFocused));
@@ -234,13 +235,13 @@ async fn a_test_cannot_start_while_typing_is_paused_or_the_code_is_refused() {
 }
 
 async fn wait_until(f: impl Fn() -> bool) {
-    for _ in 0..100 {
-        if f() {
-            return;
+    tokio::time::timeout(T, async {
+        while !f() {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         }
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    }
-    panic!("condition not met in time");
+    })
+    .await
+    .expect("condition not met in time");
 }
 
 /// Waits for the editor's "Test in 5 s" to end and returns how.

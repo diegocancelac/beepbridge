@@ -557,7 +557,8 @@ async fn the_state_shows_the_target_only_while_a_countdown_runs() {
     release(&mut phone, 1, "r-1", &["A"]).await;
     // The phone is told where the scans would go, through the state message too.
     let mut saw = None;
-    for _ in 0..40 {
+    let until = std::time::Instant::now() + T;
+    while std::time::Instant::now() < until {
         let frame = tokio::time::timeout(Duration::from_millis(200), phone.io.read()).await;
         let Ok(Ok(Some(f))) = frame else { continue };
         let plain = phone.t.decrypt(&f).unwrap();

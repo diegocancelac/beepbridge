@@ -158,6 +158,7 @@ async fn purged_seq_at_or_below_watermark_is_never_typed() {
         phone.scan(seq, "A").await;
         assert_eq!(phone.final_ack(seq).await, (Status::Typed, None));
     }
+    pc.wait_for_log_rows().await;
     let (_inj, clock) = pc.stop().await;
     // 31 days later the PC starts and purges.
     clock.fetch_add(31 * DAY, Ordering::SeqCst);
@@ -393,6 +394,7 @@ async fn pairing_again_with_the_same_key_clears_the_purge_watermark() {
         phone.scan(seq, "A").await;
         assert_eq!(phone.final_ack(seq).await, (Status::Typed, None));
     }
+    pc.wait_for_log_rows().await;
     let (inj, clock) = pc.stop().await;
     // 31 days later the PC starts and purges: the watermark is now 3.
     clock.fetch_add(31 * DAY, Ordering::SeqCst);
