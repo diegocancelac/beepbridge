@@ -168,7 +168,8 @@ void main() {
     await pump(tester);
     await tester.runAsync(() async {
       await tester.tap(find.text('Send all'));
-      await Future<void>.delayed(const Duration(milliseconds: 200));
+      // Longer than the screen takes no taps after an action.
+      await Future<void>.delayed(const Duration(milliseconds: 700));
     });
     book.countdown('rel-1', 5, 'Notepad');
     await tester.pump();
@@ -205,6 +206,102 @@ void main() {
       expect(find.textContaining('$state. $warning'), findsOneWidget);
     });
   }
+
+  /// Lets an action run to its end: SQLite needs real time and the screen fake time.
+  Future<void> work(WidgetTester tester) async {
+    for (var i = 0; i < 10; i++) {
+      await tester.pump();
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    }
+  }
+
+  /// Two taps in a row in the same place, however the screen moves under them.
+  Future<void> twice(WidgetTester tester, Finder target) async {
+    final where = tester.getCenter(target);
+    for (var i = 0; i < 2; i++) {
+      await tester.tapAt(where);
+      await work(tester);
+    }
+  }
+
+  /// Uncertain scans after LOST-3, on a screen tall enough to list them all.
+  Future<void> moreUncertain(WidgetTester tester, List<String> codes) async {
+    await tester.runAsync(() async {
+      for (final code in codes) {
+        final s = await store.capture(pc().id, code, 'qr', DateTime.now());
+        s.state = ScanState.uncertain;
+        await store.updateScan(s);
+      }
+      await book.load();
+    });
+    tester.view.physicalSize = const Size(800, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+  }
+
+  Future<List<String>> stillUncertain(WidgetTester tester) async => (await tester
+      .runAsync(() async => [for (final s in await store.openUncertain(pc().id)) s.code]))!;
+
+  testWidgets('a second tap on Send does not send what was not selected', (tester) async {
+    await pump(tester);
+    await tester.tap(find.byKey(const ValueKey('pending-2')));
+    await tester.pump();
+    await twice(tester, find.text('Send 1 selected'));
+    expect(written, [(2, 'rel-1')]);
+
+    // A tap of its own, a moment later, does what it says.
+    await tester.pump(const Duration(seconds: 1));
+    await tester.tap(find.text('Send all'));
+    await work(tester);
+    expect(written, [(2, 'rel-1'), (1, 'rel-1')]);
+    await tester.pump(const Duration(seconds: 1));
+    // The timers waiting for the PC to say it has them.
+    book.linkLost();
+  });
+
+  testWidgets('a second tap on Mark as typed does not mark the next scan', (tester) async {
+    await moreUncertain(tester, ['LOST-4']);
+    await pump(tester);
+    await twice(tester, find.byKey(const ValueKey('mark-3')));
+    expect(await stillUncertain(tester), ['LOST-4']);
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('a second tap on Resend does not resend another scan', (tester) async {
+    await moreUncertain(tester, ['LOST-4', 'LOST-5']);
+    await pump(tester);
+    await twice(tester, find.byKey(const ValueKey('resend-5')));
+    expect(await stillUncertain(tester), ['LOST-3', 'LOST-4']);
+    expect(written.length, 1);
+    await tester.pump(const Duration(seconds: 1));
+    book.linkLost();
+  });
+
+  testWidgets('a second tap on Cancel does not tick what takes its place', (tester) async {
+    await tester.runAsync(() async {
+      // The PC gives the scans back at once.
+      book.linkReady((s, {release}) => true, canceller: (id) {
+        book.applyStatuses([
+          for (final seq in [1, 2]) (seq, 'deferred', 'release_cancelled'),
+        ]);
+        return true;
+      });
+    });
+    await pump(tester);
+    await tester.tap(find.text('Send all'));
+    await work(tester);
+    await tester.pump(const Duration(seconds: 1));
+    // A title long enough to make the banner two lines taller, as real ones do.
+    book.countdown('rel-1', 5, 'Stock count of the north warehouse - Office spreadsheet ' * 2);
+    await tester.pump();
+
+    await twice(tester, find.text('Cancel'));
+    expect(find.text('Held by this phone (2)'), findsOneWidget);
+    expect(find.text('Send all'), findsOneWidget, reason: 'nothing got ticked');
+    // The one notice for the scans given back, and the pause after the tap.
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets('it reads in Spanish too', (tester) async {
     await tester.pumpWidget(host(PendingScreen(book: book), locale: const Locale('es')));

@@ -965,7 +965,9 @@ default** and can be switched off in Settings.
    (sent, unconfirmed): listed with the reason they cannot be discarded (§9.2). *May or may
    not be typed* (`uncertain`): "Resend" makes a new scan with a new `seq` (stored with
    `resent_of`; the old one is never sent again) and releases it with the countdown, or
-   "Mark as typed" when the user checked the target. The scanner shows a banner with
+   "Mark as typed" when the user checked the target. After an action that moves rows or
+   changes buttons, this screen ignores taps for half a second, so a double tap never acts
+   on what took their place. The scanner shows a banner with
    Review / Send / Discard for the backlog, one for uncertain scans, and a countdown banner
    with Cancel while a release counts down; the pending badge opens this screen.
 7. **History** (from the scanner's menu): the batches of each PC and their scans, newest

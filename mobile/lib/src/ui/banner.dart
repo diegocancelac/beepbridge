@@ -67,9 +67,12 @@ class BannerButton extends StatelessWidget {
 /// One banner for every release counting down on the PC: how many scans, how long is left,
 /// where they will go, and "Cancel" (SPEC §6.6 rule 5). Re-reads the clock while it is shown.
 class CountdownBanners extends StatefulWidget {
-  const CountdownBanners({super.key, required this.book});
+  const CountdownBanners({super.key, required this.book, this.onCancel});
 
   final ScanBook book;
+
+  /// Called when "Cancel" is tapped: the banner is about to go and the screen to move.
+  final VoidCallback? onCancel;
 
   @override
   State<CountdownBanners> createState() => _CountdownBannersState();
@@ -107,7 +110,10 @@ class _CountdownBannersState extends State<CountdownBanners> {
               if (widget.book.canCancelRelease)
                 BannerButton(
                   label: l.cancel,
-                  onPressed: () => widget.book.cancelRelease(r),
+                  onPressed: () {
+                    widget.onCancel?.call();
+                    widget.book.cancelRelease(r);
+                  },
                 ),
             ],
           ),
