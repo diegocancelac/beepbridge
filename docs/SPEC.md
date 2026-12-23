@@ -914,7 +914,9 @@ default** and can be switched off in Settings.
   - one system notification when the failure starts (not one per scan), repeated only
     if it is still failing after 15 minutes;
   - a persistent red banner at the top of every window section, with the reason, the
-    pending row count, "Retry now", "Choose another folder" and "Open folder";
+    pending row count, "Retry now", "Choose another folder" and "Open folder". For a folder
+    that does not answer, the reason on macOS also names an unanswered Documents permission
+    dialog;
   - `state.warnings` includes `scan_log_failing`, so every connected phone shows a
     persistent banner "PC is not saving the scan log".
 - The folder is also tried at start and when the settings change, so that a problem shows

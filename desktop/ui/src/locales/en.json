@@ -278,6 +278,7 @@
   "log.error.no_permission": "There is no permission to write in the folder.",
   "log.error.disk_full": "The disk is full.",
   "log.error.not_responding": "The folder does not answer. Is it on a network or cloud drive?",
+  "log.error.not_responding_macos": "The folder does not answer. Is it on a network or cloud drive? macOS may also be waiting for your answer on access to the Documents folder: look for its permission dialog.",
   "log.error.io": "The folder cannot be written.",
   "log.retry": "Retry now",
   "log.choose": "Choose another folder",

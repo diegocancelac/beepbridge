@@ -278,6 +278,7 @@
   "log.error.no_permission": "No hay permiso para escribir en la carpeta.",
   "log.error.disk_full": "El disco está lleno.",
   "log.error.not_responding": "La carpeta no responde. ¿Está en una unidad de red o en la nube?",
+  "log.error.not_responding_macos": "La carpeta no responde. ¿Está en una unidad de red o en la nube? También puede que macOS siga esperando tu respuesta sobre el acceso a la carpeta Documentos: busca su diálogo de permiso.",
   "log.error.io": "No se puede escribir en la carpeta.",
   "log.retry": "Reintentar ahora",
   "log.choose": "Elegir otra carpeta",

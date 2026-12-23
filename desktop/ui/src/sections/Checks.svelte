@@ -18,6 +18,12 @@
   const noBackend = $derived(
     snap.backend !== "uinput" && snap.typing === "unavailable" && snap.reason === "injection_unavailable",
   );
+  // macOS holds a write to Documents until its permission dialog is answered.
+  const logErrorKey = $derived(
+    snap.backend === "macos" && snap.scan_log.error?.kind === "not_responding"
+      ? "log.error.not_responding_macos"
+      : `log.error.${snap.scan_log.error?.kind}`,
+  );
   // Numbered before 73-seat-late.rules: the uaccess tag is applied there.
   const rule = `KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"`;
 </script>
@@ -25,7 +31,7 @@
 {#if snap.scan_log.error}
   <section class="card error" role="alert">
     <h2><span aria-hidden="true">✕</span> {t("log.banner_title")}</h2>
-    <p>{t(`log.error.${snap.scan_log.error.kind}`)} {t("log.banner_text", { n: snap.scan_log.pending })}</p>
+    <p>{t(logErrorKey)} {t("log.banner_text", { n: snap.scan_log.pending })}</p>
     <p class="muted mono path">{snap.scan_log.folder}</p>
     {#if snap.scan_log.error.detail}<p class="muted">{snap.scan_log.error.detail}</p>{/if}
     <div class="row">
