@@ -184,6 +184,45 @@ void main() {
     expect(written, isEmpty);
   });
 
+  /// A scan the PC could not vouch for.
+  Future<int> uncertainScan(String code) async {
+    await goOnline();
+    final s = await book.capture(code, 'qr');
+    await book.applyStatuses([(s.seq, 'uncertain', 'crashed')]);
+    written.clear();
+    return s.seq;
+  }
+
+  test('Resend tapped twice makes one new scan', () async {
+    final seq = await uncertainScan('A');
+    final both = await Future.wait([book.resend(seq), book.resend(seq)]);
+    expect(both.nonNulls.length, 1);
+    expect([for (final s in book.backlog) s.resentOf], [seq]);
+    // Nor later, while the new one waits or after it was thrown away.
+    expect(await book.resend(seq), isNull);
+    expect(await book.discard(both.nonNulls.single.seq), isTrue);
+    expect(await book.resend(seq), isNull);
+    expect(await book.markTyped(seq), isFalse);
+  });
+
+  test('Resend and Mark as typed at once: only the first one counts', () async {
+    final a = await uncertainScan('A');
+    final resent = book.resend(a);
+    final marked = book.markTyped(a);
+    expect(await resent, isNotNull);
+    expect(await marked, isFalse);
+    expect((await store.scan(pc().id, a))!.state, ScanState.uncertain);
+    await book.discardAllUnsent();
+
+    final b = await uncertainScan('B');
+    final marked2 = book.markTyped(b);
+    final resent2 = book.resend(b);
+    expect(await marked2, isTrue);
+    expect(await resent2, isNull);
+    expect((await store.scan(pc().id, b))!.state, ScanState.typed);
+    expect(book.backlog, isEmpty);
+  });
+
   test('forgetting the PC counts sent-unconfirmed scans for the warning', () async {
     await goOnline();
     await book.capture('A', 'qr');

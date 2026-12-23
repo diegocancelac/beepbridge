@@ -426,7 +426,8 @@ status as `uncertain`, since the PC can no longer say whether they were typed.
 
 **Resending.** "Resend" on an `uncertain` scan creates a **new** scan with a new `seq`
 (linked to the original in the phone history); it never reuses the old `seq`. "Mark as
-typed" only changes the phone's record.
+typed" only changes the phone's record. An `uncertain` scan is dealt with once: after one
+of the two, neither applies to it again.
 
 The phone excludes its database and keys from OS backups, so a restore cannot bring back
 old `seq` counters under a key the PC still knows.

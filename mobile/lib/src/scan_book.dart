@@ -605,11 +605,20 @@ class ScanBook extends ChangeNotifier {
   /// backlog (as `deferred`) with the same `seq`.
   bool cancelRelease(ReleaseRun run) => _canceller?.call(run.id) ?? false;
 
+  /// The uncertain scan [seq] while nobody has resent it or marked it as typed. To be read
+  /// under [_locked], so that only one of the two can happen.
+  Future<ScanRecord?> _unresolved(int seq) async {
+    for (final s in await store.openUncertain(pc.id)) {
+      if (s.seq == seq) return s;
+    }
+    return null;
+  }
+
   /// "Resend" for an uncertain scan: a new scan with a new `seq` and the same code, in the
   /// backlog. The old one is never sent again (SPEC §6.5).
   Future<ScanRecord?> resend(int seq) => _locked(() async {
-        final old = await store.scan(pc.id, seq);
-        if (old == null || old.state != ScanState.uncertain) return null;
+        final old = await _unresolved(seq);
+        if (old == null) return null;
         final s = await store.capture(
           pc.id,
           old.code,
@@ -631,17 +640,17 @@ class ScanBook extends ChangeNotifier {
       });
 
   /// "Mark as typed": the user checked the target and it is there.
-  Future<bool> markTyped(int seq) async {
-    final s = await store.scan(pc.id, seq);
-    if (s == null || s.state != ScanState.uncertain) return false;
-    s
-      ..state = ScanState.typed
-      ..reason = 'marked_typed'
-      ..updatedAt = _clock();
-    await store.updateScan(s);
-    await _reload();
-    return true;
-  }
+  Future<bool> markTyped(int seq) => _locked(() async {
+        final s = await _unresolved(seq);
+        if (s == null) return false;
+        s
+          ..state = ScanState.typed
+          ..reason = 'marked_typed'
+          ..updatedAt = _clock();
+        await store.updateScan(s);
+        await _reload();
+        return true;
+      });
 
   void _noReceived(int seq) {
     _waitingReceived.remove(seq);
