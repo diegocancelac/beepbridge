@@ -7,9 +7,15 @@ pub const BOM: &[u8] = b"\xef\xbb\xbf";
 /// Longest profile slug in a file name, in characters.
 const MAX_SLUG_CHARS: usize = 40;
 
+/// The first characters that make a spreadsheet read a value as a formula, or may: the
+/// full-width signs are included as a precaution. The phone's export has the same list.
+const FORMULA_STARTS: [char; 11] = [
+    '=', '+', '-', '@', '\t', '\r', '\n', '\u{ff1d}', '\u{ff0b}', '\u{ff0d}', '\u{ff20}',
+];
+
 /// A value that a spreadsheet would read as a formula gets a leading `'`.
 fn guarded(value: &str) -> String {
-    if value.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+    if value.starts_with(FORMULA_STARTS) {
         format!("'{value}")
     } else {
         value.to_owned()
@@ -139,7 +145,20 @@ mod tests {
 
     #[test]
     fn a_formula_is_defused_only_with_the_guard() {
-        for value in ["=1+1", "+34", "-5", "@cmd", "\tx", "\rx"] {
+        // A line break, and the full-width signs some spreadsheets read as the plain ones.
+        for value in [
+            "=1+1",
+            "+34",
+            "-5",
+            "@cmd",
+            "\tx",
+            "\rx",
+            "\nx",
+            "\u{ff1d}1+1",
+            "\u{ff0b}34",
+            "\u{ff0d}5",
+            "\u{ff20}cmd",
+        ] {
             let on = records(&record(&[value], ',', true), ',');
             assert_eq!(on[0][0], format!("'{value}"), "{value:?}");
             let off = records(&record(&[value], ',', false), ',');

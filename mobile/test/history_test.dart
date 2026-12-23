@@ -293,6 +293,16 @@ void main() {
           profileName: profile,
         );
 
+    test('the guard covers line breaks and full-width signs, and can be switched off', () {
+      for (final value in ['\nx', '\uff1d1+1', '\uff0b34', '\uff0d5', '\uff20cmd']) {
+        final quoted = value.contains('\n') ? '"' : '';
+        expect(csvRecord([value], ',', guard: true), "$quoted'$value$quoted\r\n",
+            reason: value);
+        expect(csvRecord([value], ',', guard: false), '$quoted$value$quoted\r\n',
+            reason: value);
+      }
+    });
+
     test('every state, one column per field label across profiles', () {
       final csv = historyCsv(
         [

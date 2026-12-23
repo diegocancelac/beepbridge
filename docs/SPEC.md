@@ -951,8 +951,9 @@ default** and can be switched off in Settings.
   language (comma in English, semicolon in Spanish, matching Excel's locale; the default),
   comma or semicolon.
 - Timestamps in RFC 3339, local time with offset.
-- Formula-injection guard (default on): values starting with `=`, `+`, `-`, `@`, tab or
-  CR get a leading `'`, headers and names included. Can be switched off for purely numeric
+- Formula-injection guard (default on): values starting with `=`, `+`, `-`, `@`, tab, CR,
+  LF or one of the full-width signs `＝`, `＋`, `－`, `＠` get a leading `'`, headers and names
+  included. Can be switched off for purely numeric
   workflows. On the PC a change starts a new file, so one file never mixes both styles.
 
 ## 11. Screens

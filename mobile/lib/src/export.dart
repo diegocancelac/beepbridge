@@ -29,11 +29,15 @@ String rfc3339Local(DateTime time) {
       '$sign${two(offset.abs() ~/ 60)}:${two(offset.abs() % 60)}';
 }
 
+/// The first characters that make a spreadsheet read a value as a formula, or may: the
+/// full-width signs ＝ ＋ － ＠ are included as a precaution. The PC's log has the same list.
+final _formulaStart = RegExp(r'[=+\-@\t\r\n\uFF1D\uFF0B\uFF0D\uFF20]');
+
 /// One RFC 4180 record, ended by CRLF. With [guard], a value a spreadsheet would read as a
 /// formula gets a leading `'`. Same rules as the PC's scan log.
 String csvRecord(List<String> values, String separator, {required bool guard}) {
   String field(String v) {
-    if (guard && v.startsWith(RegExp(r'[=+\-@\t\r]'))) v = "'$v";
+    if (guard && v.startsWith(_formulaStart)) v = "'$v";
     // Whichever separator the file uses, a spreadsheet must not split a value.
     if (!v.contains(RegExp('[,;\t"\r\n]'))) return v;
     return '"${v.replaceAll('"', '""')}"';
