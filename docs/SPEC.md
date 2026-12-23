@@ -520,8 +520,11 @@ countdown without a focus watch.
 
 A scan is rendered into a list of actions (`text`, `key` with modifiers, `delay`) and
 handed to one backend. Before each scan, the PC checks the safety conditions of P6 and
-waits up to 2 s for physical modifier keys to be released. Where the backend watches
-focus, it also checks the focused window while it types (§7.1).
+waits up to 2 s for physical modifier keys to be released. Whenever something was waited
+for before the first key (the modifiers, the focused window, a delay at the start of the
+profile), the screen lock, secure input and BeepBridge's own focus are checked again; with
+nothing to wait for they are checked once. Where the backend watches focus, the PC also
+checks the focused window while it types (§7.1).
 
 | OS | Backend | Notes |
 |---|---|---|

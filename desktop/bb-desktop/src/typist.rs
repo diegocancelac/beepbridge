@@ -3,7 +3,7 @@
 //!
 //! Order for every scan: checks → ledger `typing` (durable) → inject → ledger `typed`,
 //! `failed` or `uncertain`. A refused scan is guaranteed untyped and can be handed back as
-//! `deferred`.
+//! `deferred`. The checks are made again after anything waited for before the first key.
 //!
 //! Where the backend watches focus, the focused window is read again before every character
 //! and key. Nothing is sent while it is not the expected one, and typing stops if it does not
@@ -275,6 +275,11 @@ fn unsafe_now(inj: &mut dyn Injector, self_focused: &AtomicBool) -> Option<Reaso
     }
 }
 
+/// The same checks after a wait: what was true before it says nothing about now.
+fn look_again(inj: &mut dyn Injector, self_focused: &AtomicBool) -> Result<(), Reason> {
+    unsafe_now(inj, self_focused).map_or(Ok(()), Err)
+}
+
 /// The safety checks of SPEC P6, in order. `Ok` carries the focused window title (not on
 /// Wayland); `Err` is the reason to refuse, and nothing was injected.
 fn preflight(
@@ -287,10 +292,9 @@ fn preflight(
         let _ = events.send(TypistEvent::Availability(Err(u)));
         return Err(unavailable_reason(u));
     }
-    if let Some(reason) = unsafe_now(inj, self_focused) {
-        return Err(reason);
-    }
+    look_again(inj, self_focused)?;
     let start = Instant::now();
+    let mut waited = false;
     loop {
         if let Some(reason) = stop_reason() {
             return Err(reason);
@@ -302,6 +306,10 @@ fn preflight(
             return Err(Reason::ModifiersHeld);
         }
         thread::sleep(Duration::from_millis(50));
+        waited = true;
+    }
+    if waited {
+        look_again(inj, self_focused)?;
     }
     Ok(inj.focused_title())
 }
@@ -322,7 +330,13 @@ fn run_test(
     };
     let char_delay = char_delay_ms.max(rendered.char_delay_ms);
     match catch_unwind(AssertUnwindSafe(|| {
-        type_watched(inj, &rendered.actions, char_delay, expected.as_deref())
+        type_watched(
+            inj,
+            self_focused,
+            &rendered.actions,
+            char_delay,
+            expected.as_deref(),
+        )
     })) {
         Ok(Ok(())) => Outcome::Typed,
         Ok(Err(stop)) => stop.outcome(),
@@ -338,11 +352,11 @@ fn focus_to_keep(
     self_focused: &AtomicBool,
 ) -> Result<Option<String>, Reason> {
     if let Some(expected) = released_into {
-        return if focus_stays(inj, expected) {
-            Ok(Some(expected.to_owned()))
-        } else {
-            Err(Reason::FocusChanged)
-        };
+        let waited = focus_stays(inj, expected).ok_or(Reason::FocusChanged)?;
+        if waited {
+            look_again(inj, self_focused)?;
+        }
+        return Ok(Some(expected.to_owned()));
     }
     if !inj.kind().watches_focus() {
         return Ok(None);
@@ -352,15 +366,17 @@ fn focus_to_keep(
     }
     let id = reread_focus(inj, |_| true).ok_or(Reason::FocusChanged)?;
     // The checks of P6 ran while there was no window to look at: make them again.
-    match unsafe_now(inj, self_focused) {
-        Some(reason) => Err(reason),
-        None => Ok(Some(id)),
-    }
+    look_again(inj, self_focused)?;
+    Ok(Some(id))
 }
 
-/// Whether `expected` has focus, now or within [`FOCUS_GRACE`]. No wait if it has it now.
-fn focus_stays(inj: &mut dyn Injector, expected: &str) -> bool {
-    inj.focus_id().as_deref() == Some(expected) || reread_focus(inj, |id| id == expected).is_some()
+/// Whether `expected` has focus, now or within [`FOCUS_GRACE`]: `None` if it does not,
+/// else whether it had to be waited for. No wait if it has it now.
+fn focus_stays(inj: &mut dyn Injector, expected: &str) -> Option<bool> {
+    if inj.focus_id().as_deref() == Some(expected) {
+        return Some(false);
+    }
+    reread_focus(inj, |id| id == expected).map(|_| true)
 }
 
 /// Reads the focus again until a read is `wanted` or [`FOCUS_GRACE`] is over. Always reads at
@@ -382,6 +398,8 @@ enum Stop {
     Focus {
         typed: bool,
     },
+    /// Typing became unsafe while the first key was being waited for.
+    Unsafe(Reason),
     Failed(InjectError),
 }
 
@@ -390,6 +408,7 @@ impl Stop {
         match self {
             Stop::Focus { typed: false } => Outcome::Refused(Reason::FocusChanged),
             Stop::Focus { typed: true } => Outcome::Interrupted,
+            Stop::Unsafe(reason) => Outcome::Refused(*reason),
             Stop::Failed(_) => Outcome::Failed,
         }
     }
@@ -434,13 +453,31 @@ fn pieces(actions: &[Action], max_units: usize) -> Vec<Action> {
 
 /// Types `actions`. With an `expected` window, reads the focus before every piece of text
 /// and every key, and stops if that window does not have it (see [`focus_stays`]).
+///
+/// The delays that lead the scan are waited for here and not by the backend, so that the
+/// checks of P6 can be made again between them and the first key.
 fn type_watched(
     inj: &mut dyn Injector,
+    self_focused: &AtomicBool,
     actions: &[Action],
     char_delay_ms: u32,
     expected: Option<&str>,
 ) -> Result<(), Stop> {
+    let lead = actions
+        .iter()
+        .take_while(|a| matches!(a, Action::Delay(_)))
+        .count();
+    let (delays, actions) = actions.split_at(lead);
+    for delay in delays {
+        if let Action::Delay(ms) = delay {
+            thread::sleep(Duration::from_millis(u64::from(*ms)));
+        }
+    }
+    let mut waited = !delays.is_empty();
     let Some(expected) = expected else {
+        if waited {
+            look_again(inj, self_focused).map_err(Stop::Unsafe)?;
+        }
         return inj
             .type_actions(actions, char_delay_ms)
             .map_err(Stop::Failed);
@@ -450,8 +487,12 @@ fn type_watched(
     let mut typed = false;
     for (i, piece) in pieces(actions, max_units).iter().enumerate() {
         let keystroke = !matches!(piece, Action::Delay(_));
-        if keystroke && !focus_stays(inj, expected) {
-            return Err(Stop::Focus { typed });
+        if keystroke {
+            let for_focus = focus_stays(inj, expected).ok_or(Stop::Focus { typed })?;
+            waited |= for_focus;
+            if !typed && waited {
+                look_again(inj, self_focused).map_err(Stop::Unsafe)?;
+            }
         }
         let piece = std::slice::from_ref(piece);
         if i == 0 {
@@ -507,7 +548,13 @@ fn run(
 
     let char_delay = job.char_delay_ms.max(job.rendered.char_delay_ms);
     let result = catch_unwind(AssertUnwindSafe(|| {
-        type_watched(inj, &job.rendered.actions, char_delay, expected.as_deref())
+        type_watched(
+            inj,
+            self_focused,
+            &job.rendered.actions,
+            char_delay,
+            expected.as_deref(),
+        )
     }));
     let outcome = match result {
         Ok(Ok(())) => Outcome::Typed,
@@ -628,6 +675,164 @@ mod tests {
         }
     }
 
+    /// Unlocked at the first look and locked ever after: only what looks again sees it.
+    #[derive(Default)]
+    struct LocksAfterTheFirstLook {
+        inner: RecordingInjector,
+        looks: usize,
+        /// How many modifier checks find one held.
+        held: usize,
+        /// Which focus read, counting from 1, finds no window.
+        blind_read: usize,
+        reads: usize,
+    }
+
+    impl Injector for LocksAfterTheFirstLook {
+        fn kind(&self) -> BackendKind {
+            self.inner.kind()
+        }
+        fn prepare(&mut self) -> Result<(), Unavailable> {
+            Ok(())
+        }
+        fn ready(&mut self) -> Result<(), Unavailable> {
+            Ok(())
+        }
+        fn screen_locked(&mut self) -> bool {
+            self.looks += 1;
+            self.looks > 1
+        }
+        fn modifiers_held(&mut self) -> bool {
+            let held = self.held > 0;
+            self.held = self.held.saturating_sub(1);
+            held
+        }
+        fn focus_id(&mut self) -> Option<String> {
+            self.reads += 1;
+            if self.reads == self.blind_read {
+                return None;
+            }
+            self.inner.focus_id()
+        }
+        fn type_actions(&mut self, a: &[Action], delay: u32) -> Result<(), InjectError> {
+            self.inner.type_actions(a, delay)
+        }
+        fn type_more(&mut self, a: &[Action], delay: u32) -> Result<(), InjectError> {
+            self.inner.type_more(a, delay)
+        }
+    }
+
+    /// Types `actions` as a scan, released into `expect_focus` if given, and says what came
+    /// of it, what was typed and what the ledger holds.
+    fn type_as_scan(
+        inj: &mut dyn Injector,
+        actions: Vec<Action>,
+        expect_focus: Option<&str>,
+    ) -> (Outcome, Status) {
+        let device = DeviceId::of(&[1; 32]);
+        let ledger = Mutex::new(Ledger::in_memory().unwrap());
+        ledger
+            .lock()
+            .unwrap()
+            .insert_received(&device, 1, 0)
+            .unwrap();
+        let job = Job {
+            device,
+            seq: 1,
+            rendered: Rendered {
+                actions,
+                char_delay_ms: 0,
+                scan_delay_ms: 0,
+                fields: vec![],
+            },
+            char_delay_ms: 0,
+            scan_delay_ms: 0,
+            expect_focus: expect_focus.map(str::to_owned),
+            log_row: None,
+            control: Arc::default(),
+        };
+        let clock: Clock = Arc::new(|| 0);
+        let offset: Offset = Arc::new(|_| 0);
+        let (events, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let (outcome, _) = run(
+            inj,
+            &ledger,
+            &AtomicBool::new(false),
+            &job,
+            &clock,
+            &offset,
+            &events,
+        );
+        let entry = ledger.lock().unwrap().get(&device, 1).unwrap().unwrap();
+        (outcome, entry.status)
+    }
+
+    fn locks_meanwhile(held: usize, blind_read: usize) -> LocksAfterTheFirstLook {
+        LocksAfterTheFirstLook {
+            inner: RecordingInjector::new(),
+            held,
+            blind_read,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_screen_locked_during_any_wait_before_the_first_key_is_noticed() {
+        let code = || vec![text("123"), key(Key::Enter)];
+        let delayed = || [vec![Action::Delay(1)], code()].concat();
+        let cases = [
+            ("a held modifier", locks_meanwhile(1, 0), code(), None),
+            (
+                "the released window",
+                locks_meanwhile(0, 1),
+                code(),
+                Some("win-1"),
+            ),
+            (
+                "the window of a live scan",
+                locks_meanwhile(0, 1),
+                code(),
+                None,
+            ),
+            ("the first character", locks_meanwhile(0, 2), code(), None),
+            (
+                "a delay of the profile",
+                locks_meanwhile(0, 0),
+                delayed(),
+                None,
+            ),
+        ];
+        for (what, mut inj, actions, expect) in cases {
+            let (outcome, status) = type_as_scan(&mut inj, actions, expect);
+            assert_eq!(outcome, Outcome::Refused(Reason::ScreenLocked), "{what}");
+            assert_eq!(inj.inner.with(|s| s.typed_text()), "", "{what}");
+            // Taken back from `typing`, if it got that far: the hub hands it back.
+            assert_eq!(status, Status::Received, "{what}");
+        }
+
+        // The same for a profile test.
+        let mut inj = locks_meanwhile(1, 0);
+        let rendered = Rendered {
+            actions: code(),
+            char_delay_ms: 0,
+            scan_delay_ms: 0,
+            fields: vec![],
+        };
+        let (events, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let outcome = run_test(&mut inj, &AtomicBool::new(false), &rendered, 0, &events);
+        assert_eq!(outcome, Outcome::Refused(Reason::ScreenLocked));
+    }
+
+    #[test]
+    fn a_scan_that_waits_for_nothing_is_checked_once() {
+        for backend in [BackendKind::Recording, BackendKind::Portal] {
+            let mut inj = locks_meanwhile(0, 0);
+            inj.inner.with(|s| s.backend = Some(backend));
+            let actions = vec![text("123"), Action::Delay(1), key(Key::Enter)];
+            let (outcome, _) = type_as_scan(&mut inj, actions, None);
+            assert_eq!((outcome, inj.looks), (Outcome::Typed, 1), "{backend:?}");
+        }
+    }
+
     fn key(key: Key) -> Action {
         Action::Key { key, mods: vec![] }
     }
@@ -644,7 +849,13 @@ mod tests {
         char_delay_ms: u32,
     ) -> (Outcome, String) {
         inj.with(|s| s.switch_focus_after_keys = Some((n, Some(("other".into(), "".into())))));
-        let outcome = match type_watched(inj, actions, char_delay_ms, Some("win-1")) {
+        let outcome = match type_watched(
+            inj,
+            &AtomicBool::new(false),
+            actions,
+            char_delay_ms,
+            Some("win-1"),
+        ) {
             Ok(()) => Outcome::Typed,
             Err(stop) => stop.outcome(),
         };
@@ -671,7 +882,14 @@ mod tests {
         // Moved before the first key: nothing at all.
         let mut inj = RecordingInjector::new();
         inj.with(|s| s.focus = Some(("other".into(), "".into())));
-        let stop = type_watched(&mut inj, &actions, 0, Some("win-1")).unwrap_err();
+        let stop = type_watched(
+            &mut inj,
+            &AtomicBool::new(false),
+            &actions,
+            0,
+            Some("win-1"),
+        )
+        .unwrap_err();
         assert_eq!(stop.outcome(), Outcome::Refused(Reason::FocusChanged));
         assert_eq!(inj.with(|s| s.typed_text()), "");
     }
@@ -680,7 +898,16 @@ mod tests {
     fn the_expected_window_at_the_first_read_adds_no_read_and_no_wait() {
         let mut inj = RecordingInjector::new();
         let actions = [text("abc"), key(Key::Enter)];
-        assert!(type_watched(&mut inj, &actions, 0, Some("win-1")).is_ok());
+        assert!(
+            type_watched(
+                &mut inj,
+                &AtomicBool::new(false),
+                &actions,
+                0,
+                Some("win-1")
+            )
+            .is_ok()
+        );
         assert_eq!(inj.with(|s| s.focus_reads), 4, "one read per keystroke");
     }
 
@@ -689,7 +916,14 @@ mod tests {
         let mut inj = RecordingInjector::new();
         inj.with(|s| s.focus = None);
         let start = Instant::now();
-        let stop = type_watched(&mut inj, &[text("abc")], 0, Some("win-1")).unwrap_err();
+        let stop = type_watched(
+            &mut inj,
+            &AtomicBool::new(false),
+            &[text("abc")],
+            0,
+            Some("win-1"),
+        )
+        .unwrap_err();
         assert!(start.elapsed() >= FOCUS_GRACE);
         assert_eq!(stop.outcome(), Outcome::Refused(Reason::FocusChanged));
         assert!(inj.with(|s| s.focus_reads) > 2, "it kept looking");
@@ -734,7 +968,7 @@ mod tests {
         let mut inj = RecordingInjector::new();
         inj.with(|s| s.backend = Some(BackendKind::Portal));
         let actions = [text("abc"), key(Key::Enter)];
-        assert!(type_watched(&mut inj, &actions, 0, None).is_ok());
+        assert!(type_watched(&mut inj, &AtomicBool::new(false), &actions, 0, None).is_ok());
         assert_eq!(
             inj.with(|s| (s.calls.clone(), s.focus_reads)),
             (vec![actions.to_vec()], 0)
@@ -802,7 +1036,14 @@ mod tests {
 
     #[test]
     fn a_scan_the_backend_cannot_type_whole_fails_before_the_first_piece() {
-        let stop = type_watched(&mut Unable, &[text("a")], 0, Some("win")).unwrap_err();
+        let stop = type_watched(
+            &mut Unable,
+            &AtomicBool::new(false),
+            &[text("a")],
+            0,
+            Some("win"),
+        )
+        .unwrap_err();
         assert_eq!(stop.outcome(), Outcome::Failed);
     }
 }
