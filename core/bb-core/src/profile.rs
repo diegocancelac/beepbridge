@@ -201,9 +201,15 @@ impl fmt::Display for FieldError {
     }
 }
 
-/// Text shown or typed: not blank, bounded and without control characters.
+/// Text shown or typed: not blank, bounded, on one line and without control characters.
 fn printable(s: &str, max: usize) -> bool {
-    !s.trim().is_empty() && s.chars().count() <= max && !s.chars().any(char::is_control)
+    !s.trim().is_empty() && s.chars().count() <= max && !s.chars().any(breaks_text)
+}
+
+/// A control character, or the Unicode line and paragraph separators: none of them is ever
+/// part of a field value.
+fn breaks_text(c: char) -> bool {
+    c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')
 }
 
 /// How control characters (U+0000–U+001F, U+007F–U+009F) in scanned values are handled.
@@ -369,7 +375,7 @@ impl Profile {
             }
             if let Some(d) = f.default.as_deref().filter(|d| !d.is_empty())
                 && (d.chars().count() > MAX_FIELD_VALUE_CHARS
-                    || d.chars().any(char::is_control)
+                    || d.chars().any(breaks_text)
                     || !f.accepts(d))
             {
                 return fail(FieldProblem::Default, i);
@@ -599,6 +605,24 @@ mod tests {
                 Some((FieldProblem::Label, 0)),
                 "{bad:?}"
             );
+        }
+    }
+
+    /// The phone and the renderer take U+2028 and U+2029 out of a value, so a label, option
+    /// or default that holds one could never be given back.
+    #[test]
+    fn line_and_paragraph_separators_are_not_printable() {
+        for c in ['\u{2028}', '\u{2029}'] {
+            let with = format!("a{c}b");
+            let mut label = field("a", FieldType::Text);
+            label.label = with.clone();
+            assert_eq!(problem_of(vec![label]), Some((FieldProblem::Label, 0)));
+            let mut option = field("a", FieldType::Choice);
+            option.options = vec![with.clone()];
+            assert_eq!(problem_of(vec![option]), Some((FieldProblem::Options, 0)));
+            let mut default = field("a", FieldType::Text);
+            default.default = Some(with);
+            assert_eq!(problem_of(vec![default]), Some((FieldProblem::Default, 0)));
         }
     }
 

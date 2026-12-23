@@ -671,7 +671,8 @@ PC**.
   characters per value. A token that names a field the profile does not have, or any
   broken definition, makes the profile invalid: it is not saved, not imported and not
   loaded. The editor gives each new field a random ID, so a field added later never takes
-  over the values of a deleted one.
+  over the values of a deleted one. Labels, options and defaults are one line: no control
+  characters and no U+2028 or U+2029.
 - The PC always renders with its current profile, and it is the PC that decides whether
   the values of a scan can be typed. Every field is checked before anything is typed, also
   the ones no token uses:
@@ -694,7 +695,9 @@ PC**.
   An invalid save is refused whole and `rev` does not change. `rev` grows by one for every change
   that is written. A `profiles.json` that cannot be parsed is kept aside as
   `profiles.json.corrupt` and the built-in profile is used; invalid or duplicate items
-  are dropped on load (and the revision grows, so phones fetch the repaired set).
+  are dropped on load (and the revision grows, so phones fetch the repaired set). A U+2028
+  or U+2029 saved in a label, option or default by an earlier version becomes a space on
+  load instead.
 - A phone lists a profile as not selectable only if it has a kind of field that app
   version does not know. A phone whose active profile disappears or becomes unselectable
   goes back to "Default" and tells the user once.
