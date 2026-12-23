@@ -424,6 +424,15 @@ device's ledger rows, watermark and queued scans, so old entries cannot answer f
 scans. The phone keeps its `seq` counter and marks the scans it had sent without a final
 status as `uncertain`, since the PC can no longer say whether they were typed.
 
+A scan of that device that is being typed, or waiting to be, when it is revoked or pairs
+again is stopped if it is not yet `typing`, and cut loose in any case: it is confirmed to
+nobody, it writes nothing to the ledger's entries (its `seq` may already belong to a new
+scan), it is not listed among the recent scans and it does not hand back anybody else's
+scans, except that a change of window still hands back the live ones waiting behind it
+(§7.1). What was typed of it is still written to the scan log. If the ledger rows of a
+pairing device cannot be deleted, the pairing is refused and the stopped scan is handed
+back as `deferred`.
+
 **Resending.** "Resend" on an `uncertain` scan creates a **new** scan with a new `seq`
 (linked to the original in the phone history); it never reuses the old `seq`. "Mark as
 typed" only changes the phone's record. An `uncertain` scan is dealt with once: after one
@@ -513,7 +522,8 @@ countdown without a focus watch.
   phones are never held by someone else's countdown.
 - Cancelling, a focus change, a drop, a replaced session (the same phone connecting again
   before the old connection died) or revoking a phone affects only that phone's scans. The
-  last two hand back or drop its countdown: a newer session does not know about it.
+  last two hand back or drop its countdown: a newer session does not know about it. A scan
+  of a revoked phone that is being typed does not count against the others (§6.5).
 - The desktop window shows which phone sent each scan and, in the banner of each countdown,
   which phone it belongs to; the tray says how many phones are connected.
 

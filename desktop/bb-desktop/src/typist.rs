@@ -43,11 +43,16 @@ enum ScanStart {
 
 /// Serializes a stop request with the durable transition to `typing`.
 #[derive(Debug, Default)]
-pub(crate) struct ScanControl(Mutex<ScanStart>);
+pub(crate) struct ScanControl {
+    start: Mutex<ScanStart>,
+    /// The phone was removed or paired again: the ledger entry with this `seq`, if there is
+    /// one, is not this scan's. Read and written only while holding the ledger.
+    orphan: AtomicBool,
+}
 
 impl ScanControl {
     pub fn stop(&self, reason: Reason) -> bool {
-        let mut start = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut start = self.start.lock().unwrap_or_else(|e| e.into_inner());
         match *start {
             ScanStart::Pending => *start = ScanStart::Stopped(reason),
             ScanStart::Stopped(_) => {}
@@ -57,10 +62,18 @@ impl ScanControl {
     }
 
     pub fn stop_reason(&self) -> Option<Reason> {
-        match *self.0.lock().unwrap_or_else(|e| e.into_inner()) {
+        match *self.start.lock().unwrap_or_else(|e| e.into_inner()) {
             ScanStart::Stopped(reason) => Some(reason),
             _ => None,
         }
+    }
+
+    pub fn set_orphan(&self, orphan: bool) {
+        self.orphan.store(orphan, Ordering::SeqCst);
+    }
+
+    pub fn is_orphan(&self) -> bool {
+        self.orphan.load(Ordering::SeqCst)
     }
 }
 
@@ -529,7 +542,7 @@ fn run(
     // Durable `typing` before the first keystroke. If it cannot be written, do not type.
     let row;
     {
-        let mut start = job.control.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut start = job.control.start.lock().unwrap_or_else(|e| e.into_inner());
         if let ScanStart::Stopped(reason) = *start {
             return (Outcome::Refused(reason), None);
         }
@@ -570,6 +583,15 @@ fn run(
         }
     };
     let mut l = ledger.lock().unwrap_or_else(|e| e.into_inner());
+    // The entry this scan had is gone, and its `seq` may be another scan's by now. Only the
+    // scan log hears of what was typed.
+    if job.control.is_orphan() {
+        let stamp = localtime::rfc3339_local(clock(), offset);
+        if let Err(e) = l.finish_log_row(row, outcome.status().0, &stamp) {
+            tracing::error!("cannot settle the log row of seq {}: {e}", job.seq);
+        }
+        return (outcome, target);
+    }
     // Stopped before the first keystroke: back to `received`, which the hub moves to
     // `deferred` as for every refusal.
     if matches!(outcome, Outcome::Refused(_)) {
