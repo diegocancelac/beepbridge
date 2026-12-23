@@ -661,8 +661,19 @@ class ScanBook extends ChangeNotifier {
   }
 
   /// Discards an unsent scan. Refused for sent-unconfirmed ones: the PC may have typed it.
-  Future<bool> discard(int seq) async {
-    final s = _find(seq);
+  Future<bool> discard(int seq) => _locked(() => _discard(seq));
+
+  /// Discards every scan that is unsent when its turn comes; nothing is sent in between.
+  Future<int> discardAllUnsent() => _locked(() async {
+        var n = 0;
+        for (final s in [...open]) {
+          if (await _discard(s.seq)) n++;
+        }
+        return n;
+      });
+
+  Future<bool> _discard(int seq) async {
+    final s = await store.scan(pc.id, seq);
     if (s == null || !s.state.canDiscard) return false;
     s
       ..state = ScanState.discarded
@@ -670,14 +681,6 @@ class ScanBook extends ChangeNotifier {
     await store.updateScan(s);
     await _reload();
     return true;
-  }
-
-  Future<int> discardAllUnsent() async {
-    var n = 0;
-    for (final s in [...open]) {
-      if (await discard(s.seq)) n++;
-    }
-    return n;
   }
 
   ScanRecord? _find(int seq) {

@@ -781,9 +781,11 @@ class ScanList extends StatelessWidget {
 
   Future<void> _details(BuildContext context, ScanRecord s) async {
     final l = L.of(context);
+    // Set when the scan left the phone after the sheet was opened.
+    var refused = false;
     await showModalBottomSheet<void>(
       context: context,
-      builder: (ctx) => Padding(
+      builder: (ctx) => StatefulBuilder(builder: (ctx, setSheet) => Padding(
         padding: const EdgeInsets.all(20),
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(s.code, style: Theme.of(ctx).textTheme.titleMedium),
@@ -801,23 +803,28 @@ class ScanList extends StatelessWidget {
             ]),
           ],
           const SizedBox(height: 16),
-          if (s.state.canDiscard)
+          if (s.state.canDiscard && !refused)
             FilledButton.icon(
               icon: const Icon(Icons.delete),
               label: Text(l.discard),
               onPressed: () async {
-                await book.discard(s.seq);
-                if (ctx.mounted) Navigator.pop(ctx);
+                final gone = await book.discard(s.seq);
+                if (!ctx.mounted) return;
+                if (gone) {
+                  Navigator.pop(ctx);
+                } else {
+                  setSheet(() => refused = true);
+                }
               },
             )
-          else if (s.state.isSentUnconfirmed)
+          else if (refused || s.state.isSentUnconfirmed)
             Row(children: [
               const Icon(Icons.lock_clock),
               const SizedBox(width: 12),
               Expanded(child: Text(l.cannotDiscard)),
             ]),
         ]),
-      ),
+      )),
     );
   }
 }
