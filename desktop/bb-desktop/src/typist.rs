@@ -61,6 +61,17 @@ impl ScanControl {
         true
     }
 
+    /// The first keystroke is next: a stop that comes now is too late. `Err` with the reason
+    /// of one that came in time.
+    fn begin(&self) -> Result<(), Reason> {
+        let mut start = self.start.lock().unwrap_or_else(|e| e.into_inner());
+        if let ScanStart::Stopped(reason) = *start {
+            return Err(reason);
+        }
+        *start = ScanStart::Typing;
+        Ok(())
+    }
+
     pub fn stop_reason(&self) -> Option<Reason> {
         match *self.start.lock().unwrap_or_else(|e| e.into_inner()) {
             ScanStart::Stopped(reason) => Some(reason),
@@ -146,7 +157,7 @@ pub enum TypistEvent {
 enum Cmd {
     Type(Box<Job>),
     /// "Test in 5 s" of the profile editor: same safety checks, no ledger.
-    Test(Box<Rendered>, u32),
+    Test(Box<Rendered>, u32, Arc<ScanControl>),
     Prepare,
     ResetPermission,
     ReadFocus,
@@ -214,12 +225,13 @@ impl Typist {
                                 }
                             }
                         }
-                        Cmd::Test(rendered, char_delay) => {
+                        Cmd::Test(rendered, char_delay, control) => {
                             let outcome = run_test(
                                 &mut *injector,
                                 &self_focused,
                                 &rendered,
                                 char_delay,
+                                &control,
                                 &events,
                             );
                             let _ = events.send(TypistEvent::TestDone(outcome));
@@ -246,9 +258,17 @@ impl Typist {
         let _ = self.tx.send(Cmd::Type(Box::new(job)));
     }
 
-    /// Types a profile test. Refused like any scan when typing is unsafe.
-    pub fn type_test(&self, rendered: Rendered, char_delay_ms: u32) {
-        let _ = self.tx.send(Cmd::Test(Box::new(rendered), char_delay_ms));
+    /// Types a profile test. Refused like any scan when typing is unsafe, or when `control`
+    /// stops it before its first key.
+    pub(crate) fn type_test(
+        &self,
+        rendered: Rendered,
+        char_delay_ms: u32,
+        control: Arc<ScanControl>,
+    ) {
+        let _ = self
+            .tx
+            .send(Cmd::Test(Box::new(rendered), char_delay_ms, control));
     }
 
     /// Asks for the focused window; the answer comes as [`TypistEvent::Focus`], after any
@@ -332,9 +352,10 @@ fn run_test(
     self_focused: &AtomicBool,
     rendered: &Rendered,
     char_delay_ms: u32,
+    control: &ScanControl,
     events: &UnboundedSender<TypistEvent>,
 ) -> Outcome {
-    if let Err(reason) = preflight(inj, self_focused, events, || None) {
+    if let Err(reason) = preflight(inj, self_focused, events, || control.stop_reason()) {
         return Outcome::Refused(reason);
     }
     let expected = match focus_to_keep(inj, None, self_focused) {
@@ -346,6 +367,7 @@ fn run_test(
         type_watched(
             inj,
             self_focused,
+            control,
             &rendered.actions,
             char_delay,
             expected.as_deref(),
@@ -411,8 +433,8 @@ enum Stop {
     Focus {
         typed: bool,
     },
-    /// Typing became unsafe while the first key was being waited for.
-    Unsafe(Reason),
+    /// Typing became unsafe, or was stopped, while the first key was being waited for.
+    Refused(Reason),
     Failed(InjectError),
 }
 
@@ -421,7 +443,7 @@ impl Stop {
         match self {
             Stop::Focus { typed: false } => Outcome::Refused(Reason::FocusChanged),
             Stop::Focus { typed: true } => Outcome::Interrupted,
-            Stop::Unsafe(reason) => Outcome::Refused(*reason),
+            Stop::Refused(reason) => Outcome::Refused(*reason),
             Stop::Failed(_) => Outcome::Failed,
         }
     }
@@ -468,10 +490,12 @@ fn pieces(actions: &[Action], max_units: usize) -> Vec<Action> {
 /// and every key, and stops if that window does not have it (see [`focus_stays`]).
 ///
 /// The delays that lead the scan are waited for here and not by the backend, so that the
-/// checks of P6 can be made again between them and the first key.
+/// checks of P6 can be made again between them and the first key. `control` can stop it
+/// until that key.
 fn type_watched(
     inj: &mut dyn Injector,
     self_focused: &AtomicBool,
+    control: &ScanControl,
     actions: &[Action],
     char_delay_ms: u32,
     expected: Option<&str>,
@@ -489,8 +513,9 @@ fn type_watched(
     let mut waited = !delays.is_empty();
     let Some(expected) = expected else {
         if waited {
-            look_again(inj, self_focused).map_err(Stop::Unsafe)?;
+            look_again(inj, self_focused).map_err(Stop::Refused)?;
         }
+        control.begin().map_err(Stop::Refused)?;
         return inj
             .type_actions(actions, char_delay_ms)
             .map_err(Stop::Failed);
@@ -503,8 +528,11 @@ fn type_watched(
         if keystroke {
             let for_focus = focus_stays(inj, expected).ok_or(Stop::Focus { typed })?;
             waited |= for_focus;
-            if !typed && waited {
-                look_again(inj, self_focused).map_err(Stop::Unsafe)?;
+            if !typed {
+                if waited {
+                    look_again(inj, self_focused).map_err(Stop::Refused)?;
+                }
+                control.begin().map_err(Stop::Refused)?;
             }
         }
         let piece = std::slice::from_ref(piece);
@@ -564,6 +592,7 @@ fn run(
         type_watched(
             inj,
             self_focused,
+            &job.control,
             &job.rendered.actions,
             char_delay,
             expected.as_deref(),
@@ -665,7 +694,14 @@ mod tests {
             };
 
             let mut probe = DelayProbe::default();
-            let outcome = run_test(&mut probe, &self_focused, &rendered, setting, &events);
+            let outcome = run_test(
+                &mut probe,
+                &self_focused,
+                &rendered,
+                setting,
+                &ScanControl::default(),
+                &events,
+            );
             assert_eq!((outcome, probe.0), (Outcome::Typed, Some(expected)));
 
             ledger
@@ -840,7 +876,14 @@ mod tests {
             fields: vec![],
         };
         let (events, _rx) = tokio::sync::mpsc::unbounded_channel();
-        let outcome = run_test(&mut inj, &AtomicBool::new(false), &rendered, 0, &events);
+        let outcome = run_test(
+            &mut inj,
+            &AtomicBool::new(false),
+            &rendered,
+            0,
+            &ScanControl::default(),
+            &events,
+        );
         assert_eq!(outcome, Outcome::Refused(Reason::ScreenLocked));
     }
 
@@ -874,6 +917,7 @@ mod tests {
         let outcome = match type_watched(
             inj,
             &AtomicBool::new(false),
+            &ScanControl::default(),
             actions,
             char_delay_ms,
             Some("win-1"),
@@ -907,6 +951,7 @@ mod tests {
         let stop = type_watched(
             &mut inj,
             &AtomicBool::new(false),
+            &ScanControl::default(),
             &actions,
             0,
             Some("win-1"),
@@ -924,6 +969,7 @@ mod tests {
             type_watched(
                 &mut inj,
                 &AtomicBool::new(false),
+                &ScanControl::default(),
                 &actions,
                 0,
                 Some("win-1")
@@ -941,6 +987,7 @@ mod tests {
         let stop = type_watched(
             &mut inj,
             &AtomicBool::new(false),
+            &ScanControl::default(),
             &[text("abc")],
             0,
             Some("win-1"),
@@ -990,7 +1037,17 @@ mod tests {
         let mut inj = RecordingInjector::new();
         inj.with(|s| s.backend = Some(BackendKind::Portal));
         let actions = [text("abc"), key(Key::Enter)];
-        assert!(type_watched(&mut inj, &AtomicBool::new(false), &actions, 0, None).is_ok());
+        assert!(
+            type_watched(
+                &mut inj,
+                &AtomicBool::new(false),
+                &ScanControl::default(),
+                &actions,
+                0,
+                None
+            )
+            .is_ok()
+        );
         assert_eq!(
             inj.with(|s| (s.calls.clone(), s.focus_reads)),
             (vec![actions.to_vec()], 0)
@@ -1061,6 +1118,7 @@ mod tests {
         let stop = type_watched(
             &mut Unable,
             &AtomicBool::new(false),
+            &ScanControl::default(),
             &[text("a")],
             0,
             Some("win"),

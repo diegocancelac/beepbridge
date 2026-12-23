@@ -699,7 +699,8 @@ PC**.
   first option, `1` for a number, or its label.
 - **Test in 5 s** types a sample code with a saved profile after five seconds, through
   the same refusals as a real scan (§7). It is not a scan: it writes no ledger entry and
-  appears neither in the recent scans nor in the scan log.
+  appears neither in the recent scans nor in the scan log. Pausing stops it at any point
+  before its first key, also while it waits.
 
 ## 9. Phone behaviour
 

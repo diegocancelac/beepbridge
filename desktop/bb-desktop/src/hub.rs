@@ -397,6 +397,8 @@ struct Hub {
     devices: Devices,
     profiles: Profiles,
     pending_test: Option<PendingTest>,
+    /// Stops the profile tests handed to the typist, oldest first.
+    test_controls: VecDeque<Arc<ScanControl>>,
     profile_test: Option<ProfileTestView>,
     key: StaticKey,
     rng: SharedRng,
@@ -535,6 +537,7 @@ pub async fn start(cfg: Config) -> std::io::Result<Handle> {
         devices,
         profiles,
         pending_test: None,
+        test_controls: VecDeque::new(),
         profile_test: None,
         key: key.clone(),
         rng: cfg.rng.clone(),
@@ -854,6 +857,9 @@ impl Hub {
                     if let Some(inflight) = &self.inflight {
                         inflight.control.stop(Reason::Paused);
                     }
+                    for test in &self.test_controls {
+                        test.stop(Reason::Paused);
+                    }
                     self.defer_queue(Reason::Paused);
                 } else {
                     self.pump();
@@ -1103,8 +1109,10 @@ impl Hub {
                     due: now,
                 });
             } else {
+                let control = Arc::new(ScanControl::default());
+                self.test_controls.push_back(control.clone());
                 self.typist
-                    .type_test(t.rendered, self.settings.char_delay_ms);
+                    .type_test(t.rendered, self.settings.char_delay_ms, control);
                 self.profile_test = Some(ProfileTestView {
                     state: "typing",
                     reason: None,
@@ -1806,6 +1814,7 @@ impl Hub {
             }
             TypistEvent::Focus(read) => self.on_focus(read),
             TypistEvent::TestDone(outcome) => {
+                self.test_controls.pop_front();
                 let (state, reason) = match outcome {
                     Outcome::Typed => ("typed", None),
                     Outcome::Failed | Outcome::Uncertain | Outcome::Interrupted => ("failed", None),
