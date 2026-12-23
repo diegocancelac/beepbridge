@@ -27,8 +27,9 @@ pub const MAX_NAME_CHARS: usize = 64;
 pub const MAX_FIELDS: usize = 64;
 /// Cap for one field value, in characters.
 pub const MAX_FIELD_CHARS: usize = 4096;
-/// Cap for `hello.unconfirmed` and `sync.items`.
-pub const MAX_UNCONFIRMED: usize = 10_000;
+/// Cap for `hello.unconfirmed` and `sync.items`: a `sync` of this many of the longest items
+/// still fits in one Noise message. A phone with more lists its oldest ones.
+pub const MAX_UNCONFIRMED: usize = 500;
 /// Largest `seq`: 2^53 − 1, exactly representable in every JSON implementation.
 pub const MAX_SEQ: u64 = (1 << 53) - 1;
 /// Cap for short identifiers (profile IDs, field IDs, formats, release IDs, codes).
@@ -593,6 +594,7 @@ fn check_name(field: &'static str, s: &str) -> Result<(), MsgError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::noise::MAX_PLAINTEXT;
     use proptest::prelude::*;
 
     fn scan(seq: u64) -> Scan {
@@ -796,6 +798,41 @@ mod tests {
         assert!(PhoneMsg::Hello(h.clone()).validate().is_ok());
         h.unconfirmed = vec![5];
         assert!(PhoneMsg::Hello(h).validate().is_err());
+    }
+
+    /// A `sync` that does not fit in one Noise message can never be sent: the PC would drop
+    /// the connection every time and the phone would not get through again.
+    #[test]
+    fn a_hello_and_a_sync_at_the_cap_fit_in_one_message() {
+        // The longest each item can be.
+        let item = SyncItem {
+            seq: MAX_SEQ,
+            status: Status::Uncertain,
+            reason: Some(Reason::InjectionUnavailable),
+            at: Some("2026-12-15T10:20:30.123456789+01:00".into()),
+        };
+        assert!(crate::time::is_rfc3339(item.at.as_deref().unwrap()));
+        let sync = PcMsg::Sync {
+            items: vec![item; MAX_UNCONFIRMED],
+        };
+        assert!(sync.validate().is_ok());
+        assert!(
+            sync.encode().len() <= MAX_PLAINTEXT,
+            "{}",
+            sync.encode().len()
+        );
+
+        let hello = PhoneMsg::Hello(Hello {
+            v: PROTOCOL_VERSION,
+            app: "\"".repeat(MAX_ID_CHARS),
+            name: "😀".repeat(MAX_NAME_CHARS),
+            platform: "\"".repeat(MAX_ID_CHARS),
+            next_seq: MAX_SEQ + 1,
+            unconfirmed: vec![MAX_SEQ; MAX_UNCONFIRMED],
+            profiles_rev: MAX_SEQ,
+        });
+        assert!(hello.validate().is_ok());
+        assert!(hello.encode().len() <= MAX_PLAINTEXT);
     }
 
     #[test]

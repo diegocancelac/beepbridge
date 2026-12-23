@@ -394,9 +394,10 @@ apps tell the user which one to update.
   PC re-sends its current status. Retransmissions are therefore harmless.
 - On start, any ledger entry left in `typing` becomes `uncertain/crashed`. It is
   reported, not retried.
-- `hello.unconfirmed` lists every seq the phone sent without a final status. The PC
-  answers with `sync`. `unknown` items go back to the phone queue and follow the backlog
-  rule (§6.6).
+- `hello.unconfirmed` lists the seqs the phone sent without a final status, at most 500
+  (so that the `sync` fits in one message): with more, the oldest 500, and the rest stay
+  sent-unconfirmed and are resolved in later connections. The PC answers with `sync`.
+  `unknown` items go back to the phone queue and follow the backlog rule (§6.6).
 - `cancel` succeeds only for items not yet `typing`; otherwise the PC answers with the
   real status.
 - An entry leaves `typing` untyped in one case only: the running PC knows that no key was

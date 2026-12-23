@@ -10,8 +10,8 @@ use bb_core::frame::{self, FrameDecoder};
 use bb_core::ident::{DeviceId, KEY_LEN, StaticKey};
 use bb_core::intro::{Intro, Mode};
 use bb_core::msg::{
-    Ack, CANCEL_RELEASE_SINCE, Decoded, Hello, PROTOCOL_VERSION, PcMsg, PcState, PhoneMsg, Scan,
-    SyncItem, Version,
+    Ack, CANCEL_RELEASE_SINCE, Decoded, Hello, MAX_UNCONFIRMED, PROTOCOL_VERSION, PcMsg, PcState,
+    PhoneMsg, Scan, SyncItem, Version,
 };
 use bb_core::noise::{HandshakeError, PeerInfo, Transport};
 use bb_core::pairing::PhonePairing;
@@ -443,16 +443,20 @@ impl PhoneLink {
         unconfirmed: &[i64],
         profiles_rev: i64,
     ) -> Result<Vec<u8>, LinkError> {
+        // Only the oldest fit; the rest stay unconfirmed and go in later connections.
+        let mut unconfirmed = unconfirmed
+            .iter()
+            .map(|s| seq(*s))
+            .collect::<Result<Vec<_>, _>>()?;
+        unconfirmed.sort_unstable();
+        unconfirmed.truncate(MAX_UNCONFIRMED);
         self.send(PhoneMsg::Hello(Hello {
             v: PROTOCOL_VERSION,
             app: info.app,
             name: info.name,
             platform: info.platform,
             next_seq: seq(next_seq)?,
-            unconfirmed: unconfirmed
-                .iter()
-                .map(|s| seq(*s))
-                .collect::<Result<_, _>>()?,
+            unconfirmed,
             profiles_rev: seq(profiles_rev)?,
         }))
     }
@@ -712,6 +716,21 @@ mod tests {
         let pcs = PcSession::read_hello(&pc_key, &init[1], &rng).unwrap();
         assert_eq!(pcs.phone_public(), phone_key.public());
         (link, pcs, pc_key)
+    }
+
+    #[test]
+    fn hello_lists_only_the_oldest_unconfirmed() {
+        let (mut link, pcs, _) = session(None);
+        let (msg2, t) = pcs.accept().unwrap();
+        let mut pc = Pc { t };
+        link.push(&framed(&msg2).unwrap()).unwrap();
+
+        let newest_first: Vec<i64> = (1..=2500).rev().collect();
+        let hello = link.hello(info(), 2501, &newest_first, 1).unwrap();
+        match pc.recv(&hello) {
+            PhoneMsg::Hello(h) => assert_eq!(h.unconfirmed, (1..=500).collect::<Vec<u64>>()),
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]
