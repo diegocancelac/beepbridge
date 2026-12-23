@@ -270,7 +270,7 @@ impl Phone {
                     continue;
                 }
                 Decoded::Msg(m) => return Some(m),
-                Decoded::Ignored(_) => continue,
+                Decoded::Ignored => continue,
             }
         }
     }
@@ -286,7 +286,7 @@ impl Phone {
             let plain = self.t.decrypt(&frame).expect("decrypts");
             match PcMsg::decode(&plain, Some(PROTOCOL_VERSION)).unwrap() {
                 Decoded::Msg(PcMsg::State(s)) if s.warnings == expected => return,
-                Decoded::Msg(PcMsg::State(_)) | Decoded::Ignored(_) => {}
+                Decoded::Msg(PcMsg::State(_)) | Decoded::Ignored => {}
                 Decoded::Msg(PcMsg::Profiles { rev, items }) => {
                     self.profiles_seen.push((rev, items));
                 }
@@ -312,7 +312,7 @@ impl Phone {
                 Decoded::Msg(PcMsg::Profiles { rev, items }) => {
                     self.profiles_seen.push((rev, items));
                 }
-                Decoded::Msg(PcMsg::State(_)) | Decoded::Ignored(_) => {}
+                Decoded::Msg(PcMsg::State(_)) | Decoded::Ignored => {}
                 Decoded::Msg(m) => self.pending.push(m),
             }
         }

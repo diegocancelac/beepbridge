@@ -1,5 +1,6 @@
 //! Diagnostic logs never carry what was scanned (SPEC §10, §17), also when the scan log
-//! fails and recovers. A test binary of its own: it takes the global subscriber.
+//! fails and recovers, nor what a message the PC refuses held. A test binary of its own: it
+//! takes the global subscriber, once, so it has one test.
 
 mod common;
 
@@ -8,7 +9,8 @@ use std::io::Write;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use bb_core::msg::Status;
+use bb_core::msg::{PROTOCOL_VERSION, PcMsg, Status, Version};
+use bb_core::rng::SharedRng;
 use bb_desktop::store::Dirs;
 use bb_inject::recording::RecordingInjector;
 use common::*;
@@ -44,7 +46,7 @@ impl Captured {
 }
 
 #[tokio::test]
-async fn scanned_values_are_never_in_the_diagnostic_log() {
+async fn what_phones_send_is_never_in_the_diagnostic_log() {
     let captured = Captured::default();
     let writer = captured.clone();
     tracing_subscriber::fmt()
@@ -73,4 +75,60 @@ async fn scanned_values_are_never_in_the_diagnostic_log() {
     pc.stop().await;
     let text = captured.text();
     assert!(!text.contains("SECRET"), "{text}");
+
+    nothing_received_is_repeated(&captured).await;
+}
+
+/// Sends `json` and reads the `error` the PC closes with.
+async fn refusal_of(phone: &mut Phone, json: &str) -> String {
+    phone.send_raw_json(json).await;
+    match phone.recv().await {
+        Some(PcMsg::Error { msg, .. }) => msg,
+        other => panic!("expected an error, got {other:?}"),
+    }
+}
+
+/// A message the PC cannot take is reported by its type and the kind of mistake. Nothing it
+/// carried goes to the diagnostic log or back in the `error`.
+async fn nothing_received_is_repeated(captured: &Captured) {
+    let dir = tempfile::tempdir().unwrap();
+    // A devices.json from another version, holding the name of a phone.
+    let dirs = Dirs::in_dir(dir.path());
+    fs::create_dir_all(dirs.devices().parent().unwrap()).unwrap();
+    fs::write(dirs.devices(), r#"{"items":"SECRET-PHONE-NAME"}"#).unwrap();
+    let pc = Pc::start(dir.path()).await;
+
+    let mut replies = Vec::new();
+    for (seed, json) in [
+        // A code and a field value where a string is wanted: serde quotes them.
+        r#"{"t":"scan","seq":1,"code":8412345678905,"fmt":"qr","at":"x","profile":"default"}"#,
+        r#"{"t":"scan","seq":1,"code":"a","fmt":"qr","at":"x","profile":"d","fields":{"lot":8412345678905}}"#,
+        r#"{"t":"cancel","seq":"SECRET-SEQ"}"#,
+        r#"{"t":"SECRET-TYPE"}"#,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut phone = pc.paired_phone(10 + seed as u64).await;
+        replies.push(refusal_of(&mut phone, json).await);
+    }
+    // From a newer minor version an unknown type is only skipped.
+    let code = pc.open_pairing().await;
+    let key = bb_core::ident::StaticKey::generate(&SharedRng::deterministic_for_tests(20));
+    let mut newer = Phone::pair(pc.addr(), &key, &code).await.unwrap();
+    let v = Version {
+        minor: PROTOCOL_VERSION.minor + 1,
+        ..PROTOCOL_VERSION
+    };
+    newer.hello_v(v, 1, vec![]).await;
+    newer.send_raw_json(r#"{"t":"SECRET-FUTURE"}"#).await;
+    captured.wait_for("message of unknown type").await;
+    pc.stop().await;
+
+    let text = captured.text();
+    for secret in ["SECRET", "8412345678905"] {
+        assert!(!text.contains(secret), "{text}");
+        assert!(!replies.iter().any(|r| r.contains(secret)), "{replies:?}");
+    }
+    assert!(text.contains("bad message"), "{text}");
 }

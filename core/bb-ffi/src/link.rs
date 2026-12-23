@@ -354,7 +354,7 @@ impl PhoneLink {
     fn on_message(&mut self, plain: &[u8]) -> Result<PcEvent, LinkError> {
         let msg = match PcMsg::decode(plain, self.peer_version).map_err(protocol)? {
             Decoded::Msg(m) => m,
-            Decoded::Ignored(_) => return Ok(PcEvent::of(PcEventKind::Ignored)),
+            Decoded::Ignored => return Ok(PcEvent::of(PcEventKind::Ignored)),
         };
         Ok(match msg {
             PcMsg::Welcome(w) => {
@@ -577,7 +577,7 @@ mod tests {
             let p = self.t.decrypt(&f[0]).unwrap();
             match PhoneMsg::decode(&p, None).unwrap() {
                 Decoded::Msg(m) => m,
-                Decoded::Ignored(_) => panic!(),
+                Decoded::Ignored => panic!(),
             }
         }
     }

@@ -341,6 +341,9 @@ PC → phone:
 | `pong` | `n` | Keepalive reply. |
 | `error` | `code`, `msg` | Fatal; the PC closes the connection. |
 
+`error.msg` and the diagnostic logs of both apps say which message or field was wrong and
+what kind of mistake it was, never a text or a value that was received.
+
 The PC caps `target` in `state` and `countdown` at 1,024 Unicode characters. Receivers
 reject a longer `countdown.target`. On macOS, the Accessibility title is capped at 256
 Unicode characters at the source.

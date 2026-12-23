@@ -335,17 +335,49 @@ const PC_TYPES: &[&str] = &[
     "error",
 ];
 
-/// Message decoding and validation errors. All of them close the session with `error`.
+/// Which kind of mistake `e` is. Its own text quotes what it was given (codes, field values,
+/// names), so that text goes into no error, log or reply.
+pub fn error_class(e: &serde_json::Error) -> &'static str {
+    use serde_json::error::Category;
+    match e.classify() {
+        Category::Syntax | Category::Eof => "not valid JSON",
+        Category::Io => "cannot be read",
+        Category::Data => {
+            // Only the words serde itself starts with are looked at.
+            let text = e.to_string();
+            [
+                "missing field",
+                "invalid type",
+                "invalid value",
+                "invalid length",
+                "unknown variant",
+                "duplicate field",
+            ]
+            .into_iter()
+            .find(|class| text.starts_with(class))
+            .unwrap_or("invalid data")
+        }
+    }
+}
+
+/// Message decoding and validation errors. All of them close the session with `error`. None
+/// holds text from the message.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum MsgError {
     #[error("message is not a JSON object with a string \"t\"")]
     NotAnObject,
-    #[error("unknown message type {0:?}")]
-    UnknownType(String),
-    #[error("malformed {t:?} message: {detail}")]
-    Malformed { t: String, detail: String },
+    #[error("unknown message type")]
+    UnknownType,
+    #[error("malformed {t:?} message: {class}")]
+    Malformed {
+        t: &'static str,
+        class: &'static str,
+    },
     #[error("invalid {field}: {detail}")]
-    Invalid { field: &'static str, detail: String },
+    Invalid {
+        field: &'static str,
+        detail: &'static str,
+    },
 }
 
 /// Result of decoding one message.
@@ -353,12 +385,12 @@ pub enum MsgError {
 pub enum Decoded<M> {
     Msg(M),
     /// A type this build does not know, sent by a peer with a higher minor version. Ignore it.
-    Ignored(String),
+    Ignored,
 }
 
 fn decode_tagged<M: for<'de> Deserialize<'de>>(
     bytes: &[u8],
-    known: &[&str],
+    known: &[&'static str],
     peer: Option<Version>,
 ) -> Result<Decoded<M>, MsgError> {
     let value: serde_json::Value =
@@ -367,21 +399,21 @@ fn decode_tagged<M: for<'de> Deserialize<'de>>(
         .as_object()
         .and_then(|o| o.get("t"))
         .and_then(|t| t.as_str())
-        .ok_or(MsgError::NotAnObject)?
-        .to_owned();
-    if !known.contains(&t.as_str()) {
+        .ok_or(MsgError::NotAnObject)?;
+    // From here on the type is one of ours, not the text that arrived.
+    let Some(&t) = known.iter().find(|k| **k == t) else {
         return match peer {
             Some(v) if v.major == PROTOCOL_VERSION.major && v.minor > PROTOCOL_VERSION.minor => {
-                Ok(Decoded::Ignored(t))
+                Ok(Decoded::Ignored)
             }
-            _ => Err(MsgError::UnknownType(t)),
+            _ => Err(MsgError::UnknownType),
         };
-    }
+    };
     serde_json::from_value(value)
         .map(Decoded::Msg)
         .map_err(|e| MsgError::Malformed {
             t,
-            detail: e.to_string(),
+            class: error_class(&e),
         })
 }
 
@@ -501,9 +533,10 @@ impl PcMsg {
                 Ok(())
             }
             PcMsg::Profiles { items, .. } => items.iter().try_for_each(|p| {
-                p.validate().map_err(|detail| MsgError::Invalid {
+                // What is wrong names keys and fields of the profile as it arrived.
+                p.validate().map_err(|_| MsgError::Invalid {
                     field: "profiles.items",
-                    detail,
+                    detail: "not a valid profile",
                 })
             }),
             PcMsg::Countdown { target, .. } => {
@@ -521,11 +554,8 @@ impl PcMsg {
     }
 }
 
-fn invalid<T>(field: &'static str, detail: &str) -> Result<T, MsgError> {
-    Err(MsgError::Invalid {
-        field,
-        detail: detail.to_owned(),
-    })
+fn invalid<T>(field: &'static str, detail: &'static str) -> Result<T, MsgError> {
+    Err(MsgError::Invalid { field, detail })
 }
 
 fn check_seq(seq: u64) -> Result<(), MsgError> {
@@ -674,19 +704,40 @@ mod tests {
     #[test]
     fn unknown_type_depends_on_peer_minor() {
         let raw = br#"{"t":"future_thing","x":1}"#;
-        assert_eq!(
-            PhoneMsg::decode(raw, None),
-            Err(MsgError::UnknownType("future_thing".into()))
-        );
+        assert_eq!(PhoneMsg::decode(raw, None), Err(MsgError::UnknownType));
         assert_eq!(
             PhoneMsg::decode(raw, Some(PROTOCOL_VERSION)),
-            Err(MsgError::UnknownType("future_thing".into()))
+            Err(MsgError::UnknownType)
         );
         assert_eq!(
             PhoneMsg::decode(raw, Some(Version { major: 1, minor: 3 })),
-            Ok(Decoded::Ignored("future_thing".into()))
+            Ok(Decoded::Ignored)
         );
         assert!(PcMsg::decode(raw, Some(Version { major: 2, minor: 9 })).is_err());
+    }
+
+    #[test]
+    fn an_error_names_the_message_and_the_mistake_and_nothing_it_held() {
+        let said = |raw: &str| PhoneMsg::decode(raw.as_bytes(), None).unwrap_err();
+        for (raw, t, class) in [
+            (r#"{"t":"scan","seq":"SECRET"}"#, "scan", "invalid type"),
+            (r#"{"t":"scan","seq":1}"#, "scan", "missing field"),
+            (r#"{"t":"cancel","seq":-12345}"#, "cancel", "invalid value"),
+        ] {
+            assert_eq!(said(raw), MsgError::Malformed { t, class }, "{raw}");
+        }
+        let status = br#"{"t":"ack","seq":1,"status":"SECRET"}"#;
+        assert_eq!(
+            PcMsg::decode(status, None),
+            Err(MsgError::Malformed {
+                t: "ack",
+                class: "unknown variant"
+            })
+        );
+        assert_eq!(
+            said(r#"{"t":"SECRET"}"#).to_string(),
+            "unknown message type"
+        );
     }
 
     #[test]
