@@ -876,6 +876,8 @@ default** and can be switched off in Settings.
   non-empty file it has no record of. A program that does not lock the file (LibreOffice
   on Linux, for instance) does not make the PC move on: saving from it overwrites what was
   appended meanwhile.
+  The files are found by listing the folder and by asking for each name by its path, as
+  some file systems list accented names decomposed.
 - Columns: `typed_at`, `scanned_at`, `status`, `phone`, `device_id`, `seq`, `code` (as
   scanned), `format`, `profile`, then one column per field of the profile (label as
   header, and the value the profile was typed with).

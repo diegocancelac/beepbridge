@@ -7,6 +7,7 @@
 //!
 //! Errors and diagnostic logs never carry what is in a row.
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -31,6 +32,12 @@ pub const STALL: Duration = Duration::from_secs(10);
 const STOP_WAIT: Duration = Duration::from_secs(2);
 /// Further files of one day and profile that are tried before giving up.
 const MAX_NEW_FILES: u32 = 100;
+/// A file numbered higher is not one of the log's: it is somebody's name, and counting on
+/// from it could overflow.
+const MAX_FILE_NUMBER: u32 = 1_000_000;
+/// Asking for files by path stops after this many numbers in a row without one, so that a
+/// file or two deleted by the user do not hide the ones after them.
+const MISSING_IN_A_ROW: u32 = 3;
 const PROBE: &str = ".beepbridge-write-test";
 
 /// The columns before those of the profile's fields.
@@ -481,7 +488,10 @@ fn file_number(name: &str, stem: &str) -> Option<u32> {
     if digits.starts_with('0') || !digits.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    digits.parse().ok().filter(|n| *n >= 2)
+    digits
+        .parse()
+        .ok()
+        .filter(|n| (2..=MAX_FILE_NUMBER).contains(n))
 }
 
 fn file_name(stem: &str, n: u32) -> String {
@@ -490,6 +500,34 @@ fn file_name(stem: &str, n: u32) -> String {
     } else {
         format!("{stem}_{n}.csv")
     }
+}
+
+/// The numbers of the files of `stem`, highest first. `listed` are the names in the folder;
+/// `exists` asks for one name by its path.
+///
+/// The listing is not enough: some file systems list names decomposed (NFD), which do not
+/// match a stem with an accent, and every row would start a file of its own.
+fn file_numbers(
+    stem: &str,
+    listed: impl IntoIterator<Item = String>,
+    exists: impl Fn(&str) -> bool,
+) -> Vec<u32> {
+    let mut numbers: BTreeSet<u32> = listed
+        .into_iter()
+        .filter_map(|name| file_number(&name, stem))
+        .collect();
+    let mut missing = 0;
+    let mut n = 1;
+    while missing < MISSING_IN_A_ROW {
+        if numbers.contains(&n) || exists(&file_name(stem, n)) {
+            numbers.insert(n);
+            missing = 0;
+        } else {
+            missing += 1;
+        }
+        n += 1;
+    }
+    numbers.into_iter().rev().collect()
 }
 
 /// Appends one row to the file of its day and profile.
@@ -507,14 +545,13 @@ fn append(
     open_folder(target)?;
     let day = row.typed_at.get(..10).unwrap_or("0000-00-00");
     let stem = format!("{day}_{}", csv::slug(&scan.profile));
-    let mut numbers = Vec::new();
+    let mut listed = Vec::new();
     for entry in fs::read_dir(&target.dir)? {
-        let name = entry?.file_name();
-        if let Some(n) = name.to_str().and_then(|name| file_number(name, &stem)) {
-            numbers.push(n);
-        }
+        listed.extend(entry?.file_name().into_string().ok());
     }
-    numbers.sort_unstable_by(|a, b| b.cmp(a));
+    let numbers = file_numbers(&stem, listed, |name| {
+        target.dir.join(name).try_exists().unwrap_or(false)
+    });
 
     let seq = scan.seq.to_string();
     let values = scan.values(&row.status, &row.typed_at, &seq);
@@ -723,6 +760,73 @@ mod tests {
         }
         assert_eq!(file_name(stem, 1), "2026-12-22_stock.csv");
         assert_eq!(file_name(stem, 3), "2026-12-22_stock_3.csv");
+    }
+
+    /// A folder that keeps names decomposed and finds them by either spelling, as on a Mac
+    /// share: the listing shows none of them as ours.
+    #[test]
+    fn files_listed_decomposed_are_still_found() {
+        let stem = "2026-12-22_almac\u{e9}n";
+        let there = |numbers: &'static [u32]| {
+            move |name: &str| numbers.iter().any(|&n| name == file_name(stem, n))
+        };
+        let listed = |numbers: &[u32]| -> Vec<String> {
+            numbers
+                .iter()
+                .map(|&n| file_name(stem, n).replace('\u{e9}', "e\u{301}"))
+                .collect()
+        };
+        for numbers in [&[1][..], &[1, 2, 3], &[2, 3], &[1, 3]] {
+            let numbers: &'static [u32] = numbers.to_vec().leak();
+            let mut expected = numbers.to_vec();
+            expected.reverse();
+            assert_eq!(
+                file_numbers(stem, listed(numbers), there(numbers)),
+                expected,
+                "{numbers:?}"
+            );
+        }
+        assert_eq!(
+            file_numbers(stem, listed(&[]), there(&[])),
+            Vec::<u32>::new()
+        );
+        // A listing that does show them counts each once, however far apart.
+        assert_eq!(
+            file_numbers(stem, [1, 40].map(|n| file_name(stem, n)), there(&[1, 40])),
+            vec![40, 1]
+        );
+    }
+
+    #[test]
+    fn a_file_numbered_past_counting_does_not_stop_the_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let ledger = Mutex::new(Ledger::in_memory().unwrap());
+        let target = Target {
+            enabled: true,
+            dir: dir.path().to_owned(),
+            create_dir: false,
+            separator: ',',
+            guard: true,
+        };
+        fs::write(dir.path().join("2026-12-22_stock_4294967295.csv"), "theirs").unwrap();
+        let scan = Row {
+            profile: "Stock".into(),
+            seq: 1,
+            ..Row::default()
+        };
+        let row = LogRow {
+            id: 1,
+            data: String::new(),
+            status: "typed".into(),
+            typed_at: "2026-12-22T10:00:00.000+01:00".into(),
+        };
+        let written = append(&ledger, &target, &scan, &row, false);
+        assert!(written.is_ok());
+        assert!(dir.path().join("2026-12-22_stock.csv").is_file());
+        assert_eq!(
+            fs::read_to_string(dir.path().join("2026-12-22_stock_4294967295.csv")).unwrap(),
+            "theirs"
+        );
     }
 
     #[test]
