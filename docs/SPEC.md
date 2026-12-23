@@ -1,6 +1,6 @@
 # BeepBridge — Specification
 
-Status: v0.5. Phases 1 and 2 and the fields of phase 3 are implemented (§16); none is released yet. This document is the
+Status: v0.5. Phases 1, 2 and 3 are implemented (§16); none is released yet. This document is the
 source of truth for scope, architecture, protocol and security. Changes to decided items go through a PR that
 updates this file first.
 
@@ -1095,14 +1095,14 @@ Owner pushes a tag `vX.Y.Z`; `release.yml` builds everything and attaches it to 
 | iOS IPA | `flutter build ios --release --no-codesign`, packaged as `Payload/Runner.app` zip | Unsigned (AltStore re-signs) |
 | Linux `.deb` | Tauri bundler | — |
 | macOS `.dmg` (universal) | Tauri bundler, `signingIdentity: "-"` | Ad-hoc, not notarized (§15.2) |
+| Windows NSIS installer | Tauri bundler, current-user install, adds firewall rule | Unsigned |
+| Windows portable `.exe` | Tauri binary, same `%APPDATA%` settings | Unsigned |
 
 From phase 2 the CI `macos` job already builds the universal (`universal-apple-darwin`) `.app`
 with the ad-hoc signature, checks it (both architectures, `Signature=adhoc`, no team
 identity, `NSLocalNetworkUsageDescription`, `NSDocumentsFolderUsageDescription`,
 `NSBonjourServices`, minimum macOS 12, no home paths but the runner's in the binary) and uploads `beepbridge-macos-universal-<hash7>.zip`
 as a workflow artifact for 3 days on every pull request and push to `main`.
-| Windows NSIS installer | Tauri bundler, current-user install, adds firewall rule | Unsigned |
-| Windows portable `.exe` | Tauri binary, same `%APPDATA%` settings | Unsigned |
 
 One version number for all apps (SemVer). The protocol version is independent.
 Linux ships only as `.deb`; Flatpak comes later (it fits the portal model well).
