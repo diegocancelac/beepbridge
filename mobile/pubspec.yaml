@@ -1,8 +1,9 @@
 name: beepbridge
 description: "Use your phone as a wireless barcode scanner"
 publish_to: 'none'
-# Kept in step with the Cargo workspace version.
-version: 0.1.0+1
+# One version for every app, checked by the release workflow. The number after "+" is the
+# Android versionCode (and the iOS build number): raise it in every release.
+version: 1.0.0+1
 
 environment:
   sdk: ^3.14.3

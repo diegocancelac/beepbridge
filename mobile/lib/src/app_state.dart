@@ -17,7 +17,7 @@ import 'settings.dart';
 import 'store.dart';
 
 /// Version shown to PCs; kept in step with pubspec.yaml and the Cargo workspace.
-const appVersion = '0.1.0';
+const appVersion = '1.0.0';
 
 /// Builds the live connection of a PC. Tests replace it to run without a network.
 typedef ConnectionFactory = Connection Function(ScanBook book);
