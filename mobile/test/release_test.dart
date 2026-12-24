@@ -303,6 +303,42 @@ void main() {
       expect(await book.discard(1), isTrue);
     });
 
+    test('cancel while the release is still being sent: nothing else leaves the phone', () async {
+      await offlineScans(['A', 'B', 'C']);
+      now = now.add(const Duration(minutes: 1));
+      book.linkState('armed', null, 0, const []);
+      book.linkReady((s, {release}) {
+        wire.write(s, release: release);
+        // The PC answers the first scan with the countdown, and the user taps "Cancel" while
+        // the second one is being stored.
+        if (s.seq == 1) {
+          book.countdown(release!, 3, 'Notepad');
+          Timer.run(() => book.cancelRelease(book.countingDown.single));
+        }
+        return true;
+      }, canceller: wire.cancel);
+      await book.release();
+
+      expect(wire.cancelled, ['rel-1']);
+      expect(wire.seqs, [1], reason: 'the PC would open a new countdown for a later one');
+      expect(book.inFlight.map((s) => s.seq), [1]);
+      expect(book.backlog.map((s) => (s.seq, s.reason)),
+          [(2, 'release_cancelled'), (3, 'release_cancelled')]);
+      expect((await store.scan(pc().id, 2))!.state, ScanState.unsent);
+    });
+
+    test('a scan captured after cancel, before the PC answers, is held', () async {
+      final run = await started(['A']);
+      book.countdown(run.id, 5, null);
+      book.cancelRelease(run);
+      events.clear();
+      final b = await book.capture('B', 'qr');
+      await settle();
+      expect(wire.seqs, [1]);
+      expect((b.state, b.reason), (ScanState.unsent, 'release_cancelled'));
+      expect(events.map((e) => e.outcome), [Outcome.captured, Outcome.pending]);
+    });
+
     test('no cancel for an older PC', () async {
       await offlineScans(['A']);
       now = now.add(const Duration(minutes: 1));

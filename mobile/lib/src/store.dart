@@ -297,7 +297,16 @@ class Store {
     return rows.isEmpty ? 1 : rows.first['next_seq']! as int;
   }
 
-  Future<void> updateScan(ScanRecord s) => _db.update(
+  Future<void> updateScan(ScanRecord s) => _updateScan(_db, s);
+
+  /// [updateScan] for many scans, in one transaction.
+  Future<void> updateScans(List<ScanRecord> scans) => _db.transaction((t) async {
+        for (final s in scans) {
+          await _updateScan(t, s);
+        }
+      });
+
+  Future<void> _updateScan(DatabaseExecutor db, ScanRecord s) => db.update(
         'scans',
         {
           'state': s.state.name,

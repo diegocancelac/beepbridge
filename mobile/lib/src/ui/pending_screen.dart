@@ -19,8 +19,8 @@ String ageText(L l, DateTime at, DateTime now) {
   return l.ageHours(d.inHours);
 }
 
-/// How long after an action the screen takes no taps. Rows and buttons have just moved, and
-/// the second tap of a double tap would act on whatever took their place.
+/// How long after things move the screen takes no taps on them: the second tap of a double
+/// tap would act on whatever took their place.
 const _settleTime = Duration(milliseconds: 500);
 
 class PendingScreen extends StatefulWidget {
@@ -37,25 +37,48 @@ class _PendingScreenState extends State<PendingScreen> {
 
   ScanBook get book => widget.book;
 
-  bool _settling = false;
-  Timer? _settled;
+  /// An action of this screen is not over yet: a long send takes a while.
+  bool _running = false;
+
+  /// The pauses of the two parts of the screen. The countdown banners have their own, which
+  /// does not wait for a send to end: "Cancel" is needed while it goes on.
+  Timer? _rowsPause, _bannersPause;
+
+  bool get _rowsHeld => _running || _rowsPause != null;
+  bool get _bannersHeld => _bannersPause != null;
 
   @override
   void dispose() {
-    _settled?.cancel();
+    _rowsPause?.cancel();
+    _bannersPause?.cancel();
     super.dispose();
+  }
+
+  void _pauseRows() {
+    _rowsPause?.cancel();
+    _rowsPause = Timer(_settleTime, () => setState(() => _rowsPause = null));
+  }
+
+  void _pauseBanners() {
+    _bannersPause?.cancel();
+    _bannersPause = Timer(_settleTime, () => setState(() => _bannersPause = null));
   }
 
   /// Runs [action], which moves things on the screen, unless another one just did.
   Future<void> _once(Future<void> Function() action) async {
-    if (_settling) return;
-    _settled?.cancel();
-    setState(() => _settling = true);
+    if (_rowsHeld) return;
+    setState(() {
+      _running = true;
+      _pauseBanners();
+    });
     try {
       await action();
     } finally {
       if (mounted) {
-        _settled = Timer(_settleTime, () => setState(() => _settling = false));
+        setState(() {
+          _running = false;
+          _pauseRows();
+        });
       }
     }
   }
@@ -103,7 +126,10 @@ class _PendingScreenState extends State<PendingScreen> {
       });
 
   /// The banner tells the PC itself; here only the screen has to wait for what moves.
-  void _cancelled() => unawaited(_once(() async {}));
+  void _cancelled() => setState(() {
+        _pauseRows();
+        _pauseBanners();
+      });
 
   /// The line under a code, with the field values that will be typed with it.
   Widget _details(ScanRecord s, List<String> parts) {
@@ -116,9 +142,7 @@ class _PendingScreenState extends State<PendingScreen> {
     final l = L.of(context);
     return Scaffold(
       appBar: AppBar(title: Text(l.pendingTitle)),
-      body: AbsorbPointer(
-        absorbing: _settling,
-        child: ListenableBuilder(
+      body: ListenableBuilder(
         listenable: book,
         builder: (context, _) {
           final backlog = book.backlog;
@@ -126,14 +150,8 @@ class _PendingScreenState extends State<PendingScreen> {
           final inFlight = book.inFlight;
           final uncertain = book.uncertain;
           final now = DateTime.now();
-          if (backlog.isEmpty && inFlight.isEmpty && uncertain.isEmpty) {
-            return Column(children: [
-              CountdownBanners(book: book, onCancel: _cancelled),
-              Expanded(child: Center(child: Text(l.pendingEmpty))),
-            ]);
-          }
-          return Column(children: [
-            CountdownBanners(book: book, onCancel: _cancelled),
+          final empty = backlog.isEmpty && inFlight.isEmpty && uncertain.isEmpty;
+          final rows = Column(children: [
             Expanded(
               child: ListView(children: [
                 if (backlog.isNotEmpty) ...[
@@ -216,8 +234,20 @@ class _PendingScreenState extends State<PendingScreen> {
                 ),
               ),
           ]);
+          return Column(children: [
+            AbsorbPointer(
+              absorbing: _bannersHeld,
+              child: CountdownBanners(book: book, onCancel: _cancelled),
+            ),
+            Expanded(
+              child: AbsorbPointer(
+                absorbing: _rowsHeld,
+                child: empty ? Center(child: Text(l.pendingEmpty)) : rows,
+              ),
+            ),
+          ]);
         },
-      )),
+      ),
     );
   }
 }

@@ -488,7 +488,11 @@ it can type now, which bounds how stale anything it types can be.
      is not typing yet goes back as `deferred` / `release_cancelled` (or the pause
      reason), keeps its `seq` and returns to the phone's backlog. The scan being typed
      finishes. A scan waiting for physical modifiers is still eligible to be handed
-     back, including when it is cancelled by `seq`.
+     back, including when it is cancelled by `seq`. A phone that cancels while it is still
+     sending the release stops there: what has not left it, and a scan captured afterwards
+     that would have joined the release, stays in the backlog as `release_cancelled`. The
+     PC keeps no memory of a cancelled release, so a scan sent after the `cancel` would
+     start a new countdown.
    - **The phone drops** during the countdown: the release is cancelled the same way. A
      drop after the countdown ended changes nothing: the scans were released, and `sync`
      says what happened when the phone returns.
@@ -988,9 +992,11 @@ default** and can be switched off in Settings.
    (sent, unconfirmed): listed with the reason they cannot be discarded (§9.2). *May or may
    not be typed* (`uncertain`): "Resend" makes a new scan with a new `seq` (stored with
    `resent_of`; the old one is never sent again) and releases it with the countdown, or
-   "Mark as typed" when the user checked the target. After an action that moves rows or
-   changes buttons, this screen ignores taps for half a second, so a double tap never acts
-   on what took their place. The scanner shows a banner with
+   "Mark as typed" when the user checked the target. During an action that moves rows or
+   changes buttons, and for half a second after it, this screen ignores taps, so a double
+   tap never acts on what took their place. "Cancel" on a countdown banner does not wait
+   for the action to end: it answers half a second after the tap that started it, even
+   while the scans are still being sent. The scanner shows a banner with
    Review / Send / Discard for the backlog, one for uncertain scans, and a countdown banner
    with Cancel while a release counts down; the pending badge opens this screen.
 7. **History** (from the scanner's menu): the batches of each PC and their scans, newest

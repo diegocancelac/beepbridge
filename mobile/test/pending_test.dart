@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:beepbridge/l10n/app_localizations.dart';
@@ -29,6 +30,20 @@ Widget host(Widget body, {Locale locale = const Locale('en')}) => MaterialApp(
       ],
       home: body,
     );
+
+/// A book whose sends take as long as the test wants, as a long backlog on a slow phone does.
+class SlowBook extends ScanBook {
+  SlowBook(super.store, super.pc, {super.graceWindow, super.releaseId});
+
+  final sending = Completer<void>();
+
+  @override
+  Future<ReleaseRun?> release({Iterable<int>? seqs}) async {
+    final run = await super.release(seqs: seqs);
+    await sending.future;
+    return run;
+  }
+}
 
 void main() {
   sqfliteFfiInit();
@@ -300,6 +315,58 @@ void main() {
     expect(find.text('Send all'), findsOneWidget, reason: 'nothing got ticked');
     // The one notice for the scans given back, and the pause after the tap.
     await tester.pump(const Duration(seconds: 1));
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Cancel answers half a second after Send, while the scans are still being sent',
+      (tester) async {
+    late SlowBook slow;
+    await tester.runAsync(() async {
+      book.dispose();
+      book = slow = SlowBook(store, pc(), graceWindow: () => Duration.zero, releaseId: () => 'rel-1');
+      await book.load();
+      book.linkState('armed', null, 0, const []);
+      book.linkReady((s, {release}) => true, canceller: (id) {
+        cancelled.add(id);
+        return true;
+      });
+    });
+    await moreUncertain(tester, const []);
+    await pump(tester);
+    await tester.tap(find.text('Send all'));
+    await work(tester);
+    book.countdown('rel-1', 3, 'Notepad');
+    await tester.pump();
+
+    // The banner has just appeared under the finger: a double tap does not cancel.
+    await tester.tap(find.text('Cancel'), warnIfMissed: false);
+    await tester.pump();
+    expect(cancelled, isEmpty);
+
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.tap(find.text('Cancel'));
+    await work(tester);
+    expect(cancelled, ['rel-1']);
+
+    // The rest of the screen still waits for the send, and half a second more.
+    Future<void> mark() async {
+      await tester.tap(find.byKey(const ValueKey('mark-3')), warnIfMissed: false);
+      await work(tester);
+    }
+
+    await tester.pump(const Duration(seconds: 1));
+    await mark();
+    expect(await stillUncertain(tester), ['LOST-3'], reason: 'the send is not over');
+    slow.sending.complete();
+    await work(tester);
+    await mark();
+    expect(await stillUncertain(tester), ['LOST-3'], reason: 'it has only just ended');
+    await tester.pump(const Duration(milliseconds: 500));
+    await mark();
+    expect(await stillUncertain(tester), isEmpty);
+
+    await tester.pump(const Duration(seconds: 1));
+    book.linkLost();
     await tester.pumpWidget(const SizedBox());
   });
 

@@ -65,6 +65,9 @@ class ReleaseRun {
   /// Scans of this release the PC reported typed so far.
   int typed = 0;
 
+  /// "Cancel" was tapped: no further scan of this release leaves the phone.
+  bool cancelled = false;
+
   int get count => seqs.length;
 
   Duration left(DateTime now) {
@@ -506,7 +509,13 @@ class ScanBook extends ChangeNotifier {
           // scan would be typed before the ones it counts down.
           final join = _joinable();
           join?.seqs.add(s.seq);
-          await _dispatch(s, release: join?.id);
+          await _dispatch(s, run: join);
+          // The release it was about to join has just been cancelled.
+          if ((join?.cancelled ?? false) && s.state == ScanState.unsent) {
+            await _reload();
+            _emit(Outcome.pending, scan: s, reason: s.reason);
+            return s;
+          }
         } else {
           s
             ..reason = reason
@@ -534,9 +543,10 @@ class ScanBook extends ChangeNotifier {
     return best;
   }
 
-  /// Writes [s] to the PC. Persists `sent` before writing: once bytes may have left, the scan
-  /// must never be discardable again until the PC says what happened.
-  Future<bool> _dispatch(ScanRecord s, {String? release}) async {
+  /// Writes [s] to the PC, as part of [run] if given. Persists `sent` before writing: once
+  /// bytes may have left, the scan must never be discardable again until the PC says what
+  /// happened.
+  Future<bool> _dispatch(ScanRecord s, {ReleaseRun? run}) async {
     final writer = _writer;
     if (writer == null) return false;
     s
@@ -544,14 +554,33 @@ class ScanBook extends ChangeNotifier {
       ..reason = null
       ..updatedAt = _clock();
     await store.updateScan(s);
-    if (release != null) _releaseOf[s.seq] = release;
-    final ok = writer(s, release: release);
+    // "Cancel" may have been tapped, also while that was being stored. Nothing of this scan
+    // has left the phone, and the PC, which forgets a cancelled release, would open a new
+    // countdown for it. No `await` may come between this check and the write.
+    if (run != null && run.cancelled) {
+      await _holdCancelled([s]);
+      return false;
+    }
+    if (run != null) _releaseOf[s.seq] = run.id;
+    final ok = writer(s, release: run?.id);
     if (ok) {
       _waitingReceived[s.seq] = Timer(receivedTimeout, () => _noReceived(s.seq));
     } else {
       _emit(Outcome.pending, scan: s, reason: 'offline');
     }
     return ok;
+  }
+
+  /// Holds scans of a cancelled release that never left the phone, like the ones the PC
+  /// gives back: the grace window does not send them by itself.
+  Future<void> _holdCancelled(List<ScanRecord> scans) {
+    for (final s in scans) {
+      s
+        ..state = ScanState.unsent
+        ..reason = 'release_cancelled'
+        ..updatedAt = _clock();
+    }
+    return store.updateScans(scans);
   }
 
   /// Sends again, by themselves, the scans held while the link was down or the PC paused, if
@@ -594,16 +623,23 @@ class ScanBook extends ChangeNotifier {
         if (list.isEmpty) return null;
         final run = ReleaseRun(_newReleaseId(), _clock())..seqs.addAll(list.map((s) => s.seq));
         _releases[run.id] = run;
+        var written = 0;
         for (final s in list) {
-          if (!await _dispatch(s, release: run.id)) break;
+          if (!await _dispatch(s, run: run)) break;
+          written++;
         }
+        if (run.cancelled) await _holdCancelled(list.sublist(written));
         await _reload();
         return run;
       });
 
   /// Asks the PC to give back the scans of [run] that are not typed yet. They return to the
-  /// backlog (as `deferred`) with the same `seq`.
-  bool cancelRelease(ReleaseRun run) => _canceller?.call(run.id) ?? false;
+  /// backlog (as `deferred`) with the same `seq`. The ones still waiting to be sent stay.
+  bool cancelRelease(ReleaseRun run) {
+    final asked = _canceller?.call(run.id) ?? false;
+    if (asked) run.cancelled = true;
+    return asked;
+  }
 
   /// The uncertain scan [seq] while nobody has resent it or marked it as typed. To be read
   /// under [_locked], so that only one of the two can happen.
