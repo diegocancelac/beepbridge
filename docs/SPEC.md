@@ -379,7 +379,10 @@ apps tell the user which one to update.
   other addresses from pairing, then mDNS lookup by PC ID. Backoff 0.5, 1, 2, 4, 8 s,
   then every 10 s, with ±20 % jitter. Returning to the foreground retries immediately.
 - If a `scan` gets no `received` within 3 s, the phone marks the connection suspect
-  and stops sending more scans until the next `received` or a reconnect.
+  and stops sending more scans until the next `received` or a reconnect. A release is
+  written at once and answered one scan at a time, so the 3 s count from the last answer
+  that arrived about any scan still waiting, and an answer stops the wait when it arrives,
+  not when the phone gets to processing it.
 
 ### 6.5 Scan IDs and exactly-once-or-flagged typing
 
@@ -478,6 +481,14 @@ it can type now, which bounds how stale anything it types can be.
    after another with the profile's inter-scan delay. Several releases (from one or
    several phones) count down independently and enter the FIFO in the order their
    countdowns end. Live scans are never held by a countdown.
+   - **Saved once, then written.** The phone stores every scan of the release as `sent` in
+     one transaction and then writes them all without waiting in between. Saving them one at
+     a time could outlast the countdown, and the PC, which forgets a release that is over or
+     cancelled, would open a new countdown for the rest and type it into whatever window is
+     in front by then. If the connection is lost or replaced during the save, none is
+     written and all go back to the backlog. If a write fails, that scan stays `sent` and the
+     ones after it go back to the backlog. If the app dies between the save and the writes,
+     `sync` gives them back as `unknown`.
    - **The target is live.** Scans are typed into the window in focus when the countdown
      ends, so while it runs the PC reads the focused window about twice a second and
      sends `countdown` again (and refreshes its own notice, banner and tray) whenever
@@ -488,11 +499,10 @@ it can type now, which bounds how stale anything it types can be.
      is not typing yet goes back as `deferred` / `release_cancelled` (or the pause
      reason), keeps its `seq` and returns to the phone's backlog. The scan being typed
      finishes. A scan waiting for physical modifiers is still eligible to be handed
-     back, including when it is cancelled by `seq`. A phone that cancels while it is still
-     sending the release stops there: what has not left it, and a scan captured afterwards
-     that would have joined the release, stays in the backlog as `release_cancelled`. The
-     PC keeps no memory of a cancelled release, so a scan sent after the `cancel` would
-     start a new countdown.
+     back, including when it is cancelled by `seq`. A scan captured after the phone
+     cancelled, which would have joined the release, stays in the backlog as
+     `release_cancelled`: the PC keeps no memory of a cancelled release, so a scan sent
+     after the `cancel` would start a new countdown.
    - **The phone drops** during the countdown: the release is cancelled the same way. A
      drop after the countdown ended changes nothing: the scans were released, and `sync`
      says what happened when the phone returns.
@@ -787,7 +797,7 @@ by eye whether a scan reached the PC:
 - When a backlog release finishes, one summary notice ("12 typed") with one sent beep,
   not twelve. The same goes for a `sync` that reports many scans typed at once. Scans
   handed back by a cancelled release or a focus change give one pending notice for the
-  lot.
+  lot. So does a PC that stops answering in the middle of a release.
 - Sounds are bundled short WAV files with distinct pitch and rhythm (not only volume);
   haptics use Flutter's built-in `HapticFeedback`.
 
@@ -996,7 +1006,7 @@ default** and can be switched off in Settings.
    changes buttons, and for half a second after it, this screen ignores taps, so a double
    tap never acts on what took their place. "Cancel" on a countdown banner does not wait
    for the action to end: it answers half a second after the tap that started it, even
-   while the scans are still being sent. The scanner shows a banner with
+   if the send is not over yet. The scanner shows a banner with
    Review / Send / Discard for the backlog, one for uncertain scans, and a countdown banner
    with Cancel while a release counts down; the pending badge opens this screen.
 7. **History** (from the scanner's menu): the batches of each PC and their scans, newest

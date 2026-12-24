@@ -39,6 +39,56 @@ class Wire {
   List<int> get seqs => [for (final (s, _) in sent) s];
 }
 
+/// The real store, counting how many times scan states are saved.
+class SpyStore implements Store {
+  SpyStore(this.inner);
+
+  final Store inner;
+
+  /// One entry per save: the seqs it left stored as `sent`.
+  final saves = <List<int>>[];
+
+  Set<int> get storedAsSent => {for (final s in saves) ...s};
+
+  /// Runs once, after the next save has reached the disk and before the caller goes on.
+  Future<void> Function()? afterSave;
+
+  Future<void> _saved(Iterable<ScanRecord> scans) async {
+    saves.add([for (final s in scans) if (s.state == ScanState.sent) s.seq]);
+    final hook = afterSave;
+    afterSave = null;
+    await hook?.call();
+  }
+
+  @override
+  Future<void> updateScan(ScanRecord s) async {
+    await inner.updateScan(s);
+    await _saved([s]);
+  }
+
+  @override
+  Future<void> updateScans(List<ScanRecord> scans) async {
+    await inner.updateScans(scans);
+    await _saved(scans);
+  }
+
+  @override
+  Future<Map<String, String>> readSettings() => inner.readSettings();
+
+  @override
+  Future<List<ScanRecord>> openScans(String pcId) => inner.openScans(pcId);
+
+  @override
+  Future<List<ScanRecord>> recent(String pcId, {int limit = 50}) =>
+      inner.recent(pcId, limit: limit);
+
+  @override
+  Future<List<ScanRecord>> openUncertain(String pcId) => inner.openUncertain(pcId);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 void main() {
   sqfliteFfiInit();
   late Store store;
@@ -258,6 +308,178 @@ void main() {
     });
   });
 
+  group('saving a release', () {
+    late SpyStore spy;
+    late ScanBook spied;
+
+    /// [n] scans old enough to be backlog, on a book whose saves are watched.
+    Future<void> backlog(int n, {Duration receivedTimeout = const Duration(seconds: 30)}) async {
+      await offlineScans([for (var i = 0; i < n; i++) 'C$i']);
+      now = now.add(const Duration(minutes: 1));
+      spy = SpyStore(store);
+      spied = ScanBook(spy, pc(),
+          clock: () => now,
+          receivedTimeout: receivedTimeout,
+          graceWindow: () => grace,
+          releaseId: () => 'rel-${++ids}');
+      addTearDown(spied.dispose);
+      await spied.load();
+    }
+
+    void connect(ScanWriter writer) {
+      spied.linkState('armed', null, 0, const []);
+      spied.linkReady(writer, canceller: wire.cancel);
+    }
+
+    test('200 scans: saved once, then written in order with nothing in between', () async {
+      await backlog(maxRelease);
+      var turned = false;
+      final unsaved = <int>[];
+      final late = <int>[];
+      connect((s, {release}) {
+        // Runs as soon as the sender gives up its turn.
+        if (wire.sent.isEmpty) scheduleMicrotask(() => turned = true);
+        if (turned) late.add(s.seq);
+        if (!spy.storedAsSent.contains(s.seq)) unsaved.add(s.seq);
+        return wire.write(s, release: release);
+      });
+      await settle();
+      spy.saves.clear();
+
+      await spied.release();
+
+      expect(spy.saves, hasLength(1));
+      expect(wire.seqs, [for (var q = 1; q <= maxRelease; q++) q]);
+      expect({for (final (_, r) in wire.sent) r}, {'rel-1'});
+      expect(unsaved, isEmpty, reason: 'nothing is written before it is stored as sent');
+      expect(late, isEmpty, reason: 'no await between two writes');
+    });
+
+    Future<List<(int, ScanState, String?)>> stored(int n) async => [
+          for (var q = 1; q <= n; q++)
+            await store.scan(pc().id, q).then((s) => (q, s!.state, s.reason)),
+        ];
+
+    for (final replaced in [false, true]) {
+      final what = replaced ? 'replaced' : 'lost';
+      test('the connection is $what while saving: nothing is written, all go back', () async {
+        await backlog(3);
+        connect(wire.write);
+        await settle();
+        final before = [for (final s in spied.backlog) (s.seq, s.state, s.reason)];
+        final second = Wire();
+        spy.afterSave = () async {
+          spied.linkLost();
+          if (replaced) connect(second.write);
+        };
+        final seen = <FeedbackEvent>[];
+        final listening = spied.feedback.listen(seen.add);
+        addTearDown(listening.cancel);
+
+        expect(await spied.release(), isNull);
+        await settle();
+
+        expect(wire.sent, isEmpty);
+        expect(second.sent, isEmpty);
+        expect([for (final s in spied.backlog) (s.seq, s.state, s.reason)], before);
+        expect(await stored(3), before);
+        expect(seen.map((e) => (e.outcome, e.reason, e.pendingCount)),
+            [(Outcome.pending, 'offline', 3)]);
+      });
+    }
+
+    test('a write that fails stays sent; the ones after it go back', () async {
+      await backlog(5);
+      final tried = <int>[];
+      connect((s, {release}) {
+        tried.add(s.seq);
+        return s.seq != 3;
+      });
+      await settle();
+      final why = spied.backlog.first.reason;
+
+      final run = (await spied.release())!;
+
+      expect(tried, [1, 2, 3]);
+      expect(run.count, 3);
+      expect(await stored(5), [
+        (1, ScanState.sent, null),
+        (2, ScanState.sent, null),
+        (3, ScanState.sent, null),
+        (4, ScanState.unsent, why),
+        (5, ScanState.unsent, why),
+      ]);
+      expect(spied.backlog.map((s) => s.seq), [4, 5]);
+    });
+
+    test('the app dies between saving and writing: sync gives the scans back', () async {
+      await backlog(3);
+      connect(wire.write);
+      await settle();
+      final saved = Completer<void>();
+      spy.afterSave = () {
+        saved.complete();
+        return Completer<void>().future; // Nothing after the save ever runs.
+      };
+      unawaited(spied.release());
+      await saved.future;
+      expect(wire.sent, isEmpty);
+
+      // The app starts again on the same database.
+      final again = ScanBook(store, pc(), clock: () => now, graceWindow: () => grace);
+      addTearDown(again.dispose);
+      await again.load();
+      expect(again.unconfirmed, [1, 2, 3], reason: 'listed in hello');
+      await again.applyStatuses([for (var q = 1; q <= 3; q++) (q, 'unknown', null)]);
+      again.linkState('armed', null, 0, const []);
+      again.linkReady(wire.write);
+      await settle();
+
+      expect(again.backlog.map((s) => (s.seq, s.reason)),
+          [(1, 'unknown'), (2, 'unknown'), (3, 'unknown')]);
+      expect(wire.sent, isEmpty, reason: 'they wait for a new release');
+    });
+
+    // A release is written at once and the PC answers one scan at a time, after saving it.
+
+    test('answers that are still coming, or waiting to be processed, are not silence', () async {
+      await backlog(5, receivedTimeout: const Duration(seconds: 1));
+      connect(wire.write);
+      final seen = <FeedbackEvent>[];
+      final listening = spied.feedback.listen(seen.add);
+      addTearDown(listening.cancel);
+      await settle();
+      await spied.release();
+
+      // The PC takes longer than the timeout to get through them.
+      for (var q = 1; q <= 5; q++) {
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        spied.heard([q]);
+      }
+      // And the phone longer still to process what has arrived.
+      await Future<void>.delayed(const Duration(milliseconds: 1500));
+
+      expect(spied.suspect, isFalse);
+      expect(seen.where((e) => e.outcome == Outcome.pending), isEmpty);
+    });
+
+    test('a PC that stops answering a release gives one notice, not one per scan', () async {
+      await backlog(5, receivedTimeout: const Duration(milliseconds: 100));
+      connect(wire.write);
+      final seen = <FeedbackEvent>[];
+      final listening = spied.feedback.listen(seen.add);
+      addTearDown(listening.cancel);
+      await settle();
+      await spied.release();
+      spied.heard([1]);
+
+      await until(() => spied.suspect);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+
+      expect(seen.where((e) => e.outcome == Outcome.pending).map((e) => e.reason), ['no_reply']);
+    });
+  });
+
   group('countdown', () {
     Future<ReleaseRun> started(List<String> codes) async {
       await offlineScans(codes);
@@ -335,28 +557,29 @@ void main() {
       expect(await book.discard(1), isTrue);
     });
 
-    test('cancel while the release is still being sent: nothing else leaves the phone', () async {
+    test('cancel tapped as soon as the countdown arrives reaches the PC after every scan',
+        () async {
       await offlineScans(['A', 'B', 'C']);
       now = now.add(const Duration(minutes: 1));
       book.linkState('armed', null, 0, const []);
+      final line = <Object>[];
       book.linkReady((s, {release}) {
-        wire.write(s, release: release);
-        // The PC answers the first scan with the countdown, and the user taps "Cancel" while
-        // the second one is being stored.
+        line.add(s.seq);
+        // The PC answers the first scan with the countdown, and the user taps "Cancel" at once.
         if (s.seq == 1) {
           book.countdown(release!, 3, 'Notepad');
           Timer.run(() => book.cancelRelease(book.countingDown.single));
         }
         return true;
-      }, canceller: wire.cancel);
+      }, canceller: (id) {
+        line.add(id);
+        return true;
+      });
       await book.release();
+      await until(() => line.length == 4);
 
-      expect(wire.cancelled, ['rel-1']);
-      expect(wire.seqs, [1], reason: 'the PC would open a new countdown for a later one');
-      expect(book.inFlight.map((s) => s.seq), [1]);
-      expect(book.backlog.map((s) => (s.seq, s.reason)),
-          [(2, 'release_cancelled'), (3, 'release_cancelled')]);
-      expect((await store.scan(pc().id, 2))!.state, ScanState.unsent);
+      // So the PC hands back all of them, and no later scan opens another countdown.
+      expect(line, [1, 2, 3, 'rel-1']);
     });
 
     test('a scan captured after cancel, before the PC answers, is held', () async {
