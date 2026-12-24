@@ -47,7 +47,10 @@
     ],
     "linux": {
       "deb": {
-        "depends": ["libayatana-appindicator3-1"]
+        "depends": ["libc6 (>= 2.35)", "libxkbcommon0"],
+        "recommends": ["xdg-desktop-portal"],
+        "section": "utils",
+        "desktopTemplate": "linux/beepbridge.desktop"
       }
     },
     "windows": {
