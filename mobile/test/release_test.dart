@@ -50,7 +50,17 @@ void main() {
   var grace = const Duration(seconds: 10);
   var ids = 0;
 
+  /// A fixed pause, for checks that something does not happen.
   Future<void> settle() => Future<void>.delayed(const Duration(milliseconds: 20));
+
+  /// Waits for something that does happen, however loaded the machine is.
+  Future<void> until(bool Function() done) async {
+    final watch = Stopwatch()..start();
+    while (!done()) {
+      if (watch.elapsed > const Duration(seconds: 20)) fail('it never happened');
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+  }
 
   setUp(() async {
     now = DateTime(2026, 12, 17, 10);
@@ -97,7 +107,11 @@ void main() {
     test('a short drop: everything held is sent again by itself, in order, once', () async {
       await offlineScans(['A', 'B', 'C'], apart: const Duration(seconds: 1));
       now = now.add(const Duration(seconds: 3));
+      // The pass ends by reading the lists again.
+      var passed = false;
+      book.addListener(() => passed = wire.sent.length == 3);
       await online();
+      await until(() => passed);
       expect(wire.seqs, [1, 2, 3]);
       expect(wire.sent.every((e) => e.$2 == null), isTrue, reason: 'live, not a release');
       expect(book.backlog, isEmpty);
