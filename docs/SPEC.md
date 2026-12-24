@@ -379,7 +379,10 @@ apps tell the user which one to update.
   other addresses from pairing, then mDNS lookup by PC ID. Backoff 0.5, 1, 2, 4, 8 s,
   then every 10 s, with ±20 % jitter. Returning to the foreground retries immediately.
 - If a `scan` gets no `received` within 3 s, the phone marks the connection suspect
-  and stops sending more scans until the next `received` or a reconnect.
+  and stops sending more scans until the next `received` or a reconnect. A release is
+  written at once and answered one scan at a time, so the 3 s count from the last answer
+  that arrived about any scan still waiting, and an answer stops the wait when it arrives,
+  not when the phone gets to processing it.
 
 ### 6.5 Scan IDs and exactly-once-or-flagged typing
 
@@ -794,7 +797,7 @@ by eye whether a scan reached the PC:
 - When a backlog release finishes, one summary notice ("12 typed") with one sent beep,
   not twelve. The same goes for a `sync` that reports many scans typed at once. Scans
   handed back by a cancelled release or a focus change give one pending notice for the
-  lot.
+  lot. So does a PC that stops answering in the middle of a release.
 - Sounds are bundled short WAV files with distinct pitch and rhythm (not only volume);
   haptics use Flutter's built-in `HapticFeedback`.
 

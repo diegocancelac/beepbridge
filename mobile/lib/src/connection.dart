@@ -207,6 +207,8 @@ class Connection extends ChangeNotifier {
     }
     _write(pushed.send);
     for (final ev in pushed.events) {
+      // Events wait their turn; the "no reply" timers must not.
+      if (ev.statuses.isNotEmpty) book.heard([for (final s in ev.statuses) s.seq]);
       _enqueue(() => _onEvent(gen, ev));
     }
   }

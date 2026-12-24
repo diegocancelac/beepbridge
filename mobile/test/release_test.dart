@@ -313,13 +313,13 @@ void main() {
     late ScanBook spied;
 
     /// [n] scans old enough to be backlog, on a book whose saves are watched.
-    Future<void> backlog(int n) async {
+    Future<void> backlog(int n, {Duration receivedTimeout = const Duration(seconds: 30)}) async {
       await offlineScans([for (var i = 0; i < n; i++) 'C$i']);
       now = now.add(const Duration(minutes: 1));
       spy = SpyStore(store);
       spied = ScanBook(spy, pc(),
           clock: () => now,
-          receivedTimeout: const Duration(seconds: 30),
+          receivedTimeout: receivedTimeout,
           graceWindow: () => grace,
           releaseId: () => 'rel-${++ids}');
       addTearDown(spied.dispose);
@@ -438,6 +438,45 @@ void main() {
       expect(again.backlog.map((s) => (s.seq, s.reason)),
           [(1, 'unknown'), (2, 'unknown'), (3, 'unknown')]);
       expect(wire.sent, isEmpty, reason: 'they wait for a new release');
+    });
+
+    // A release is written at once and the PC answers one scan at a time, after saving it.
+
+    test('answers that are still coming, or waiting to be processed, are not silence', () async {
+      await backlog(5, receivedTimeout: const Duration(seconds: 1));
+      connect(wire.write);
+      final seen = <FeedbackEvent>[];
+      final listening = spied.feedback.listen(seen.add);
+      addTearDown(listening.cancel);
+      await settle();
+      await spied.release();
+
+      // The PC takes longer than the timeout to get through them.
+      for (var q = 1; q <= 5; q++) {
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        spied.heard([q]);
+      }
+      // And the phone longer still to process what has arrived.
+      await Future<void>.delayed(const Duration(milliseconds: 1500));
+
+      expect(spied.suspect, isFalse);
+      expect(seen.where((e) => e.outcome == Outcome.pending), isEmpty);
+    });
+
+    test('a PC that stops answering a release gives one notice, not one per scan', () async {
+      await backlog(5, receivedTimeout: const Duration(milliseconds: 100));
+      connect(wire.write);
+      final seen = <FeedbackEvent>[];
+      final listening = spied.feedback.listen(seen.add);
+      addTearDown(listening.cancel);
+      await settle();
+      await spied.release();
+      spied.heard([1]);
+
+      await until(() => spied.suspect);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+
+      expect(seen.where((e) => e.outcome == Outcome.pending).map((e) => e.reason), ['no_reply']);
     });
   });
 

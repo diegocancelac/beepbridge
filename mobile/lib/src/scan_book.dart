@@ -274,6 +274,27 @@ class ScanBook extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// An answer about [seqs] has arrived and waits to be processed. The PC answers a release
+  /// one scan at a time and each answer takes a while to process, so neither wait is silence:
+  /// these scans have their answer, and the others get the whole timeout again.
+  void heard(Iterable<int> seqs) {
+    var answered = false;
+    for (final seq in seqs) {
+      final timer = _waitingReceived.remove(seq);
+      if (timer == null) continue;
+      timer.cancel();
+      answered = true;
+    }
+    if (!answered) return;
+    for (final seq in _waitingReceived.keys.toList()) {
+      _waitingReceived[seq]!.cancel();
+      _awaitReceived(seq);
+    }
+  }
+
+  void _awaitReceived(int seq) =>
+      _waitingReceived[seq] = Timer(receivedTimeout, () => _noReceived(seq));
+
   /// Applies `ack` and `sync` items.
   Future<void> applyStatuses(List<(int, String, String?)> items) async {
     final outcomes = <(Outcome, ScanRecord)>[];
@@ -579,7 +600,7 @@ class ScanBook extends ChangeNotifier {
   bool _write(ScanWriter writer, ScanRecord s, {String? release}) {
     final ok = writer(s, release: release);
     if (ok) {
-      _waitingReceived[s.seq] = Timer(receivedTimeout, () => _noReceived(s.seq));
+      _awaitReceived(s.seq);
     } else {
       _emit(Outcome.pending, scan: s, reason: 'offline');
     }
@@ -731,6 +752,15 @@ class ScanBook extends ChangeNotifier {
 
   void _noReceived(int seq) {
     _waitingReceived.remove(seq);
+    // The silence of a release is one notice, not one per scan.
+    final release = _releaseOf[seq];
+    if (release != null) {
+      _waitingReceived.removeWhere((other, timer) {
+        if (_releaseOf[other] != release) return false;
+        timer.cancel();
+        return true;
+      });
+    }
     if (!ready) return;
     suspect = true;
     notifyListeners();
