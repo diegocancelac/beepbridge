@@ -53,6 +53,14 @@ android {
     }
 }
 
+// Releases are for ARM only (SPEC §15). Some plugins ship x86_64 libraries even when Flutter and
+// bb_ffi are not built for it, and an x86_64 device would pick that folder and crash on start.
+androidComponents {
+    onVariants(selector().withBuildType("release")) { variant ->
+        variant.packaging.jniLibs.excludes.add("lib/x86_64/**")
+    }
+}
+
 kotlin {
     compilerOptions {
         jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
