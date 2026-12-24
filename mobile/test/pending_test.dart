@@ -31,24 +31,68 @@ Widget host(Widget body, {Locale locale = const Locale('en')}) => MaterialApp(
       home: body,
     );
 
+/// A book that knows when everything asked of it is over.
+class TrackedBook extends ScanBook {
+  TrackedBook(super.store, super.pc, {super.graceWindow, super.releaseId});
+
+  var _running = 0;
+
+  bool get idle => _running == 0;
+
+  Future<T> _tracked<T>(Future<T> action) {
+    _running++;
+    return action.whenComplete(() => _running--);
+  }
+
+  @override
+  Future<ReleaseRun?> release({Iterable<int>? seqs}) => _tracked(super.release(seqs: seqs));
+
+  @override
+  Future<ScanRecord?> resend(int seq) => _tracked(super.resend(seq));
+
+  @override
+  Future<bool> markTyped(int seq) => _tracked(super.markTyped(seq));
+
+  @override
+  Future<int> discardAllUnsent() => _tracked(super.discardAllUnsent());
+
+  @override
+  Future<void> applyStatuses(List<(int, String, String?)> items) =>
+      _tracked(super.applyStatuses(items));
+}
+
 /// A book whose sends take as long as the test wants, as a long backlog on a slow phone does.
-class SlowBook extends ScanBook {
+class SlowBook extends TrackedBook {
   SlowBook(super.store, super.pc, {super.graceWindow, super.releaseId});
 
   final sending = Completer<void>();
 
+  /// The scans have left; only the screen still waits.
+  var sent = false;
+
   @override
-  Future<ReleaseRun?> release({Iterable<int>? seqs}) async {
-    final run = await super.release(seqs: seqs);
-    await sending.future;
-    return run;
+  Future<ReleaseRun?> release({Iterable<int>? seqs}) => _tracked(() async {
+        final run = await super.release(seqs: seqs);
+        sent = true;
+        await sending.future;
+        return run;
+      }());
+}
+
+/// Waits, in real time, for something that does happen and for the book to be done with it,
+/// however loaded the machine is. To be run inside `runAsync`.
+Future<void> happens(bool Function() done) async {
+  final watch = Stopwatch()..start();
+  while (!done()) {
+    if (watch.elapsed > const Duration(seconds: 20)) fail('it never happened');
+    await Future<void>.delayed(const Duration(milliseconds: 5));
   }
 }
 
 void main() {
   sqfliteFfiInit();
   late Store store;
-  late ScanBook book;
+  late TrackedBook book;
   final written = <(int, String?)>[];
   final cancelled = <String>[];
 
@@ -58,7 +102,7 @@ void main() {
     await TestWidgetsFlutterBinding.ensureInitialized().runAsync(() async {
       store = await Store.open(factory: databaseFactoryFfi, path: inMemoryDatabasePath);
       await store.savePc(pc());
-      book = ScanBook(store, pc(), graceWindow: () => Duration.zero, releaseId: () => 'rel-1');
+      book = TrackedBook(store, pc(), graceWindow: () => Duration.zero, releaseId: () => 'rel-1');
       await book.load();
       // Two held scans, one sent and unconfirmed, one uncertain.
       await book.capture('HELD-1', 'qr');
@@ -89,6 +133,38 @@ void main() {
     await tester.pump();
   }
 
+  /// Gives what was tapped some turns to run: SQLite needs real time and the screen fake
+  /// time. Only to check that something does not happen.
+  Future<void> work(WidgetTester tester) async {
+    for (var i = 0; i < 10; i++) {
+      await tester.pump();
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    }
+  }
+
+  /// [happens] for what the screen started, which also needs turns of the screen. The fake
+  /// clock does not move, so the screen's pauses stay.
+  Future<void> until(WidgetTester tester, bool Function() done) async {
+    final watch = Stopwatch()..start();
+    while (true) {
+      await tester.pump();
+      if (done() && book.idle) break;
+      if (watch.elapsed > const Duration(seconds: 20)) fail('it never happened');
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
+    }
+    await tester.pump();
+  }
+
+  /// Two taps in a row in the same place, however the screen moves under them. [done] is what
+  /// the first one does.
+  Future<void> twice(WidgetTester tester, Finder target, bool Function() done) async {
+    final where = tester.getCenter(target);
+    await tester.tapAt(where);
+    await until(tester, done);
+    await tester.tapAt(where);
+    await work(tester);
+  }
+
   testWidgets('lists what the phone holds and what the PC could not vouch for', (tester) async {
     await pump(tester);
     expect(find.text('Held by this phone (2)'), findsOneWidget);
@@ -106,7 +182,7 @@ void main() {
     await pump(tester);
     await tester.runAsync(() async {
       await tester.tap(find.text('Send all'));
-      await Future<void>.delayed(const Duration(milliseconds: 200));
+      await happens(() => written.length == 2 && book.idle);
     });
     await tester.pump();
     expect(written, [(1, 'rel-1'), (2, 'rel-1')]);
@@ -122,7 +198,7 @@ void main() {
     expect(find.text('Send 1 selected'), findsOneWidget);
     await tester.runAsync(() async {
       await tester.tap(find.text('Send 1 selected'));
-      await Future<void>.delayed(const Duration(milliseconds: 200));
+      await happens(() => written.length == 1 && book.idle);
     });
     await tester.pump();
     expect(written, [(2, 'rel-1')]);
@@ -144,7 +220,7 @@ void main() {
     await pump(tester);
     await tester.runAsync(() async {
       await tester.tap(find.text('Resend'));
-      await Future<void>.delayed(const Duration(milliseconds: 300));
+      await happens(() => written.length == 1 && book.idle);
     });
     await tester.pump();
     expect(written, [(4, 'rel-1')]);
@@ -155,7 +231,7 @@ void main() {
     await pump(tester);
     await tester.runAsync(() async {
       await tester.tap(find.text('Mark as typed'));
-      await Future<void>.delayed(const Duration(milliseconds: 200));
+      await happens(() => book.uncertain.isEmpty && book.idle);
     });
     await tester.pump();
     expect(find.text('LOST-3'), findsNothing);
@@ -168,11 +244,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('Discard 2 unsent scans?'), findsOneWidget);
     await tester.tap(find.text('Discard'));
-    // Several steps, each with a turn of the fake clock and one of SQLite.
-    for (var i = 0; i < 10; i++) {
-      await tester.pump();
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
-    }
+    await until(tester, () => book.open.isEmpty);
     await tester.pumpAndSettle();
     expect(find.text('HELD-1'), findsNothing);
     expect(find.text('HELD-2'), findsNothing);
@@ -183,6 +255,7 @@ void main() {
     await pump(tester);
     await tester.runAsync(() async {
       await tester.tap(find.text('Send all'));
+      await happens(() => written.length == 2 && book.idle);
       // Longer than the screen takes no taps after an action.
       await Future<void>.delayed(const Duration(milliseconds: 700));
     });
@@ -222,23 +295,6 @@ void main() {
     });
   }
 
-  /// Lets an action run to its end: SQLite needs real time and the screen fake time.
-  Future<void> work(WidgetTester tester) async {
-    for (var i = 0; i < 10; i++) {
-      await tester.pump();
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
-    }
-  }
-
-  /// Two taps in a row in the same place, however the screen moves under them.
-  Future<void> twice(WidgetTester tester, Finder target) async {
-    final where = tester.getCenter(target);
-    for (var i = 0; i < 2; i++) {
-      await tester.tapAt(where);
-      await work(tester);
-    }
-  }
-
   /// Uncertain scans after LOST-3, on a screen tall enough to list them all.
   Future<void> moreUncertain(WidgetTester tester, List<String> codes) async {
     await tester.runAsync(() async {
@@ -261,13 +317,13 @@ void main() {
     await pump(tester);
     await tester.tap(find.byKey(const ValueKey('pending-2')));
     await tester.pump();
-    await twice(tester, find.text('Send 1 selected'));
+    await twice(tester, find.text('Send 1 selected'), () => written.length == 1);
     expect(written, [(2, 'rel-1')]);
 
     // A tap of its own, a moment later, does what it says.
     await tester.pump(const Duration(seconds: 1));
     await tester.tap(find.text('Send all'));
-    await work(tester);
+    await until(tester, () => written.length == 2);
     expect(written, [(2, 'rel-1'), (1, 'rel-1')]);
     await tester.pump(const Duration(seconds: 1));
     // The timers waiting for the PC to say it has them.
@@ -277,7 +333,7 @@ void main() {
   testWidgets('a second tap on Mark as typed does not mark the next scan', (tester) async {
     await moreUncertain(tester, ['LOST-4']);
     await pump(tester);
-    await twice(tester, find.byKey(const ValueKey('mark-3')));
+    await twice(tester, find.byKey(const ValueKey('mark-3')), () => book.uncertain.length == 1);
     expect(await stillUncertain(tester), ['LOST-4']);
     await tester.pump(const Duration(seconds: 1));
   });
@@ -285,7 +341,7 @@ void main() {
   testWidgets('a second tap on Resend does not resend another scan', (tester) async {
     await moreUncertain(tester, ['LOST-4', 'LOST-5']);
     await pump(tester);
-    await twice(tester, find.byKey(const ValueKey('resend-5')));
+    await twice(tester, find.byKey(const ValueKey('resend-5')), () => written.length == 1);
     expect(await stillUncertain(tester), ['LOST-3', 'LOST-4']);
     expect(written.length, 1);
     await tester.pump(const Duration(seconds: 1));
@@ -304,13 +360,13 @@ void main() {
     });
     await pump(tester);
     await tester.tap(find.text('Send all'));
-    await work(tester);
+    await until(tester, () => book.inFlight.length == 2);
     await tester.pump(const Duration(seconds: 1));
     // A title long enough to make the banner two lines taller, as real ones do.
     book.countdown('rel-1', 5, 'Stock count of the north warehouse - Office spreadsheet ' * 2);
     await tester.pump();
 
-    await twice(tester, find.text('Cancel'));
+    await twice(tester, find.text('Cancel'), () => book.backlog.length == 2);
     expect(find.text('Held by this phone (2)'), findsOneWidget);
     expect(find.text('Send all'), findsOneWidget, reason: 'nothing got ticked');
     // The one notice for the scans given back, and the pause after the tap.
@@ -334,7 +390,8 @@ void main() {
     await moreUncertain(tester, const []);
     await pump(tester);
     await tester.tap(find.text('Send all'));
-    await work(tester);
+    // Not [until]: the send stays unfinished on purpose.
+    await tester.runAsync(() => happens(() => slow.sent));
     book.countdown('rel-1', 3, 'Notepad');
     await tester.pump();
 
@@ -345,7 +402,7 @@ void main() {
 
     await tester.pump(const Duration(milliseconds: 500));
     await tester.tap(find.text('Cancel'));
-    await work(tester);
+    await tester.pump();
     expect(cancelled, ['rel-1']);
 
     // The rest of the screen still waits for the send, and half a second more.
@@ -358,11 +415,12 @@ void main() {
     await mark();
     expect(await stillUncertain(tester), ['LOST-3'], reason: 'the send is not over');
     slow.sending.complete();
-    await work(tester);
+    await until(tester, () => true);
     await mark();
     expect(await stillUncertain(tester), ['LOST-3'], reason: 'it has only just ended');
     await tester.pump(const Duration(milliseconds: 500));
-    await mark();
+    await tester.tap(find.byKey(const ValueKey('mark-3')));
+    await until(tester, () => book.uncertain.isEmpty);
     expect(await stillUncertain(tester), isEmpty);
 
     await tester.pump(const Duration(seconds: 1));
