@@ -168,7 +168,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('Discard 2 unsent scans?'), findsOneWidget);
     await tester.tap(find.text('Discard'));
-    // One scan after another, each with a turn of the fake clock and one of SQLite.
+    // Several steps, each with a turn of the fake clock and one of SQLite.
     for (var i = 0; i < 10; i++) {
       await tester.pump();
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));

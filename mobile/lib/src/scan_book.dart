@@ -699,13 +699,23 @@ class ScanBook extends ChangeNotifier {
   /// Discards an unsent scan. Refused for sent-unconfirmed ones: the PC may have typed it.
   Future<bool> discard(int seq) => _locked(() => _discard(seq));
 
-  /// Discards every scan that is unsent when its turn comes; nothing is sent in between.
+  /// Discards every scan that is unsent when its turn comes; nothing is sent in between. One
+  /// transaction and one reload, so that new captures do not wait behind a long backlog.
   Future<int> discardAllUnsent() => _locked(() async {
-        var n = 0;
-        for (final s in [...open]) {
-          if (await _discard(s.seq)) n++;
+        final held = {for (final s in open) s.seq};
+        final gone = [
+          for (final s in await store.openScans(pc.id))
+            if (held.contains(s.seq) && s.state.canDiscard) s,
+        ];
+        if (gone.isEmpty) return 0;
+        for (final s in gone) {
+          s
+            ..state = ScanState.discarded
+            ..updatedAt = _clock();
         }
-        return n;
+        await store.updateScans(gone);
+        await _reload();
+        return gone.length;
       });
 
   Future<bool> _discard(int seq) async {

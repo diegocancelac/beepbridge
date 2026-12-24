@@ -218,6 +218,24 @@ void main() {
       expect(book.backlog.map((s) => s.seq), [201, 202, 203, 204, 205]);
     });
 
+    test('discard all: every unsent scan and nothing else, read again only once', () async {
+      await online();
+      await book.capture('SENT', 'qr');
+      book.linkLost();
+      await offlineScans(['A', 'B', 'C']);
+      final why = book.backlog.first.reason;
+      var reloads = 0;
+      book.addListener(() => reloads++);
+
+      expect(await book.discardAllUnsent(), 3);
+      expect(reloads, 1);
+      expect(book.open.map((s) => (s.seq, s.state)), [(1, ScanState.sent)]);
+      for (final seq in [2, 3, 4]) {
+        final s = (await store.scan(pc().id, seq))!;
+        expect((s.state, s.reason), (ScanState.discarded, why));
+      }
+    });
+
     test('the release id is random hex when none is injected', () {
       final a = newReleaseId();
       final b = newReleaseId();
