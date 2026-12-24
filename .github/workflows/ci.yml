@@ -126,30 +126,14 @@ jobs:
       - name: Build the universal app (ad-hoc signed)
         working-directory: desktop
         run: npx tauri build --target universal-apple-darwin --bundles app
+      # The same checks as the release workflow.
       - name: Check the bundle
         id: app
         run: |
           app="target/universal-apple-darwin/release/bundle/macos/BeepBridge.app"
           test -d "$app"
           echo "path=$app" >> "$GITHUB_OUTPUT"
-          # Both architectures in one binary.
-          archs="$(lipo -archs "$app/Contents/MacOS/beepbridge")"
-          echo "architectures: $archs"
-          echo "$archs" | grep -q arm64
-          echo "$archs" | grep -q x86_64
-          # Ad-hoc signature: no certificate, no developer identity.
-          codesign -dv --verbose=4 "$app" 2>&1 | tee sign.txt
-          grep -q "Signature=adhoc" sign.txt
-          grep -q "TeamIdentifier=not set" sign.txt
-          codesign --verify --deep --strict "$app"
-          # Texts of the local network and Documents prompts, and the Bonjour service.
-          plutil -extract NSLocalNetworkUsageDescription raw "$app/Contents/Info.plist"
-          plutil -extract NSDocumentsFolderUsageDescription raw "$app/Contents/Info.plist"
-          plutil -extract NSBonjourServices.0 raw "$app/Contents/Info.plist" | grep -qx "_beepbridge._tcp"
-          plutil -extract LSMinimumSystemVersion raw "$app/Contents/Info.plist" | grep -qx "12.0"
-          # No build path other than the runner's ends up in the binary.
-          other="$(strings -a "$app/Contents/MacOS/beepbridge" | grep -Eo '/Users/[A-Za-z0-9._-]+' | sort -u | grep -v '^/Users/runner$' || true)"
-          if [ -n "$other" ]; then echo "unexpected home paths in the binary:"; echo "$other"; exit 1; fi
+          "$GITHUB_WORKSPACE/.github/scripts/check-macos-app.sh" "$app"
       - name: Zip the app with the commit
         id: zip
         run: |
