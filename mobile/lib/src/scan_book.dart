@@ -154,6 +154,9 @@ class ScanBook extends ChangeNotifier {
   ScanWriter? _writer;
   ReleaseCanceller? _canceller;
 
+  /// Changes whenever the connection does.
+  int _connection = 0;
+
   Stream<FeedbackEvent> get feedback => _feedback.stream;
 
   /// Emits the name of the active profile when the PC removed it (or made it unusable) and the
@@ -235,6 +238,7 @@ class ScanBook extends ChangeNotifier {
   /// `welcome` and `sync` processed: new scans can go live. Scans held from before are sent
   /// again by themselves only if every one is within the grace window (SPEC §6.6 rule 2).
   void linkReady(ScanWriter writer, {ReleaseCanceller? canceller}) {
+    _connection++;
     _writer = writer;
     _canceller = canceller;
     ready = true;
@@ -255,6 +259,7 @@ class ScanBook extends ChangeNotifier {
   }
 
   void linkLost() {
+    _connection++;
     _writer = null;
     _canceller = null;
     ready = false;
@@ -543,9 +548,9 @@ class ScanBook extends ChangeNotifier {
     return best;
   }
 
-  /// Writes [s] to the PC, as part of [run] if given. Persists `sent` before writing: once
-  /// bytes may have left, the scan must never be discardable again until the PC says what
-  /// happened.
+  /// Writes [s] to the PC, as part of [run] if given (a scan that joins its countdown).
+  /// Persists `sent` before writing: once bytes may have left, the scan must never be
+  /// discardable again until the PC says what happened.
   Future<bool> _dispatch(ScanRecord s, {ReleaseRun? run}) async {
     final writer = _writer;
     if (writer == null) return false;
@@ -556,31 +561,29 @@ class ScanBook extends ChangeNotifier {
     await store.updateScan(s);
     // "Cancel" may have been tapped, also while that was being stored. Nothing of this scan
     // has left the phone, and the PC, which forgets a cancelled release, would open a new
-    // countdown for it. No `await` may come between this check and the write.
+    // countdown for it. No `await` may come between this check and the write. It is held like
+    // the ones the PC gives back: the grace window does not send it by itself.
     if (run != null && run.cancelled) {
-      await _holdCancelled([s]);
+      s
+        ..state = ScanState.unsent
+        ..reason = 'release_cancelled'
+        ..updatedAt = _clock();
+      await store.updateScan(s);
       return false;
     }
     if (run != null) _releaseOf[s.seq] = run.id;
-    final ok = writer(s, release: run?.id);
+    return _write(writer, s, release: run?.id);
+  }
+
+  /// Hands [s], already stored as `sent`, to [writer] and starts waiting for the PC.
+  bool _write(ScanWriter writer, ScanRecord s, {String? release}) {
+    final ok = writer(s, release: release);
     if (ok) {
       _waitingReceived[s.seq] = Timer(receivedTimeout, () => _noReceived(s.seq));
     } else {
       _emit(Outcome.pending, scan: s, reason: 'offline');
     }
     return ok;
-  }
-
-  /// Holds scans of a cancelled release that never left the phone, like the ones the PC
-  /// gives back: the grace window does not send them by itself.
-  Future<void> _holdCancelled(List<ScanRecord> scans) {
-    for (final s in scans) {
-      s
-        ..state = ScanState.unsent
-        ..reason = 'release_cancelled'
-        ..updatedAt = _clock();
-    }
-    return store.updateScans(scans);
   }
 
   /// Sends again, by themselves, the scans held while the link was down or the PC paused, if
@@ -623,18 +626,56 @@ class ScanBook extends ChangeNotifier {
         if (list.isEmpty) return null;
         final run = ReleaseRun(_newReleaseId(), _clock())..seqs.addAll(list.map((s) => s.seq));
         _releases[run.id] = run;
-        var written = 0;
-        for (final s in list) {
-          if (!await _dispatch(s, run: run)) break;
-          written++;
-        }
-        if (run.cancelled) await _holdCancelled(list.sublist(written));
+        final left = await _sendRelease(run, list);
         await _reload();
-        return run;
+        return left ? run : null;
       });
 
+  /// Stores all of [list] as `sent` in one transaction and then writes it with no `await` in
+  /// between: a release saved one scan at a time could take longer than the PC's countdown,
+  /// and what arrives after it opens another one (SPEC §6.6 rule 5). Whatever was not handed
+  /// to the connection goes back to the backlog. `false` if that is all of it.
+  Future<bool> _sendRelease(ReleaseRun run, List<ScanRecord> list) async {
+    final writer = _writer!;
+    final connection = _connection;
+    final reasons = [for (final s in list) s.reason];
+    final now = _clock();
+    for (final s in list) {
+      s
+        ..state = ScanState.sent
+        ..reason = null
+        ..updatedAt = now;
+    }
+    await store.updateScans(list);
+    // Nothing is written if the connection was lost or replaced while saving. The scan whose
+    // write fails stays `sent`: some of it may have left.
+    var handed = 0;
+    if (connection == _connection) {
+      for (final s in list) {
+        _releaseOf[s.seq] = run.id;
+        handed++;
+        if (!_write(writer, s, release: run.id)) break;
+      }
+    }
+    if (handed < list.length) {
+      final back = list.sublist(handed);
+      for (var i = handed; i < list.length; i++) {
+        list[i]
+          ..state = ScanState.unsent
+          ..reason = reasons[i]
+          ..updatedAt = _clock();
+        run.seqs.remove(list[i].seq);
+      }
+      await store.updateScans(back);
+    }
+    if (handed > 0) return true;
+    _releases.remove(run.id);
+    _emit(Outcome.pending, reason: 'offline');
+    return false;
+  }
+
   /// Asks the PC to give back the scans of [run] that are not typed yet. They return to the
-  /// backlog (as `deferred`) with the same `seq`. The ones still waiting to be sent stay.
+  /// backlog (as `deferred`) with the same `seq`. A scan captured from now on does not join it.
   bool cancelRelease(ReleaseRun run) {
     final asked = _canceller?.call(run.id) ?? false;
     if (asked) run.cancelled = true;
