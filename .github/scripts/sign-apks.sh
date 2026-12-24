@@ -73,8 +73,9 @@ if [ "$mode" = release ]; then
   esac
   if [ "$(count TEST)" = 3 ]; then
     export TEST_KEYSTORE_PASSWORD
-    [ "$(certificate TEST "$work/test")" != "$expected" ] ||
-      fail "the release keystore holds the test key"
+    # Assigned first: a test key that cannot be read must stop the script, not pass as different.
+    test_certificate=$(certificate TEST "$work/test")
+    [ "$test_certificate" != "$expected" ] || fail "the release keystore holds the test key"
   fi
 fi
 
