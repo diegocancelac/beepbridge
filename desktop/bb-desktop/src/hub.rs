@@ -26,7 +26,7 @@ use tokio::net::TcpListener;
 use tokio::sync::{broadcast, mpsc, oneshot};
 
 use crate::conn::{self, ConnCtx, PairTicket};
-use crate::ledger::Ledger;
+use crate::ledger::{Ledger, LedgerError};
 use crate::localtime::{self, Offset};
 use crate::net::{is_private, local_addresses};
 use crate::profiles::{ProfileError, Profiles};
@@ -397,6 +397,8 @@ struct Hub {
     devices: Devices,
     profiles: Profiles,
     pending_test: Option<PendingTest>,
+    /// Stops the profile tests handed to the typist, oldest first.
+    test_controls: VecDeque<Arc<ScanControl>>,
     profile_test: Option<ProfileTestView>,
     key: StaticKey,
     rng: SharedRng,
@@ -535,6 +537,7 @@ pub async fn start(cfg: Config) -> std::io::Result<Handle> {
         devices,
         profiles,
         pending_test: None,
+        test_controls: VecDeque::new(),
         profile_test: None,
         key: key.clone(),
         rng: cfg.rng.clone(),
@@ -854,6 +857,9 @@ impl Hub {
                     if let Some(inflight) = &self.inflight {
                         inflight.control.stop(Reason::Paused);
                     }
+                    for test in &self.test_controls {
+                        test.stop(Reason::Paused);
+                    }
                     self.defer_queue(Reason::Paused);
                 } else {
                     self.pump();
@@ -865,12 +871,7 @@ impl Hub {
                 }
                 self.queue.retain(|q| q.device != id);
                 self.releases.retain(|r| r.device != id);
-                if let Err(e) = self
-                    .ledger
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .delete_device(&id)
-                {
+                if let Err(e) = self.delete_scans_of(&id, true) {
                     tracing::error!("cannot delete ledger rows of a revoked device: {e}");
                 }
                 if let Some(s) = self.sessions.remove(&id) {
@@ -1108,8 +1109,10 @@ impl Hub {
                     due: now,
                 });
             } else {
+                let control = Arc::new(ScanControl::default());
+                self.test_controls.push_back(control.clone());
                 self.typist
-                    .type_test(t.rendered, self.settings.char_delay_ms);
+                    .type_test(t.rendered, self.settings.char_delay_ms, control);
                 self.profile_test = Some(ProfileTestView {
                     state: "typing",
                     reason: None,
@@ -1190,12 +1193,7 @@ impl Hub {
                         // the PC already knows: forget the old rows, watermark and queue so
                         // they cannot answer for the new seqs (SPEC §6.5).
                         let id = DeviceId::of(&public);
-                        let cleared = self
-                            .ledger
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .delete_device(&id);
-                        if let Err(e) = cleared {
+                        if let Err(e) = self.delete_scans_of(&id, false) {
                             tracing::error!("cannot clear the ledger of a re-paired device: {e}");
                             let _ = reply.send(false);
                             self.changed();
@@ -1689,6 +1687,7 @@ impl Hub {
             return;
         }
         if let Some(inflight) = &self.inflight
+            && !inflight.control.is_orphan()
             && inflight.scan.device == device
             && inflight.scan.seq == seq
             && inflight.control.stop(Reason::ReleaseCancelled)
@@ -1717,6 +1716,45 @@ impl Hub {
         }
         for q in queued {
             self.finish_without_typing(&q.device, q.seq, Status::Deferred, Some(reason));
+        }
+    }
+
+    /// Deletes the ledger rows of a phone that is revoked or pairing again. Its scan being
+    /// typed, or about to be, is stopped first and cut loose: it answers for nothing and
+    /// leaves the ledger alone. If the rows stay and the phone does too (`revoked` is false),
+    /// it keeps its entry and is handed back like any stopped scan.
+    fn delete_scans_of(&mut self, device: &DeviceId, revoked: bool) -> Result<(), LedgerError> {
+        let control = self
+            .inflight
+            .as_ref()
+            .filter(|i| i.scan.device == *device)
+            .map(|i| i.control.clone());
+        // Before the ledger is locked: the typing thread holds its control while it takes it.
+        if let Some(c) = &control {
+            c.stop(Reason::ReleaseCancelled);
+        }
+        let mut ledger = self.ledger.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(c) = &control {
+            c.set_orphan(true);
+        }
+        let deleted = ledger.delete_device(device);
+        if deleted.is_err()
+            && !revoked
+            && let Some(c) = &control
+        {
+            c.set_orphan(false);
+        }
+        deleted.map(|_| ())
+    }
+
+    /// The scan of a removed phone is over. Nobody is told, and the other scans stay, except
+    /// that a window the user left still hands back the live ones that were meant for it.
+    fn on_orphan_done(&mut self, job: Inflight, outcome: Outcome) {
+        let live = job.scan.release.is_none();
+        match outcome {
+            Outcome::Interrupted => self.defer_live_queue(),
+            Outcome::Refused(Reason::FocusChanged) if live => self.defer_live_queue(),
+            _ => {}
         }
     }
 
@@ -1776,6 +1814,7 @@ impl Hub {
             }
             TypistEvent::Focus(read) => self.on_focus(read),
             TypistEvent::TestDone(outcome) => {
+                self.test_controls.pop_front();
                 let (state, reason) = match outcome {
                     Outcome::Typed => ("typed", None),
                     Outcome::Failed | Outcome::Uncertain | Outcome::Interrupted => ("failed", None),
@@ -1798,6 +1837,15 @@ impl Hub {
                     .inflight
                     .take()
                     .filter(|job| job.scan.device == device && job.scan.seq == seq);
+                let inflight = match inflight {
+                    Some(job) if job.control.is_orphan() => {
+                        self.on_orphan_done(job, outcome);
+                        self.pump();
+                        self.changed();
+                        return;
+                    }
+                    other => other,
+                };
                 match outcome {
                     Outcome::Refused(reason) => {
                         let (reason, release) = match inflight {

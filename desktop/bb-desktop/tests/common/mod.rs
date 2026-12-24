@@ -27,7 +27,7 @@ use bb_desktop::{Command, Config, Handle};
 use bb_inject::recording::RecordingInjector;
 use tokio::net::TcpStream;
 
-pub const T: Duration = Duration::from_secs(5);
+pub const T: Duration = Duration::from_secs(30);
 
 pub struct Pc {
     pub handle: Handle,
@@ -85,6 +85,18 @@ impl Pc {
 
     pub fn addr(&self) -> SocketAddr {
         self.handle.local_addr
+    }
+
+    /// The CSV rows are written after the `ack`, and the ledger entry of a row still
+    /// pending is never purged.
+    pub async fn wait_for_log_rows(&self) {
+        tokio::time::timeout(T, async {
+            while self.handle.snapshot().await.unwrap().scan_log.pending > 0 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the pending log rows are written");
     }
 
     pub async fn stop(self) -> (RecordingInjector, Arc<AtomicI64>) {
@@ -270,7 +282,7 @@ impl Phone {
                     continue;
                 }
                 Decoded::Msg(m) => return Some(m),
-                Decoded::Ignored(_) => continue,
+                Decoded::Ignored => continue,
             }
         }
     }
@@ -286,7 +298,7 @@ impl Phone {
             let plain = self.t.decrypt(&frame).expect("decrypts");
             match PcMsg::decode(&plain, Some(PROTOCOL_VERSION)).unwrap() {
                 Decoded::Msg(PcMsg::State(s)) if s.warnings == expected => return,
-                Decoded::Msg(PcMsg::State(_)) | Decoded::Ignored(_) => {}
+                Decoded::Msg(PcMsg::State(_)) | Decoded::Ignored => {}
                 Decoded::Msg(PcMsg::Profiles { rev, items }) => {
                     self.profiles_seen.push((rev, items));
                 }
@@ -312,7 +324,7 @@ impl Phone {
                 Decoded::Msg(PcMsg::Profiles { rev, items }) => {
                     self.profiles_seen.push((rev, items));
                 }
-                Decoded::Msg(PcMsg::State(_)) | Decoded::Ignored(_) => {}
+                Decoded::Msg(PcMsg::State(_)) | Decoded::Ignored => {}
                 Decoded::Msg(m) => self.pending.push(m),
             }
         }

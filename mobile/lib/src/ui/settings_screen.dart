@@ -52,6 +52,35 @@ class SettingsScreen extends StatelessWidget {
     await app.applyRetention();
   }
 
+  /// A setting picked from a list. The list goes under the title: beside it, large text or a
+  /// narrow screen leave the title no room.
+  Widget _pick<T>(
+    String title, {
+    required T value,
+    required Map<T, String> choices,
+    required ValueChanged<T?> onChanged,
+    String? help,
+    Key? dropdownKey,
+  }) =>
+      ListTile(
+        title: Text(title),
+        subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          if (help != null) Text(help),
+          DropdownButton<T>(
+            key: dropdownKey,
+            isExpanded: true,
+            // As tall as its text needs, also on two lines.
+            itemHeight: null,
+            value: value,
+            items: [
+              for (final c in choices.entries)
+                DropdownMenuItem(value: c.key, child: Text(c.value)),
+            ],
+            onChanged: onChanged,
+          ),
+        ]),
+      );
+
   @override
   Widget build(BuildContext context) {
     final l = L.of(context);
@@ -61,29 +90,17 @@ class SettingsScreen extends StatelessWidget {
       builder: (context, _) => Scaffold(
         appBar: AppBar(title: Text(l.settingsTitle)),
         body: ListView(children: [
-          ListTile(
-            title: Text(l.language),
-            trailing: DropdownButton<String>(
-              value: s.language,
-              items: [
-                DropdownMenuItem(value: 'system', child: Text(l.system)),
-                const DropdownMenuItem(value: 'en', child: Text('English')),
-                const DropdownMenuItem(value: 'es', child: Text('Español')),
-              ],
-              onChanged: (v) => s.set('language', v),
-            ),
+          _pick(
+            l.language,
+            value: s.language,
+            choices: {'system': l.system, 'en': 'English', 'es': 'Español'},
+            onChanged: (v) => s.set('language', v),
           ),
-          ListTile(
-            title: Text(l.theme),
-            trailing: DropdownButton<String>(
-              value: s.theme,
-              items: [
-                DropdownMenuItem(value: 'system', child: Text(l.system)),
-                DropdownMenuItem(value: 'light', child: Text(l.themeLight)),
-                DropdownMenuItem(value: 'dark', child: Text(l.themeDark)),
-              ],
-              onChanged: (v) => s.set('theme', v),
-            ),
+          _pick(
+            l.theme,
+            value: s.theme,
+            choices: {'system': l.system, 'light': l.themeLight, 'dark': l.themeDark},
+            onChanged: (v) => s.set('theme', v),
           ),
           SwitchListTile(
             title: Text(l.sound),
@@ -106,56 +123,40 @@ class SettingsScreen extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
             child: Text(l.scanningSection, style: Theme.of(context).textTheme.titleSmall),
           ),
-          ListTile(
-            title: Text(l.defaultMode),
-            trailing: DropdownButton<String>(
-              value: s.scanMode,
-              items: [
-                DropdownMenuItem(value: 'single', child: Text(l.modeSingle)),
-                DropdownMenuItem(value: 'burst', child: Text(l.modeBurst)),
-              ],
-              onChanged: (v) => s.set('scan_mode', v),
-            ),
+          _pick(
+            l.defaultMode,
+            value: s.scanMode,
+            choices: {'single': l.modeSingle, 'burst': l.modeBurst},
+            onChanged: (v) => s.set('scan_mode', v),
           ),
-          ListTile(
-            title: Text(l.duplicateGuard),
-            subtitle: DropdownButton<DuplicateMode>(
-              isExpanded: true,
-              value: s.duplicateMode,
-              items: [
-                DropdownMenuItem(
-                    value: DuplicateMode.afterLeavingFrame, child: Text(l.duplicateGuardLeaving)),
-                DropdownMenuItem(
-                    value: DuplicateMode.neverInBatch, child: Text(l.duplicateGuardBatch)),
-                DropdownMenuItem(
-                    value: DuplicateMode.cooldown, child: Text(l.duplicateGuardCooldown)),
-              ],
-              onChanged: (v) => s.set('duplicate_mode', v),
-            ),
+          _pick(
+            l.duplicateGuard,
+            value: s.duplicateMode,
+            choices: {
+              DuplicateMode.afterLeavingFrame: l.duplicateGuardLeaving,
+              DuplicateMode.neverInBatch: l.duplicateGuardBatch,
+              DuplicateMode.cooldown: l.duplicateGuardCooldown,
+            },
+            onChanged: (v) => s.set('duplicate_mode', v),
           ),
           if (s.duplicateMode == DuplicateMode.cooldown)
-            ListTile(
-              title: Text(l.duplicateCooldownSeconds),
-              trailing: DropdownButton<int>(
-                value: s.duplicateCooldownS,
-                items: [
-                  for (final n in {1, 2, 3, 5, 10, 20, 30, 60, s.duplicateCooldownS}.toList()..sort())
-                    DropdownMenuItem(value: n, child: Text('$n')),
-                ],
-                onChanged: (v) => s.set('duplicate_cooldown_s', v),
-              ),
+            _pick(
+              l.duplicateCooldownSeconds,
+              value: s.duplicateCooldownS,
+              choices: {
+                for (final n in {1, 2, 3, 5, 10, 20, 30, 60, s.duplicateCooldownS}.toList()..sort())
+                  n: '$n',
+              },
+              onChanged: (v) => s.set('duplicate_cooldown_s', v),
             ),
-          ListTile(
-            title: Text(l.graceWindow),
-            subtitle: Text(l.graceHelp),
-            trailing: DropdownButton<int>(
-              value: s.graceS,
-              items: [
-                for (final n in {0, 5, 10, 20, 30, 60, s.graceS}.toList()..sort())
-                  DropdownMenuItem(value: n, child: Text(l.seconds(n))),
-              ],
-              onChanged: (v) => s.set('grace_s', v),
-            ),
+          _pick(
+            l.graceWindow,
+            help: l.graceHelp,
+            value: s.graceS,
+            choices: {
+              for (final n in {0, 5, 10, 20, 30, 60, s.graceS}.toList()..sort()) n: l.seconds(n),
+            },
+            onChanged: (v) => s.set('grace_s', v),
           ),
           ExpansionTile(
             title: Text(l.formatsTitle),
@@ -180,32 +181,25 @@ class SettingsScreen extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
             child: Text(l.historySection, style: Theme.of(context).textTheme.titleSmall),
           ),
-          ListTile(
-            title: Text(l.retention),
-            subtitle: DropdownButton<int>(
-              key: const ValueKey('retention'),
-              isExpanded: true,
-              value: s.retentionDays,
-              items: [
-                for (final n in retentionChoices)
-                  DropdownMenuItem(
-                      value: n, child: Text(n == 0 ? l.retentionForever : l.retentionDays(n))),
-              ],
-              onChanged: (v) => _setRetention(context, v!),
-            ),
+          _pick(
+            l.retention,
+            dropdownKey: const ValueKey('retention'),
+            value: s.retentionDays,
+            choices: {
+              for (final n in retentionChoices)
+                n: n == 0 ? l.retentionForever : l.retentionDays(n),
+            },
+            onChanged: (v) => _setRetention(context, v!),
           ),
-          ListTile(
-            title: Text(l.csvSeparator),
-            subtitle: DropdownButton<String>(
-              isExpanded: true,
-              value: s.csvSeparator,
-              items: [
-                DropdownMenuItem(value: 'system', child: Text(l.separatorByLanguage)),
-                DropdownMenuItem(value: 'comma', child: Text(l.separatorComma)),
-                DropdownMenuItem(value: 'semicolon', child: Text(l.separatorSemicolon)),
-              ],
-              onChanged: (v) => s.set('csv_separator', v),
-            ),
+          _pick(
+            l.csvSeparator,
+            value: s.csvSeparator,
+            choices: {
+              'system': l.separatorByLanguage,
+              'comma': l.separatorComma,
+              'semicolon': l.separatorSemicolon,
+            },
+            onChanged: (v) => s.set('csv_separator', v),
           ),
           SwitchListTile(
             title: Text(l.formulaGuard),

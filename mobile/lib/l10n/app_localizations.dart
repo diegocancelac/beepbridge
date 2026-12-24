@@ -1375,7 +1375,7 @@ abstract class L {
   /// No description provided for @formulaGuardHelp.
   ///
   /// In en, this message translates to:
-  /// **'Puts \' before values that start with = + - @, so that a spreadsheet does not run them.'**
+  /// **'Puts \' before values that start with = + - @, a similar sign or a line break, so that a spreadsheet does not run them.'**
   String get formulaGuardHelp;
 }
 

@@ -297,7 +297,16 @@ class Store {
     return rows.isEmpty ? 1 : rows.first['next_seq']! as int;
   }
 
-  Future<void> updateScan(ScanRecord s) => _db.update(
+  Future<void> updateScan(ScanRecord s) => _updateScan(_db, s);
+
+  /// [updateScan] for many scans, in one transaction.
+  Future<void> updateScans(List<ScanRecord> scans) => _db.transaction((t) async {
+        for (final s in scans) {
+          await _updateScan(t, s);
+        }
+      });
+
+  Future<void> _updateScan(DatabaseExecutor db, ScanRecord s) => db.update(
         'scans',
         {
           'state': s.state.name,
@@ -384,6 +393,11 @@ class Store {
       );
 
   // History ------------------------------------------------------------------------------
+
+  /// Rows written since the database was opened: while the number stays, nothing in it
+  /// has changed.
+  Future<int> writeCount() async =>
+      (await _db.rawQuery('SELECT total_changes() AS n')).first['n']! as int;
 
   /// Every scan of every PC, newest first.
   Future<List<ScanRecord>> history() async {

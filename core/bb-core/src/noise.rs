@@ -30,8 +30,9 @@ pub enum HandshakeError {
     WrongCode,
     #[error("handshake failed")]
     Crypto,
+    /// Says what kind of mistake it is, never what the peer sent.
     #[error("invalid peer info: {0}")]
-    PeerInfo(String),
+    PeerInfo(&'static str),
 }
 
 impl From<snow::Error> for HandshakeError {
@@ -62,8 +63,8 @@ impl PeerInfo {
     }
 
     pub(crate) fn decode(bytes: &[u8]) -> Result<Self, HandshakeError> {
-        let info: PeerInfo =
-            serde_json::from_slice(bytes).map_err(|e| HandshakeError::PeerInfo(e.to_string()))?;
+        let info: PeerInfo = serde_json::from_slice(bytes)
+            .map_err(|e| HandshakeError::PeerInfo(crate::msg::error_class(&e)))?;
         let ok = |s: &str, max: usize| {
             !s.trim().is_empty() && s.chars().count() <= max && !s.chars().any(char::is_control)
         };
@@ -71,7 +72,7 @@ impl PeerInfo {
             || !ok(&info.platform, crate::msg::MAX_ID_CHARS)
             || !ok(&info.app, crate::msg::MAX_ID_CHARS)
         {
-            return Err(HandshakeError::PeerInfo("field empty or too long".into()));
+            return Err(HandshakeError::PeerInfo("field empty or too long"));
         }
         Ok(info)
     }
@@ -153,4 +154,25 @@ pub(crate) fn remote_static(hs: &snow::HandshakeState) -> Result<[u8; KEY_LEN], 
     hs.get_remote_static()
         .and_then(|k| k.try_into().ok())
         .ok_or(HandshakeError::Crypto)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_bad_peer_info_error_never_repeats_what_was_received() {
+        for json in [
+            r#"{"name":8412345678905,"platform":"a","app":"1"}"#,
+            r#""SECRET-NAME""#,
+            r#"{"name":"SECRET-NAME""#,
+        ] {
+            let e = PeerInfo::decode(json.as_bytes()).unwrap_err();
+            let said = format!("{e} {e:?}");
+            assert!(
+                !said.contains("SECRET") && !said.contains("8412345678905"),
+                "{said}"
+            );
+        }
+    }
 }

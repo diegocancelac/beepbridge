@@ -184,6 +184,73 @@ void main() {
     expect(written, isEmpty);
   });
 
+  /// A scan the PC could not vouch for.
+  Future<int> uncertainScan(String code) async {
+    await goOnline();
+    final s = await book.capture(code, 'qr');
+    await book.applyStatuses([(s.seq, 'uncertain', 'crashed')]);
+    written.clear();
+    return s.seq;
+  }
+
+  test('Resend tapped twice makes one new scan', () async {
+    final seq = await uncertainScan('A');
+    final both = await Future.wait([book.resend(seq), book.resend(seq)]);
+    expect(both.nonNulls.length, 1);
+    expect([for (final s in book.backlog) s.resentOf], [seq]);
+    // Nor later, while the new one waits or after it was thrown away.
+    expect(await book.resend(seq), isNull);
+    expect(await book.discard(both.nonNulls.single.seq), isTrue);
+    expect(await book.resend(seq), isNull);
+    expect(await book.markTyped(seq), isFalse);
+  });
+
+  test('Resend and Mark as typed at once: only the first one counts', () async {
+    final a = await uncertainScan('A');
+    final resent = book.resend(a);
+    final marked = book.markTyped(a);
+    expect(await resent, isNotNull);
+    expect(await marked, isFalse);
+    expect((await store.scan(pc().id, a))!.state, ScanState.uncertain);
+    await book.discardAllUnsent();
+
+    final b = await uncertainScan('B');
+    final marked2 = book.markTyped(b);
+    final resent2 = book.resend(b);
+    expect(await marked2, isTrue);
+    expect(await resent2, isNull);
+    expect((await store.scan(pc().id, b))!.state, ScanState.typed);
+    expect(book.backlog, isEmpty);
+  });
+
+  test('a scan discarded while Send all runs is either not sent or not discarded', () async {
+    final seqs = <int>[for (final c in ['A', 'B', 'C']) (await book.capture(c, 'qr')).seq];
+    Future<bool>? discarded;
+    book.linkState('armed', null, 0, const []);
+    book.linkReady((s, {release}) {
+      // The user discards the last one while the first is on its way out.
+      discarded ??= book.discard(seqs.last);
+      written.add(s.copy());
+      return true;
+    });
+    await book.release();
+
+    expect(await discarded, isFalse, reason: 'by then it has gone to the PC');
+    expect([for (final s in written) s.seq], seqs);
+    expect((await store.scan(pc().id, seqs.last))!.state, ScanState.sent);
+  });
+
+  test('a scan discarded before Send all is left out of it', () async {
+    final a = await book.capture('A', 'qr');
+    final b = await book.capture('B', 'qr');
+    await goOnline();
+    final discarded = book.discard(b.seq);
+    await book.release();
+    expect(await discarded, isTrue);
+    expect([for (final s in written) s.seq], [a.seq]);
+    expect((await store.scan(pc().id, b.seq))!.state, ScanState.discarded);
+  });
+
   test('forgetting the PC counts sent-unconfirmed scans for the warning', () async {
     await goOnline();
     await book.capture('A', 'qr');

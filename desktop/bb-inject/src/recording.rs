@@ -46,6 +46,12 @@ pub struct Recorded {
     pub fail_next: bool,
     /// Panic inside the next `type_actions`, to simulate a crash mid-injection.
     pub panic_next: bool,
+    /// With `Some(n)`, only `n` more calls to `type_actions` go ahead: the next one waits,
+    /// having typed nothing, as a scan that takes long. It gives up waiting after 30 s, so
+    /// that a test that fails can still end.
+    pub allowed: Option<usize>,
+    /// Whether a call is waiting for `allowed` to grow.
+    pub waiting: bool,
 }
 
 impl Recorded {
@@ -167,6 +173,16 @@ impl Injector for RecordingInjector {
     }
 
     fn type_actions(&mut self, actions: &[Action], _char_delay_ms: u32) -> Result<(), InjectError> {
+        let since = std::time::Instant::now();
+        while self.with(|s| {
+            s.waiting = s.allowed == Some(0) && since.elapsed().as_secs() < 30;
+            if !s.waiting {
+                s.allowed = s.allowed.map(|n| n.saturating_sub(1));
+            }
+            s.waiting
+        }) {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
         let (fail, panic) = self.with(|s| {
             let r = (s.fail_next, s.panic_next);
             s.fail_next = false;

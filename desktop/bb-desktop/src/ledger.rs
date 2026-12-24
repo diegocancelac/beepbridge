@@ -138,6 +138,19 @@ fn transition(
     Ok(())
 }
 
+/// Keeps the row for the scan log if keys may have reached the PC, else drops it.
+fn settle_row(db: &Connection, id: i64, to: Status, typed_at: &str) -> Result<()> {
+    if matches!(to, Status::Typed | Status::Uncertain) {
+        db.execute(
+            "UPDATE log_rows SET status = ?2, typed_at = ?3 WHERE id = ?1",
+            params![id, to.as_str(), typed_at],
+        )?;
+    } else {
+        db.execute("DELETE FROM log_rows WHERE id = ?1", params![id])?;
+    }
+    Ok(())
+}
+
 impl Ledger {
     pub fn open(path: &Path) -> Result<Self> {
         Self::init(Connection::open(path)?)
@@ -302,18 +315,20 @@ impl Ledger {
     ) -> Result<()> {
         let tx = self.db.transaction()?;
         if let Some(id) = row {
-            if matches!(to, Status::Typed | Status::Uncertain) {
-                tx.execute(
-                    "UPDATE log_rows SET status = ?2, typed_at = ?3 WHERE id = ?1",
-                    params![id, to.as_str(), typed_at],
-                )?;
-            } else {
-                tx.execute("DELETE FROM log_rows WHERE id = ?1", params![id])?;
-            }
+            settle_row(&tx, id, to, typed_at)?;
         }
         let entry = transition(&tx, dev, seq, to, reason, now);
         tx.commit()?;
         entry
+    }
+
+    /// [`Ledger::finish_typing`] for a scan whose entry is not its own any more: only the row
+    /// of the scan log is settled.
+    pub fn finish_log_row(&mut self, row: Option<i64>, to: Status, typed_at: &str) -> Result<()> {
+        match row {
+            Some(id) => settle_row(&self.db, id, to, typed_at),
+            None => Ok(()),
+        }
     }
 
     /// Takes back a `typing` entry of which no key was sent (see [`rules::withdraw`]), with

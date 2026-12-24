@@ -293,6 +293,16 @@ void main() {
           profileName: profile,
         );
 
+    test('the guard covers line breaks and full-width signs, and can be switched off', () {
+      for (final value in ['\nx', '\uff1d1+1', '\uff0b34', '\uff0d5', '\uff20cmd']) {
+        final quoted = value.contains('\n') ? '"' : '';
+        expect(csvRecord([value], ',', guard: true), "$quoted'$value$quoted\r\n",
+            reason: value);
+        expect(csvRecord([value], ',', guard: false), '$quoted$value$quoted\r\n',
+            reason: value);
+      }
+    });
+
     test('every state, one column per field label across profiles', () {
       final csv = historyCsv(
         [
@@ -438,6 +448,58 @@ void main() {
       await tester.runAsync(close);
     }
 
+    /// Types in the search field and waits out the pause before the filter.
+    Future<void> search(WidgetTester tester, String text) async {
+      await tester.enterText(find.byType(TextField), text);
+      await tester.pump(const Duration(milliseconds: 260));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('changes and keystrokes that come together are worked out once',
+        (tester) async {
+      late ScanRecord first;
+      await start(tester, () => HistoryScreen(app: app), data: () async {
+        first = await scan('ALPHA');
+        await scan('BETA');
+      });
+      final screen = tester.state<HistoryScreenState>(find.byType(HistoryScreen));
+      expect((screen.reads, screen.filterings), (1, 1));
+
+      // The link comes and goes, and nothing was written: nothing is read again.
+      app.book!.linkLost();
+      await tester.pump(const Duration(milliseconds: 400));
+      await real(tester);
+      expect((screen.reads, screen.filterings), (1, 1));
+
+      // Several changes in a row are one read.
+      for (var i = 0; i < 5; i++) {
+        await tester.runAsync(() => store.updateScan(first..state = ScanState.failed));
+        app.book!.linkLost();
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      expect(screen.reads, 1, reason: 'still gathering them');
+      await tester.pump(const Duration(milliseconds: 300));
+      await real(tester);
+      expect((screen.reads, screen.filterings), (2, 2));
+
+      await tester.tap(find.text('Batch 1 · Office-PC'));
+      await tester.pumpAndSettle();
+      expect(screen.filterings, 2, reason: 'opening a batch filters nothing');
+
+      for (final text in ['a', 'al', 'alp']) {
+        await tester.enterText(find.byType(TextField), text);
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(find.text('BETA'), findsOneWidget, reason: 'still typing');
+      expect(screen.filterings, 2);
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pumpAndSettle();
+      expect(find.text('BETA'), findsNothing);
+      expect(find.text('ALPHA'), findsOneWidget);
+      expect(screen.filterings, 3);
+      await stop(tester);
+    });
+
     testWidgets('history lists batches, filters and deletes one, keeping what is pending',
         (tester) async {
       await start(tester, () => HistoryScreen(app: app), data: () async {
@@ -452,13 +514,11 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('NEW-TYPED'), findsOneWidget);
 
-      await tester.enterText(find.byType(TextField), 'held');
-      await tester.pumpAndSettle();
+      await search(tester, 'held');
       expect(find.text('OLD-HELD'), findsOneWidget);
       expect(find.text('OLD-TYPED'), findsNothing);
       expect(find.text('Batch 1 · Office-PC'), findsNothing);
-      await tester.enterText(find.byType(TextField), '');
-      await tester.pumpAndSettle();
+      await search(tester, '');
 
       await tester.tap(find.byKey(ValueKey('batch-menu-$pcId-0')));
       await tester.pumpAndSettle();
@@ -484,8 +544,7 @@ void main() {
         await scan('ONE');
         await scan('TWO', state: ScanState.discarded);
       });
-      await tester.enterText(find.byType(TextField), 'one');
-      await tester.pumpAndSettle();
+      await search(tester, 'one');
       await tester.tap(find.byKey(ValueKey('batch-menu-$pcId-1')));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Export CSV'));

@@ -1,6 +1,6 @@
 # BeepBridge — Specification
 
-Status: v0.5. Phases 1 and 2 and the fields of phase 3 are implemented (§16); none is released yet. This document is the
+Status: v0.5. Phases 1, 2 and 3 are implemented (§16); none is released yet. This document is the
 source of truth for scope, architecture, protocol and security. Changes to decided items go through a PR that
 updates this file first.
 
@@ -341,6 +341,9 @@ PC → phone:
 | `pong` | `n` | Keepalive reply. |
 | `error` | `code`, `msg` | Fatal; the PC closes the connection. |
 
+`error.msg` and the diagnostic logs of both apps say which message or field was wrong and
+what kind of mistake it was, never a text or a value that was received.
+
 The PC caps `target` in `state` and `countdown` at 1,024 Unicode characters. Receivers
 reject a longer `countdown.target`. On macOS, the Accessibility title is capped at 256
 Unicode characters at the source.
@@ -391,9 +394,10 @@ apps tell the user which one to update.
   PC re-sends its current status. Retransmissions are therefore harmless.
 - On start, any ledger entry left in `typing` becomes `uncertain/crashed`. It is
   reported, not retried.
-- `hello.unconfirmed` lists every seq the phone sent without a final status. The PC
-  answers with `sync`. `unknown` items go back to the phone queue and follow the backlog
-  rule (§6.6).
+- `hello.unconfirmed` lists the seqs the phone sent without a final status, at most 500
+  (so that the `sync` fits in one message): with more, the oldest 500, and the rest stay
+  sent-unconfirmed and are resolved in later connections. The PC answers with `sync`.
+  `unknown` items go back to the phone queue and follow the backlog rule (§6.6).
 - `cancel` succeeds only for items not yet `typing`; otherwise the PC answers with the
   real status.
 - An entry leaves `typing` untyped in one case only: the running PC knows that no key was
@@ -424,9 +428,19 @@ device's ledger rows, watermark and queued scans, so old entries cannot answer f
 scans. The phone keeps its `seq` counter and marks the scans it had sent without a final
 status as `uncertain`, since the PC can no longer say whether they were typed.
 
+A scan of that device that is being typed, or waiting to be, when it is revoked or pairs
+again is stopped if it is not yet `typing`, and cut loose in any case: it is confirmed to
+nobody, it writes nothing to the ledger's entries (its `seq` may already belong to a new
+scan), it is not listed among the recent scans and it does not hand back anybody else's
+scans, except that a change of window still hands back the live ones waiting behind it
+(§7.1). What was typed of it is still written to the scan log. If the ledger rows of a
+pairing device cannot be deleted, the pairing is refused and the stopped scan is handed
+back as `deferred`.
+
 **Resending.** "Resend" on an `uncertain` scan creates a **new** scan with a new `seq`
 (linked to the original in the phone history); it never reuses the old `seq`. "Mark as
-typed" only changes the phone's record.
+typed" only changes the phone's record. An `uncertain` scan is dealt with once: after one
+of the two, neither applies to it again.
 
 The phone excludes its database and keys from OS backups, so a restore cannot bring back
 old `seq` counters under a key the PC still knows.
@@ -474,7 +488,11 @@ it can type now, which bounds how stale anything it types can be.
      is not typing yet goes back as `deferred` / `release_cancelled` (or the pause
      reason), keeps its `seq` and returns to the phone's backlog. The scan being typed
      finishes. A scan waiting for physical modifiers is still eligible to be handed
-     back, including when it is cancelled by `seq`.
+     back, including when it is cancelled by `seq`. A phone that cancels while it is still
+     sending the release stops there: what has not left it, and a scan captured afterwards
+     that would have joined the release, stays in the backlog as `release_cancelled`. The
+     PC keeps no memory of a cancelled release, so a scan sent after the `cancel` would
+     start a new countdown.
    - **The phone drops** during the countdown: the release is cancelled the same way. A
      drop after the countdown ended changes nothing: the scans were released, and `sync`
      says what happened when the phone returns.
@@ -512,7 +530,8 @@ countdown without a focus watch.
   phones are never held by someone else's countdown.
 - Cancelling, a focus change, a drop, a replaced session (the same phone connecting again
   before the old connection died) or revoking a phone affects only that phone's scans. The
-  last two hand back or drop its countdown: a newer session does not know about it.
+  last two hand back or drop its countdown: a newer session does not know about it. A scan
+  of a revoked phone that is being typed does not count against the others (§6.5).
 - The desktop window shows which phone sent each scan and, in the banner of each countdown,
   which phone it belongs to; the tray says how many phones are connected.
 
@@ -520,8 +539,11 @@ countdown without a focus watch.
 
 A scan is rendered into a list of actions (`text`, `key` with modifiers, `delay`) and
 handed to one backend. Before each scan, the PC checks the safety conditions of P6 and
-waits up to 2 s for physical modifier keys to be released. Where the backend watches
-focus, it also checks the focused window while it types (§7.1).
+waits up to 2 s for physical modifier keys to be released. Whenever something was waited
+for before the first key (the modifiers, the focused window, a delay at the start of the
+profile), the screen lock, secure input and BeepBridge's own focus are checked again; with
+nothing to wait for they are checked once. Where the backend watches focus, the PC also
+checks the focused window while it types (§7.1).
 
 | OS | Backend | Notes |
 |---|---|---|
@@ -654,7 +676,8 @@ PC**.
   characters per value. A token that names a field the profile does not have, or any
   broken definition, makes the profile invalid: it is not saved, not imported and not
   loaded. The editor gives each new field a random ID, so a field added later never takes
-  over the values of a deleted one.
+  over the values of a deleted one. Labels, options and defaults are one line: no control
+  characters and no U+2028 or U+2029.
 - The PC always renders with its current profile, and it is the PC that decides whether
   the values of a scan can be typed. Every field is checked before anything is typed, also
   the ones no token uses:
@@ -677,7 +700,9 @@ PC**.
   An invalid save is refused whole and `rev` does not change. `rev` grows by one for every change
   that is written. A `profiles.json` that cannot be parsed is kept aside as
   `profiles.json.corrupt` and the built-in profile is used; invalid or duplicate items
-  are dropped on load (and the revision grows, so phones fetch the repaired set).
+  are dropped on load (and the revision grows, so phones fetch the repaired set). A U+2028
+  or U+2029 saved in a label, option or default by an earlier version becomes a space on
+  load instead.
 - A phone lists a profile as not selectable only if it has a kind of field that app
   version does not know. A phone whose active profile disappears or becomes unselectable
   goes back to "Default" and tells the user once.
@@ -685,7 +710,8 @@ PC**.
   first option, `1` for a number, or its label.
 - **Test in 5 s** types a sample code with a saved profile after five seconds, through
   the same refusals as a real scan (§7). It is not a scan: it writes no ledger entry and
-  appears neither in the recent scans nor in the scan log.
+  appears neither in the recent scans nor in the scan log. Pausing stops it at any point
+  before its first key, also while it waits.
 
 ## 9. Phone behaviour
 
@@ -861,6 +887,8 @@ default** and can be switched off in Settings.
   non-empty file it has no record of. A program that does not lock the file (LibreOffice
   on Linux, for instance) does not make the PC move on: saving from it overwrites what was
   appended meanwhile.
+  The files are found by listing the folder and by asking for each name by its path, as
+  some file systems list accented names decomposed.
 - Columns: `typed_at`, `scanned_at`, `status`, `phone`, `device_id`, `seq`, `code` (as
   scanned), `format`, `profile`, then one column per field of the profile (label as
   header, and the value the profile was typed with).
@@ -890,7 +918,9 @@ default** and can be switched off in Settings.
   - one system notification when the failure starts (not one per scan), repeated only
     if it is still failing after 15 minutes;
   - a persistent red banner at the top of every window section, with the reason, the
-    pending row count, "Retry now", "Choose another folder" and "Open folder";
+    pending row count, "Retry now", "Choose another folder" and "Open folder". For a folder
+    that does not answer, the reason on macOS also names an unanswered Documents permission
+    dialog;
   - `state.warnings` includes `scan_log_failing`, so every connected phone shows a
     persistent banner "PC is not saving the scan log".
 - The folder is also tried at start and when the settings change, so that a problem shows
@@ -934,8 +964,9 @@ default** and can be switched off in Settings.
   language (comma in English, semicolon in Spanish, matching Excel's locale; the default),
   comma or semicolon.
 - Timestamps in RFC 3339, local time with offset.
-- Formula-injection guard (default on): values starting with `=`, `+`, `-`, `@`, tab or
-  CR get a leading `'`, headers and names included. Can be switched off for purely numeric
+- Formula-injection guard (default on): values starting with `=`, `+`, `-`, `@`, tab, CR,
+  LF or one of the full-width signs `＝`, `＋`, `－`, `＠` get a leading `'`, headers and names
+  included. Can be switched off for purely numeric
   workflows. On the PC a change starts a new file, so one file never mixes both styles.
 
 ## 11. Screens
@@ -961,7 +992,11 @@ default** and can be switched off in Settings.
    (sent, unconfirmed): listed with the reason they cannot be discarded (§9.2). *May or may
    not be typed* (`uncertain`): "Resend" makes a new scan with a new `seq` (stored with
    `resent_of`; the old one is never sent again) and releases it with the countdown, or
-   "Mark as typed" when the user checked the target. The scanner shows a banner with
+   "Mark as typed" when the user checked the target. During an action that moves rows or
+   changes buttons, and for half a second after it, this screen ignores taps, so a double
+   tap never acts on what took their place. "Cancel" on a countdown banner does not wait
+   for the action to end: it answers half a second after the tap that started it, even
+   while the scans are still being sent. The scanner shows a banner with
    Review / Send / Discard for the backlog, one for uncertain scans, and a countdown banner
    with Cancel while a release counts down; the pending badge opens this screen.
 7. **History** (from the scanner's menu): the batches of each PC and their scans, newest
@@ -1066,14 +1101,14 @@ Owner pushes a tag `vX.Y.Z`; `release.yml` builds everything and attaches it to 
 | iOS IPA | `flutter build ios --release --no-codesign`, packaged as `Payload/Runner.app` zip | Unsigned (AltStore re-signs) |
 | Linux `.deb` | Tauri bundler | — |
 | macOS `.dmg` (universal) | Tauri bundler, `signingIdentity: "-"` | Ad-hoc, not notarized (§15.2) |
+| Windows NSIS installer | Tauri bundler, current-user install, adds firewall rule | Unsigned |
+| Windows portable `.exe` | Tauri binary, same `%APPDATA%` settings | Unsigned |
 
 From phase 2 the CI `macos` job already builds the universal (`universal-apple-darwin`) `.app`
 with the ad-hoc signature, checks it (both architectures, `Signature=adhoc`, no team
 identity, `NSLocalNetworkUsageDescription`, `NSDocumentsFolderUsageDescription`,
 `NSBonjourServices`, minimum macOS 12, no home paths but the runner's in the binary) and uploads `beepbridge-macos-universal-<hash7>.zip`
 as a workflow artifact for 3 days on every pull request and push to `main`.
-| Windows NSIS installer | Tauri bundler, current-user install, adds firewall rule | Unsigned |
-| Windows portable `.exe` | Tauri binary, same `%APPDATA%` settings | Unsigned |
 
 One version number for all apps (SemVer). The protocol version is independent.
 Linux ships only as `.deb`; Flatpak comes later (it fits the portal model well).

@@ -50,7 +50,17 @@ void main() {
   var grace = const Duration(seconds: 10);
   var ids = 0;
 
+  /// A fixed pause, for checks that something does not happen.
   Future<void> settle() => Future<void>.delayed(const Duration(milliseconds: 20));
+
+  /// Waits for something that does happen, however loaded the machine is.
+  Future<void> until(bool Function() done) async {
+    final watch = Stopwatch()..start();
+    while (!done()) {
+      if (watch.elapsed > const Duration(seconds: 20)) fail('it never happened');
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+  }
 
   setUp(() async {
     now = DateTime(2026, 12, 17, 10);
@@ -97,7 +107,11 @@ void main() {
     test('a short drop: everything held is sent again by itself, in order, once', () async {
       await offlineScans(['A', 'B', 'C'], apart: const Duration(seconds: 1));
       now = now.add(const Duration(seconds: 3));
+      // The pass ends by reading the lists again.
+      var passed = false;
+      book.addListener(() => passed = wire.sent.length == 3);
       await online();
+      await until(() => passed);
       expect(wire.seqs, [1, 2, 3]);
       expect(wire.sent.every((e) => e.$2 == null), isTrue, reason: 'live, not a release');
       expect(book.backlog, isEmpty);
@@ -218,6 +232,24 @@ void main() {
       expect(book.backlog.map((s) => s.seq), [201, 202, 203, 204, 205]);
     });
 
+    test('discard all: every unsent scan and nothing else, read again only once', () async {
+      await online();
+      await book.capture('SENT', 'qr');
+      book.linkLost();
+      await offlineScans(['A', 'B', 'C']);
+      final why = book.backlog.first.reason;
+      var reloads = 0;
+      book.addListener(() => reloads++);
+
+      expect(await book.discardAllUnsent(), 3);
+      expect(reloads, 1);
+      expect(book.open.map((s) => (s.seq, s.state)), [(1, ScanState.sent)]);
+      for (final seq in [2, 3, 4]) {
+        final s = (await store.scan(pc().id, seq))!;
+        expect((s.state, s.reason), (ScanState.discarded, why));
+      }
+    });
+
     test('the release id is random hex when none is injected', () {
       final a = newReleaseId();
       final b = newReleaseId();
@@ -301,6 +333,42 @@ void main() {
       expect(pending.single.pendingCount, 3);
       expect(book.countingDown, isEmpty);
       expect(await book.discard(1), isTrue);
+    });
+
+    test('cancel while the release is still being sent: nothing else leaves the phone', () async {
+      await offlineScans(['A', 'B', 'C']);
+      now = now.add(const Duration(minutes: 1));
+      book.linkState('armed', null, 0, const []);
+      book.linkReady((s, {release}) {
+        wire.write(s, release: release);
+        // The PC answers the first scan with the countdown, and the user taps "Cancel" while
+        // the second one is being stored.
+        if (s.seq == 1) {
+          book.countdown(release!, 3, 'Notepad');
+          Timer.run(() => book.cancelRelease(book.countingDown.single));
+        }
+        return true;
+      }, canceller: wire.cancel);
+      await book.release();
+
+      expect(wire.cancelled, ['rel-1']);
+      expect(wire.seqs, [1], reason: 'the PC would open a new countdown for a later one');
+      expect(book.inFlight.map((s) => s.seq), [1]);
+      expect(book.backlog.map((s) => (s.seq, s.reason)),
+          [(2, 'release_cancelled'), (3, 'release_cancelled')]);
+      expect((await store.scan(pc().id, 2))!.state, ScanState.unsent);
+    });
+
+    test('a scan captured after cancel, before the PC answers, is held', () async {
+      final run = await started(['A']);
+      book.countdown(run.id, 5, null);
+      book.cancelRelease(run);
+      events.clear();
+      final b = await book.capture('B', 'qr');
+      await settle();
+      expect(wire.seqs, [1]);
+      expect((b.state, b.reason), (ScanState.unsent, 'release_cancelled'));
+      expect(events.map((e) => e.outcome), [Outcome.captured, Outcome.pending]);
     });
 
     test('no cancel for an older PC', () async {

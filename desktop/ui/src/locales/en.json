@@ -278,6 +278,7 @@
   "log.error.no_permission": "There is no permission to write in the folder.",
   "log.error.disk_full": "The disk is full.",
   "log.error.not_responding": "The folder does not answer. Is it on a network or cloud drive?",
+  "log.error.not_responding_macos": "The folder does not answer. Is it on a network or cloud drive? macOS may also be waiting for your answer on access to the Documents folder: look for its permission dialog.",
   "log.error.io": "The folder cannot be written.",
   "log.retry": "Retry now",
   "log.choose": "Choose another folder",
@@ -295,7 +296,7 @@
   "settings.log.separator.comma": "Comma (,)",
   "settings.log.separator.semicolon": "Semicolon (;)",
   "settings.log.guard": "Protect against formulas",
-  "settings.log.guard_help": "Puts ' before values that start with = + - @, so that a spreadsheet does not run them.",
+  "settings.log.guard_help": "Puts ' before values that start with = + - @, a similar sign or a line break, so that a spreadsheet does not run them.",
   "settings.log.off_confirm": "Pending rows that will not be written: {n}.",
   "settings.log.off_yes": "Turn off the log"
 }

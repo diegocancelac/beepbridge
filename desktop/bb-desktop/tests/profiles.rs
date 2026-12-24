@@ -198,7 +198,8 @@ async fn the_test_types_after_the_delay_through_the_same_safety_checks() {
     pc.handle.test_profile(id, "1".into()).await.unwrap();
     pc.clock
         .fetch_add(6_000, std::sync::atomic::Ordering::SeqCst);
-    for _ in 0..50 {
+    let until = std::time::Instant::now() + T;
+    while std::time::Instant::now() < until {
         let v = pc.handle.snapshot().await.unwrap().profile_test;
         if v.as_ref().is_some_and(|v| v.state == "refused") {
             assert_eq!(v.unwrap().reason, Some(Reason::SelfFocused));
@@ -234,11 +235,73 @@ async fn a_test_cannot_start_while_typing_is_paused_or_the_code_is_refused() {
 }
 
 async fn wait_until(f: impl Fn() -> bool) {
-    for _ in 0..100 {
-        if f() {
-            return;
+    tokio::time::timeout(T, async {
+        while !f() {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         }
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    }
-    panic!("condition not met in time");
+    })
+    .await
+    .expect("condition not met in time");
+}
+
+/// Waits for the editor's "Test in 5 s" to end and returns how.
+async fn test_result(pc: &Pc) -> (&'static str, Option<Reason>) {
+    tokio::time::timeout(T, async {
+        loop {
+            let test = pc.handle.snapshot().await.unwrap().profile_test;
+            match test {
+                Some(t) if !matches!(t.state, "waiting" | "typing") => return (t.state, t.reason),
+                _ => tokio::time::sleep(std::time::Duration::from_millis(10)).await,
+            }
+        }
+    })
+    .await
+    .expect("the profile test ends")
+}
+
+#[tokio::test]
+async fn pausing_stops_a_profile_test_that_waits_for_a_modifier() {
+    let dir = tempfile::tempdir().unwrap();
+    let pc = Pc::start(dir.path()).await;
+    pc.inj.with(|s| s.modifiers_held = true);
+    pc.handle
+        .test_profile(DEFAULT_PROFILE_ID.into(), "123".into())
+        .await
+        .unwrap();
+    pc.advance(5_100);
+    pc.wait_for_modifier_check().await;
+
+    pc.handle.send(Command::SetPaused(true));
+    pc.handle.snapshot().await.unwrap();
+    pc.inj.with(|s| s.modifiers_held = false);
+
+    assert_eq!(test_result(&pc).await, ("refused", Some(Reason::Paused)));
+    assert_eq!(pc.typed(), "");
+    pc.stop().await;
+}
+
+#[tokio::test]
+async fn pausing_stops_a_profile_test_that_has_not_typed_its_first_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let pc = Pc::start(dir.path()).await;
+    let mut slow = inventory();
+    slow.before = vec![Token::Delay { delay_ms: 2_000 }];
+    let id = pc.handle.save_profile(slow).await.unwrap();
+    let reads = pc.inj.with(|s| s.focus_reads);
+    pc.handle.test_profile(id, "123".into()).await.unwrap();
+    pc.advance(5_100);
+    // The window to type into is read, and then the profile waits.
+    tokio::time::timeout(T, async {
+        while pc.inj.with(|s| s.focus_reads) == reads {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the test reached its delay");
+
+    pc.handle.send(Command::SetPaused(true));
+
+    assert_eq!(test_result(&pc).await, ("refused", Some(Reason::Paused)));
+    assert_eq!(pc.typed(), "");
+    pc.stop().await;
 }

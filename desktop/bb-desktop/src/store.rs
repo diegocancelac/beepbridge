@@ -6,6 +6,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use bb_core::ident::{DeviceId, StaticKey, from_hex, to_hex};
+use bb_core::msg::error_class;
 use bb_core::rng::SharedRng;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
@@ -144,9 +145,14 @@ pub fn read_json<T: DeserializeOwned + Default>(path: &Path) -> io::Result<T> {
         Ok(bytes) => match serde_json::from_slice(&bytes) {
             Ok(v) => Ok(v),
             Err(e) => {
+                // Not the error's own text: it quotes the file, which holds the names of
+                // the paired phones.
                 tracing::error!(
-                    "{} is not valid ({e}); starting from defaults",
-                    path.display()
+                    "{} is not valid ({} at line {} column {}); starting from defaults",
+                    path.display(),
+                    error_class(&e),
+                    e.line(),
+                    e.column()
                 );
                 let _ = fs::rename(path, path.with_extension("json.corrupt"));
                 Ok(T::default())

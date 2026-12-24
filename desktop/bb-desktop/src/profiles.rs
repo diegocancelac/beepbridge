@@ -105,6 +105,7 @@ impl Profiles {
     /// and the built-in profile is put back if it is missing, so the PC always starts.
     pub fn load(path: PathBuf) -> io::Result<Self> {
         let mut set: ProfileSet = store::read_json(&path)?;
+        let cleaned = replace_line_separators(&mut set);
         let before = set.items.len();
         set.items.retain(|p| match p.validate() {
             Ok(()) => true,
@@ -115,7 +116,7 @@ impl Profiles {
         });
         let mut seen = std::collections::HashSet::new();
         set.items.retain(|p| seen.insert(p.id.clone()));
-        let mut repaired = set.items.len() != before;
+        let mut repaired = cleaned || set.items.len() != before;
         if set.get(DEFAULT_PROFILE_ID).is_none() {
             set.items.insert(0, Profile::builtin_default());
             repaired = true;
@@ -244,6 +245,24 @@ impl Profiles {
     }
 }
 
+/// U+2028 and U+2029 in field labels, options and defaults used to be accepted. They become
+/// spaces on load, so that the check for them does not drop a saved profile.
+fn replace_line_separators(set: &mut ProfileSet) -> bool {
+    let mut changed = false;
+    for f in set.items.iter_mut().flat_map(|p| &mut p.fields) {
+        let texts = std::iter::once(&mut f.label)
+            .chain(&mut f.options)
+            .chain(&mut f.default);
+        for text in texts {
+            if text.contains(['\u{2028}', '\u{2029}']) {
+                *text = text.replace(['\u{2028}', '\u{2029}'], " ");
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -282,6 +301,24 @@ mod tests {
         let p = open(dir.path());
         assert_eq!(p.rev(), rev);
         assert_eq!(p.set().get(&id).unwrap().name, "Inventory");
+    }
+
+    /// Versions up to 1.0 of the field rules saved these; loading must not lose the profile.
+    #[test]
+    fn saved_line_separators_become_spaces_and_the_profile_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let json = "{\"rev\":3,\"items\":[{\"id\":\"a\",\"name\":\"A\",\"fields\":[\
+            {\"id\":\"c\",\"label\":\"Lot\u{2028}code\",\"type\":\"choice\",\"mode\":\"each\",\
+            \"options\":[\"x\u{2029}y\"],\"default\":\"x\u{2029}y\"}]}]}";
+        std::fs::write(dir.path().join("profiles.json"), json).unwrap();
+        let p = open(dir.path());
+        let f = &p.set().get("a").expect("the profile is kept").fields[0];
+        assert_eq!(f.label, "Lot code");
+        assert_eq!(f.options, ["x y"]);
+        assert_eq!(f.default.as_deref(), Some("x y"));
+        assert_eq!(p.rev(), 4, "phones must fetch the repaired set");
+        drop(p);
+        assert_eq!(open(dir.path()).rev(), 4, "and it is saved");
     }
 
     #[test]

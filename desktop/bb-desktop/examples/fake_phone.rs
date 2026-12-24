@@ -58,7 +58,7 @@ async fn recv(io: &mut FramedStream, t: &mut Transport) -> PcMsg {
     let p = t.decrypt(&f).expect("decrypt");
     match PcMsg::decode(&p, Some(PROTOCOL_VERSION)).expect("valid message") {
         Decoded::Msg(m) => m,
-        Decoded::Ignored(t) => panic!("unknown message {t}"),
+        Decoded::Ignored => panic!("unknown message"),
     }
 }
 

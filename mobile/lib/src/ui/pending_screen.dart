@@ -1,6 +1,8 @@
 // Pending scans of the active PC (SPEC §11.1.6): what the phone holds, what waits for the
 // PC's answer, and what the PC could not vouch for.
 
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/app_localizations.dart';
@@ -17,6 +19,10 @@ String ageText(L l, DateTime at, DateTime now) {
   return l.ageHours(d.inHours);
 }
 
+/// How long after things move the screen takes no taps on them: the second tap of a double
+/// tap would act on whatever took their place.
+const _settleTime = Duration(milliseconds: 500);
+
 class PendingScreen extends StatefulWidget {
   const PendingScreen({super.key, required this.book});
 
@@ -31,6 +37,52 @@ class _PendingScreenState extends State<PendingScreen> {
 
   ScanBook get book => widget.book;
 
+  /// An action of this screen is not over yet: a long send takes a while.
+  bool _running = false;
+
+  /// The pauses of the two parts of the screen. The countdown banners have their own, which
+  /// does not wait for a send to end: "Cancel" is needed while it goes on.
+  Timer? _rowsPause, _bannersPause;
+
+  bool get _rowsHeld => _running || _rowsPause != null;
+  bool get _bannersHeld => _bannersPause != null;
+
+  @override
+  void dispose() {
+    _rowsPause?.cancel();
+    _bannersPause?.cancel();
+    super.dispose();
+  }
+
+  void _pauseRows() {
+    _rowsPause?.cancel();
+    _rowsPause = Timer(_settleTime, () => setState(() => _rowsPause = null));
+  }
+
+  void _pauseBanners() {
+    _bannersPause?.cancel();
+    _bannersPause = Timer(_settleTime, () => setState(() => _bannersPause = null));
+  }
+
+  /// Runs [action], which moves things on the screen, unless another one just did.
+  Future<void> _once(Future<void> Function() action) async {
+    if (_rowsHeld) return;
+    setState(() {
+      _running = true;
+      _pauseBanners();
+    });
+    try {
+      await action();
+    } finally {
+      if (mounted) {
+        setState(() {
+          _running = false;
+          _pauseRows();
+        });
+      }
+    }
+  }
+
   Future<void> _send(Iterable<int>? seqs) async {
     final l = L.of(context);
     final blocked = book.sendBlockedReason;
@@ -39,8 +91,10 @@ class _PendingScreenState extends State<PendingScreen> {
           .showSnackBar(SnackBar(content: Text(l.cannotSend(reasonText(l, blocked)))));
       return;
     }
-    setState(_selected.clear);
-    await book.release(seqs: seqs);
+    await _once(() async {
+      setState(_selected.clear);
+      await book.release(seqs: seqs);
+    });
   }
 
   Future<void> _discardAll() async {
@@ -57,17 +111,25 @@ class _PendingScreenState extends State<PendingScreen> {
       ),
     );
     if (ok ?? false) {
-      setState(_selected.clear);
-      await book.discardAllUnsent();
+      await _once(() async {
+        setState(_selected.clear);
+        await book.discardAllUnsent();
+      });
     }
   }
 
-  Future<void> _resend(ScanRecord s) async {
-    final fresh = await book.resend(s.seq);
-    if (fresh == null) return;
-    // Resending is an explicit "type this": it goes out as a release, with the countdown.
-    if (book.sendBlockedReason == null) await book.release(seqs: [fresh.seq]);
-  }
+  Future<void> _resend(ScanRecord s) => _once(() async {
+        final fresh = await book.resend(s.seq);
+        if (fresh == null) return;
+        // Resending is an explicit "type this": it goes out as a release, with the countdown.
+        if (book.sendBlockedReason == null) await book.release(seqs: [fresh.seq]);
+      });
+
+  /// The banner tells the PC itself; here only the screen has to wait for what moves.
+  void _cancelled() => setState(() {
+        _pauseRows();
+        _pauseBanners();
+      });
 
   /// The line under a code, with the field values that will be typed with it.
   Widget _details(ScanRecord s, List<String> parts) {
@@ -88,14 +150,8 @@ class _PendingScreenState extends State<PendingScreen> {
           final inFlight = book.inFlight;
           final uncertain = book.uncertain;
           final now = DateTime.now();
-          if (backlog.isEmpty && inFlight.isEmpty && uncertain.isEmpty) {
-            return Column(children: [
-              CountdownBanners(book: book),
-              Expanded(child: Center(child: Text(l.pendingEmpty))),
-            ]);
-          }
-          return Column(children: [
-            CountdownBanners(book: book),
+          final empty = backlog.isEmpty && inFlight.isEmpty && uncertain.isEmpty;
+          final rows = Column(children: [
             Expanded(
               child: ListView(children: [
                 if (backlog.isNotEmpty) ...[
@@ -149,7 +205,7 @@ class _PendingScreenState extends State<PendingScreen> {
                         ),
                         TextButton(
                           key: ValueKey('mark-${s.seq}'),
-                          onPressed: () => book.markTyped(s.seq),
+                          onPressed: () => _once(() => book.markTyped(s.seq)),
                           child: Text(l.markTyped),
                         ),
                       ]),
@@ -177,6 +233,18 @@ class _PendingScreenState extends State<PendingScreen> {
                   ]),
                 ),
               ),
+          ]);
+          return Column(children: [
+            AbsorbPointer(
+              absorbing: _bannersHeld,
+              child: CountdownBanners(book: book, onCancel: _cancelled),
+            ),
+            Expanded(
+              child: AbsorbPointer(
+                absorbing: _rowsHeld,
+                child: empty ? Center(child: Text(l.pendingEmpty)) : rows,
+              ),
+            ),
           ]);
         },
       ),

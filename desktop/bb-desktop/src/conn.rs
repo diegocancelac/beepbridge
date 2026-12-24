@@ -252,8 +252,8 @@ async fn session(
                 };
                 let msg = match PhoneMsg::decode(&plain, peer_v) {
                     Ok(Decoded::Msg(m)) => m,
-                    Ok(Decoded::Ignored(t)) => {
-                        tracing::debug!("conn {}: ignoring unknown type {t}", ctx.id);
+                    Ok(Decoded::Ignored) => {
+                        tracing::debug!("conn {}: ignoring a message of unknown type", ctx.id);
                         continue;
                     }
                     Err(e) => {

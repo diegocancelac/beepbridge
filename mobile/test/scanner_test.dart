@@ -395,6 +395,36 @@ void main() {
       expect(find.byTooltip('Switch to single mode (one scan, then pause)'), findsOneWidget);
     });
 
+    testWidgets('a scan sent while its sheet was open says it cannot be discarded',
+        (tester) async {
+      await start(tester);
+      await tester.runAsync(() => app.book!.capture('HELD', 'qr'));
+      await tester.pump();
+      await tester.tap(find.text('HELD').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Discard'), findsOneWidget);
+
+      // The connection comes back and sends it while the sheet is open.
+      await tester.runAsync(() async {
+        app.book!
+          ..linkState('armed', null, 0, const [])
+          ..linkReady((s, {release}) => true);
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+      });
+      await tester.pump();
+      await tester.runAsync(() async {
+        await tester.tap(find.text('Discard'));
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+      });
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('It cannot be discarded'), findsOneWidget);
+      expect(find.text('Discard'), findsNothing);
+      expect(app.book!.recent.single.state, ScanState.sent);
+      // The suspect-link timer of the scan.
+      app.book!.linkLost();
+    });
+
     testWidgets('a new batch is announced and the book moves on', (tester) async {
       await start(tester);
       await tester.tap(find.byType(PopupMenuButton<String>));

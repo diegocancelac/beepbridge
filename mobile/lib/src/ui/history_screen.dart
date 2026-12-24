@@ -21,10 +21,16 @@ class HistoryScreen extends StatefulWidget {
   final AppState app;
 
   @override
-  State<HistoryScreen> createState() => _HistoryScreenState();
+  State<HistoryScreen> createState() => HistoryScreenState();
 }
 
-class _HistoryScreenState extends State<HistoryScreen> {
+class HistoryScreenState extends State<HistoryScreen> {
+  /// Changes this close together cause one reload.
+  static const _reloadGroup = Duration(milliseconds: 300);
+
+  /// The filter waits this long after the last key in the search field.
+  static const _searchPause = Duration(milliseconds: 250);
+
   List<ScanRecord>? _scans;
   Map<String, int> _current = {};
   final _expanded = <(String, int)>{};
@@ -33,7 +39,25 @@ class _HistoryScreenState extends State<HistoryScreen> {
   String? _pc;
   ScanBook? _book;
   bool _loading = false;
-  bool _stale = false;
+  Timer? _reload;
+  Timer? _searching;
+
+  /// What the list is filtered by: the search field once typing pauses.
+  String _query = '';
+
+  /// [Store.writeCount] when [_scans] was read.
+  int? _readAt;
+
+  /// The batches of [_scans], and what the filter in [_filteredFor] leaves of them.
+  Map<(String, int), _Batch> _whole = {};
+  List<_Batch> _shown = [];
+  (List<ScanRecord>, String, ScanState?, String?)? _filteredFor;
+
+  @visibleForTesting
+  int reads = 0;
+
+  @visibleForTesting
+  int filterings = 0;
 
   AppState get app => widget.app;
 
@@ -41,33 +65,40 @@ class _HistoryScreenState extends State<HistoryScreen> {
   void initState() {
     super.initState();
     // States keep changing while the screen is open.
-    _book = app.book?..addListener(_load);
+    _book = app.book?..addListener(_changed);
     _load();
   }
 
   @override
   void dispose() {
-    _book?.removeListener(_load);
+    _book?.removeListener(_changed);
+    _reload?.cancel();
+    _searching?.cancel();
     _search.dispose();
     super.dispose();
   }
 
+  void _changed() => _reload ??= Timer(_reloadGroup, () {
+        _reload = null;
+        _load();
+      });
+
+  /// Reads the history again, unless nothing was written since the last time.
   Future<void> _load() async {
-    if (_loading) {
-      _stale = true;
-      return;
-    }
+    if (_loading) return _changed();
     _loading = true;
-    do {
-      _stale = false;
+    final writes = await app.store.writeCount();
+    if (writes != _readAt) {
       final scans = await app.store.history();
       final current = await app.store.currentBatches();
       if (!mounted) return;
+      reads++;
+      _readAt = writes;
       setState(() {
         _scans = scans;
         _current = current;
       });
-    } while (_stale);
+    }
     _loading = false;
   }
 
@@ -78,15 +109,24 @@ class _HistoryScreenState extends State<HistoryScreen> {
     return '';
   }
 
-  bool get _filtering => _search.text.trim().isNotEmpty || _state != null || _pc != null;
+  bool get _filtering => _query.isNotEmpty || _state != null || _pc != null;
 
   bool _matches(ScanRecord s) {
     if (_state != null && s.state != _state) return false;
     if (_pc != null && s.pcId != _pc) return false;
-    final text = _search.text.trim().toLowerCase();
-    return text.isEmpty ||
-        s.code.toLowerCase().contains(text) ||
-        s.fields.values.any((v) => v.toLowerCase().contains(text));
+    return _query.isEmpty ||
+        s.code.toLowerCase().contains(_query) ||
+        s.fields.values.any((v) => v.toLowerCase().contains(_query));
+  }
+
+  void _filter(List<ScanRecord> scans) {
+    // A list is equal only to itself: a new read filters again.
+    final by = (scans, _query, _state, _pc);
+    if (by == _filteredFor) return;
+    _filteredFor = by;
+    filterings++;
+    _whole = {for (final b in _batches(scans)) (b.pcId, b.number): b};
+    _shown = _filtering ? _batches(scans.where(_matches)) : _whole.values.toList();
   }
 
   /// Batches by their newest scan.
@@ -223,7 +263,11 @@ class _HistoryScreenState extends State<HistoryScreen> {
               hintText: l.historySearch,
               isDense: true,
             ),
-            onChanged: (_) => setState(() {}),
+            onChanged: (_) {
+              _searching?.cancel();
+              _searching = Timer(_searchPause,
+                  () => setState(() => _query = _search.text.trim().toLowerCase()));
+            },
           ),
           Row(children: [
             Expanded(
@@ -263,12 +307,11 @@ class _HistoryScreenState extends State<HistoryScreen> {
       );
 
   Widget _list(L l, List<ScanRecord> scans) {
-    final whole = {for (final b in _batches(scans)) (b.pcId, b.number): b};
-    final shown = _batches(scans.where(_matches));
-    if (shown.isEmpty) return Center(child: Text(l.historyNoMatch));
+    _filter(scans);
+    if (_shown.isEmpty) return Center(child: Text(l.historyNoMatch));
     // Headers and the scans of the open ones in one lazy list: a batch may hold thousands.
     final rows = <Object>[];
-    for (final b in shown) {
+    for (final b in _shown) {
       final open = _filtering || _expanded.contains((b.pcId, b.number));
       rows.add((batch: b, open: open));
       if (open) rows.addAll(b.scans);
@@ -277,7 +320,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
       itemCount: rows.length,
       itemBuilder: (context, i) => switch (rows[i]) {
         final ScanRecord s => _scan(l, s),
-        (batch: final _Batch b, open: final bool open) => _header(l, b, whole[(b.pcId, b.number)]!, open),
+        (batch: final _Batch b, open: final bool open) =>
+          _header(l, b, _whole[(b.pcId, b.number)]!, open),
         _ => const SizedBox.shrink(),
       },
     );
