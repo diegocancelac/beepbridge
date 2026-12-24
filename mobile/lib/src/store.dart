@@ -297,25 +297,28 @@ class Store {
     return rows.isEmpty ? 1 : rows.first['next_seq']! as int;
   }
 
-  Future<void> updateScan(ScanRecord s) => _updateScan(_db, s);
-
-  /// [updateScan] for many scans, in one transaction.
-  Future<void> updateScans(List<ScanRecord> scans) => _db.transaction((t) async {
-        for (final s in scans) {
-          await _updateScan(t, s);
-        }
-      });
-
-  Future<void> _updateScan(DatabaseExecutor db, ScanRecord s) => db.update(
+  Future<void> updateScan(ScanRecord s) => _db.update(
         'scans',
-        {
-          'state': s.state.name,
-          'reason': s.reason,
-          'updated_at': s.updatedAt.millisecondsSinceEpoch,
-        },
+        _stateRow(s),
         where: 'pc_id = ? AND seq = ?',
         whereArgs: [s.pcId, s.seq],
       );
+
+  /// [updateScan] for many scans, in one transaction and one trip to the database.
+  Future<void> updateScans(List<ScanRecord> scans) => _db.transaction((t) async {
+        final batch = t.batch();
+        for (final s in scans) {
+          batch.update('scans', _stateRow(s),
+              where: 'pc_id = ? AND seq = ?', whereArgs: [s.pcId, s.seq]);
+        }
+        await batch.commit(noResult: true);
+      });
+
+  Map<String, Object?> _stateRow(ScanRecord s) => {
+        'state': s.state.name,
+        'reason': s.reason,
+        'updated_at': s.updatedAt.millisecondsSinceEpoch,
+      };
 
   Future<ScanRecord?> scan(String pcId, int seq) async {
     final rows =
