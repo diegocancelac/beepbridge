@@ -1,8 +1,10 @@
 // Test builds are signed with one fixed test key so an APK from CI updates the previous one
 // without uninstalling. The key lives in GitHub secrets (never in the repo) and reaches the
 // build through these variables; without them (forks, local builds) the debug key is used.
-// The release key is separate and arrives in phase 4.
+// Releases use another key: the release workflow builds with BB_ANDROID_UNSIGNED=1 and signs the
+// APKs with apksigner in a job of its own, the only one that sees the signing secrets.
 val testKeystore: String? = System.getenv("BB_ANDROID_KEYSTORE")?.takeIf { it.isNotBlank() }
+val unsigned = System.getenv("BB_ANDROID_UNSIGNED") == "1"
 
 plugins {
     id("com.android.application")
@@ -41,7 +43,12 @@ android {
 
     buildTypes {
         release {
-            signingConfig = signingConfigs.getByName(if (testKeystore != null) "test" else "debug")
+            signingConfig =
+                if (unsigned) {
+                    null
+                } else {
+                    signingConfigs.getByName(if (testKeystore != null) "test" else "debug")
+                }
         }
     }
 }
