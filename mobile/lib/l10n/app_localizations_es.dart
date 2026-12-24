@@ -795,5 +795,5 @@ class LEs extends L {
 
   @override
   String get formulaGuardHelp =>
-      'Antepone \' a los valores que empiezan por = + - @, para que una hoja de cálculo no los ejecute.';
+      'Antepone \' a los valores que empiezan por = + - @, un signo parecido o un salto de línea, para que una hoja de cálculo no los ejecute.';
 }

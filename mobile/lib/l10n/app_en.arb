@@ -342,5 +342,5 @@
   "separatorComma": "Comma (,)",
   "separatorSemicolon": "Semicolon (;)",
   "formulaGuard": "Protect against formulas",
-  "formulaGuardHelp": "Puts ' before values that start with = + - @, so that a spreadsheet does not run them."
+  "formulaGuardHelp": "Puts ' before values that start with = + - @, a similar sign or a line break, so that a spreadsheet does not run them."
 }

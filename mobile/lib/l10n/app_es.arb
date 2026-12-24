@@ -213,5 +213,5 @@
   "separatorComma": "Coma (,)",
   "separatorSemicolon": "Punto y coma (;)",
   "formulaGuard": "Proteger contra fórmulas",
-  "formulaGuardHelp": "Antepone ' a los valores que empiezan por = + - @, para que una hoja de cálculo no los ejecute."
+  "formulaGuardHelp": "Antepone ' a los valores que empiezan por = + - @, un signo parecido o un salto de línea, para que una hoja de cálculo no los ejecute."
 }

@@ -296,7 +296,7 @@
   "settings.log.separator.comma": "Coma (,)",
   "settings.log.separator.semicolon": "Punto y coma (;)",
   "settings.log.guard": "Proteger contra fórmulas",
-  "settings.log.guard_help": "Antepone ' a los valores que empiezan por = + - @, para que una hoja de cálculo no los ejecute.",
+  "settings.log.guard_help": "Antepone ' a los valores que empiezan por = + - @, un signo parecido o un salto de línea, para que una hoja de cálculo no los ejecute.",
   "settings.log.off_confirm": "Filas pendientes que no se escribirán: {n}.",
   "settings.log.off_yes": "Desactivar el registro"
 }
