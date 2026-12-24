@@ -11,8 +11,8 @@ test -d "$app"
 # Both architectures in one binary.
 archs="$(lipo -archs "$app/Contents/MacOS/beepbridge")"
 echo "architectures: $archs"
-echo "$archs" | grep -q arm64
-echo "$archs" | grep -q x86_64
+grep -q arm64 <<<"$archs"
+grep -q x86_64 <<<"$archs"
 
 # Ad-hoc signature: no certificate, no developer identity.
 sign="$(codesign -dv --verbose=4 "$app" 2>&1)"
@@ -25,8 +25,8 @@ codesign --verify --deep --strict "$app"
 plist="$app/Contents/Info.plist"
 plutil -extract NSLocalNetworkUsageDescription raw "$plist"
 plutil -extract NSDocumentsFolderUsageDescription raw "$plist"
-plutil -extract NSBonjourServices.0 raw "$plist" | grep -qx "_beepbridge._tcp"
-plutil -extract LSMinimumSystemVersion raw "$plist" | grep -qx "12.0"
+test "$(plutil -extract NSBonjourServices.0 raw "$plist")" = "_beepbridge._tcp"
+test "$(plutil -extract LSMinimumSystemVersion raw "$plist")" = "12.0"
 
 # No build path other than the runner's ends up in the binary.
 other="$(strings -a "$app/Contents/MacOS/beepbridge" | grep -Eo '/Users/[A-Za-z0-9._-]+' |
