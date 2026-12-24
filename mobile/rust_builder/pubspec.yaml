@@ -1,6 +1,7 @@
 name: bb_ffi
-description: "Utility to build Rust code"
-version: 0.0.1
+description: "BeepBridge protocol core for the phone app, built from Rust."
+homepage: https://github.com/diegocancelac/beepbridge
+version: 1.0.0
 publish_to: none
 
 environment:

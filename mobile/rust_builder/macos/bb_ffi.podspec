@@ -1,17 +1,16 @@
 #
-# To learn more about a Podspec see http://guides.cocoapods.org/syntax/podspec.html.
-# Run `pod lib lint bb_ffi.podspec` to validate before publishing.
-#
+# Builds core/bb-ffi (Rust) with cargokit and links it into the app.
 Pod::Spec.new do |s|
   s.name             = 'bb_ffi'
-  s.version          = '0.0.1'
-  s.summary          = 'A new Flutter FFI plugin project.'
+  s.version          = '1.0.0'
+  s.summary          = 'BeepBridge protocol core for the phone app.'
   s.description      = <<-DESC
-A new Flutter FFI plugin project.
+Protocol, pairing and crypto of BeepBridge (bb-core), exposed to the Flutter app
+through flutter_rust_bridge.
                        DESC
-  s.homepage         = 'http://example.com'
-  s.license          = { :file => '../LICENSE' }
-  s.author           = { 'Your Company' => 'email@example.com' }
+  s.homepage         = 'https://github.com/diegocancelac/beepbridge'
+  s.license          = { :type => 'GPL-3.0-only with exception', :file => '../../../LICENSE' }
+  s.author           = { 'Diego Cancela' => 'mail@diegocancela.cc' }
 
   # This will ensure the source files in Classes/ are included in the native
   # builds of apps using this FFI plugin. Podspec does not support relative
@@ -21,7 +20,7 @@ A new Flutter FFI plugin project.
   s.source_files     = 'Classes/**/*'
   s.dependency 'FlutterMacOS'
 
-  s.platform = :osx, '10.11'
+  s.platform = :osx, '12.0'
   s.pod_target_xcconfig = { 'DEFINES_MODULE' => 'YES' }
   s.swift_version = '5.0'
 
