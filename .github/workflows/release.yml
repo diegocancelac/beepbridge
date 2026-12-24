@@ -5,6 +5,8 @@ name: Release
 # artifacts, to go through the checklists (docs/testing/phase-4.md).
 on:
   push:
+    # Temporary, to run the workflow before it exists on main; behaves as workflow_dispatch.
+    branches: [feat/release]
     tags: ["v[0-9]+.[0-9]+.[0-9]+"]
   workflow_dispatch:
 
