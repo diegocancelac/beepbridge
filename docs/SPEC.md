@@ -130,13 +130,17 @@ Decided in the review of v0.1:
 
 ### 3.1 Toolchain
 
-Source `~/development/beepbridge-env.sh` for local work. Versions at the time of
-writing: Flutter 3.50 (stable) / Dart 3.14, Rust 1.100, JDK 17, Android NDK
-28.2.13676358 (Flutter's default for this release), `cargo-ndk`, and the Rust targets
-`aarch64-linux-android`, `armv7-linux-androideabi`, `x86_64-linux-android` and
-`i686-linux-android`. iOS targets (`aarch64-apple-ios`, `aarch64-apple-ios-sim`) are
-only usable on macOS and are built in CI. CI pins the same versions, except that cargokit
-builds `bb_ffi` for the phone with the `stable` Rust toolchain.
+Local work needs, with `flutter`, `java` and `cargo` on the `PATH`, the versions at the
+time of writing:
+
+- Rust 1.100 through rustup, and Node 24 for the desktop UI. On Debian and Ubuntu, the
+  packages listed in the README.
+- For the phone app: Flutter 3.50 (stable) / Dart 3.14, JDK 17, and the Android SDK with NDK
+  28.2.13676358 (Flutter's default for this release).
+
+cargokit builds `bb_ffi` for the phone with the `stable` Rust toolchain and adds the targets
+it needs to it. iOS builds need macOS with Xcode and are done in CI. CI pins the same
+versions, except for that `stable` toolchain.
 
 ### 3.2 Platform support
 
