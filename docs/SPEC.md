@@ -14,6 +14,10 @@ Everything happens on the local network. There are no accounts, no cloud service
 telemetry and no ads. The apps never open a connection to anything other than a paired
 peer on the LAN.
 
+One known exception comes from a dependency: on Android, ML Kit (the barcode reader) sends
+Google usage metrics, never images or decoded codes, and the app has no switch for it
+([data disclosure](https://developers.google.com/ml-kit/android-data-disclosure)).
+
 Priorities, in order: **reliability** (never type twice, never type in the wrong place,
 never claim something was typed when it was not), then **lightness** (small binaries,
 low idle CPU and memory, few dependencies), then features.
@@ -456,7 +460,8 @@ typed" only changes the phone's record. An `uncertain` scan is dealt with once: 
 of the two, neither applies to it again.
 
 The phone excludes its database and keys from OS backups, so a restore cannot bring back
-old `seq` counters under a key the PC still knows.
+old `seq` counters under a key the PC still knows. **Known gap:** on iOS only the key is kept
+out; the database is in the app's Documents directory and nothing excludes it from backups.
 
 Result: a scan is typed at most once. A crash in the window between injecting and
 recording, or a retransmission older than the ledger's memory, is surfaced as
@@ -824,8 +829,8 @@ values of the batch fields and the last value of each field (per PC), `seq` coun
 paired PCs (name, addresses, port, public key, active profile), cached profiles, and
 settings in a key-value table (one store, one fewer dependency than shared
 preferences). Secure storage: the phone's private key (device-only keychain item on
-iOS). All of it is excluded from OS backups (§6.5); on Android with `allowBackup=false`
-and data extraction rules that exclude every domain.
+iOS). All of it is meant to be excluded from OS backups (see §6.5 for the gap on iOS); on
+Android with `allowBackup=false` and data extraction rules that exclude every domain.
 
 Each scan also keeps the **profile name and field labels** it was taken with, so that
 history and exports still name them after the profile is changed or deleted on the PC; a
@@ -1031,7 +1036,7 @@ default** and can be switched off in Settings.
 
 ### 11.2 Desktop
 
-Tray icon reflects state: idle (no phones), connected, typing, paused, attention needed
+Tray icon reflects state: idle (no phones), connected, paused, attention needed
 (missing permission, uncertain scans, scan log not writable). Tray menu: status line,
 Pause/Resume typing,
 Cancel scheduled typing (enabled while a countdown runs, when the icon also shows
@@ -1053,18 +1058,19 @@ Window sections:
    edit, reorder, delete), code rules; live preview of the rendered sequence; "Test in 5 s"
    types a sample code. Deleting a field that a token uses asks first and removes its
    tokens too.
-4. **Settings**: language, theme, port, mDNS, accept non-private networks, start at
-   login, typing delays, backlog countdown (default 5 s), scan log on/off (default on)
-   and folder, CSV
-   separator and formula guard, Linux backend (auto/X11/portal/uinput) and "reset
-   Wayland permission", diagnostic log folder. The About screen is a discreet entry at the
-   bottom of the navigation (§18).
+4. **Settings**: language, theme, PC name, port, mDNS, accept non-private networks,
+   typing delays, backlog countdown (default 5 s), scan log on/off (default on) and folder,
+   CSV separator and formula guard, Linux backend (auto/X11/portal/uinput) and "reset
+   Wayland permission". The About screen is a discreet entry at the bottom of the
+   navigation (§18).
 5. **First-run checks**: Wayland permission, tray availability (GNOME without
    AppIndicator: explain and keep the window as the fallback UI), scan log folder
    writable; from phase 2, macOS Accessibility (with the ad-hoc signing note, §15.2).
 
-Single instance (second launch focuses the window). Autostart via the Tauri autostart
-plugin, off by default.
+Single instance (second launch focuses the window).
+
+Not implemented: start at login, and a shortcut to the diagnostic log folder (§12 says
+where it is).
 
 ### 11.3 Visual design
 
