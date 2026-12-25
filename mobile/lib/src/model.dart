@@ -83,8 +83,8 @@ class ScanRecord {
   /// Field labels by field ID when the scan was taken, in the profile's order.
   final Map<String, String> labels;
 
-  /// The PC stopped part way through typing it because the window in focus changed: some of
-  /// it is in that window.
+  /// The PC stopped part way through typing it, because the window in focus changed or the
+  /// screen locked: some of it is in that window.
   bool get partlyTyped => state == ScanState.uncertain && reason == 'focus_changed';
   ScanState state;
 

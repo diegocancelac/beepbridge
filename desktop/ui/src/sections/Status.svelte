@@ -39,6 +39,9 @@
   // Typing stopped part way through: some of the scan is in the window it went to.
   const partial = (s: { status: string; reason: string | null }) =>
     s.status === "uncertain" && s.reason === "focus_changed";
+  // A change of window or a locked screen cuts a scan off: the reason on the wire is one.
+  const why = (s: { status: string; reason: string | null }) =>
+    partial(s) ? t("reason.typing_cut") : reason(s.reason);
 </script>
 
 {#each snap.releases as r (r.due + r.phone)}
@@ -107,7 +110,7 @@
           <tr>
             <td>{s.phone}</td>
             <td class="mono">#{s.seq}</td>
-            <td>{partial(s) ? `${t("scan.partial")}: ${reason(s.reason)}` : reason(s.reason)}</td>
+            <td>{partial(s) ? `${t("scan.partial")}: ${why(s)}` : why(s)}</td>
             <td class="muted">{clock(s.at)}</td>
           </tr>
         {/each}
@@ -130,7 +133,7 @@
             <td>
               <span aria-hidden="true">{statusIcon[s.status]}</span>
               {t(partial(s) ? "scan.partial" : `scan.${s.status}`)}
-              {#if s.reason}<span class="muted">({reason(s.reason)})</span>{/if}
+              {#if s.reason}<span class="muted">({why(s)})</span>{/if}
             </td>
             <td class="mono">
               {#if s.code}

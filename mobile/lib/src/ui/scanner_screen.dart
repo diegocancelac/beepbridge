@@ -766,7 +766,7 @@ class ScanList extends StatelessWidget {
       itemCount: book.recent.length,
       itemBuilder: (context, i) {
         final s = book.recent[i];
-        final reason = s.reason == null ? '' : ' · ${reasonText(l, s.reason)}';
+        final reason = s.reason == null ? '' : ' · ${scanReasonText(l, s)}';
         return ListTile(
           key: ValueKey('scan-${s.seq}'),
           leading: Icon(stateIcon(s.state, online: online), semanticLabel: scanStateText(l, s, online: online)),
@@ -793,7 +793,7 @@ class ScanList extends StatelessWidget {
             Text(values),
           const SizedBox(height: 8),
           Text('#${s.seq} · ${scanStateText(l, s, online: online)}'
-              '${s.reason == null ? '' : ' · ${reasonText(l, s.reason)}'}'),
+              '${s.reason == null ? '' : ' · ${scanReasonText(l, s)}'}'),
           if (s.partlyTyped) ...[
             const SizedBox(height: 8),
             Row(children: [

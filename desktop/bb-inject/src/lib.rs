@@ -142,8 +142,9 @@ pub trait Injector: Send {
     /// Injects the actions in order. `char_delay_ms` is waited between characters.
     fn type_actions(&mut self, actions: &[Action], char_delay_ms: u32) -> Result<(), InjectError>;
 
-    /// Injects more of the scan begun by the last [`Injector::type_actions`]. Where focus is
-    /// watched a scan is sent in pieces, with a focus read before each one.
+    /// Injects more of the scan begun by the last [`Injector::type_actions`]. A scan is sent in
+    /// pieces, so that the focus or the screen lock can be looked at between them: this must
+    /// not wait or release keys as for the start of a scan.
     fn type_more(&mut self, actions: &[Action], char_delay_ms: u32) -> Result<(), InjectError> {
         self.type_actions(actions, char_delay_ms)
     }

@@ -916,6 +916,12 @@ abstract class L {
   /// **'the window in focus changed'**
   String get reasonFocusChanged;
 
+  /// No description provided for @reasonTypingCut.
+  ///
+  /// In en, this message translates to:
+  /// **'the window in focus changed or the PC\'s screen locked'**
+  String get reasonTypingCut;
+
   /// No description provided for @reasonReleaseCancelled.
   ///
   /// In en, this message translates to:
@@ -1159,7 +1165,7 @@ abstract class L {
   /// No description provided for @partlyTypedNotice.
   ///
   /// In en, this message translates to:
-  /// **'Only part of the scan was typed: the window in focus changed. Delete what was written before you Resend it.'**
+  /// **'Only part of the scan was typed: the window in focus changed or the PC\'s screen locked. Delete what was written before you Resend it.'**
   String get partlyTypedNotice;
 
   /// No description provided for @partlyTypedWarning.

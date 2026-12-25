@@ -374,8 +374,9 @@ past the 2 s wait), `profile_missing`, `missing_field`,
 `charset`, `too_long`, `binary`, `queue_full`, `crashed` and `purged` (both only with
 `uncertain`). Protocol 1.1 adds `focus_changed` (the focused window changed or could not
 be verified where focus is watched) and `release_cancelled`, both with `deferred`.
-`focus_changed` also comes with `uncertain`: typing stopped part way through the scan
-(§7.1). `missing_field` means a field of the profile has no value that fits it (§8);
+`focus_changed` also comes with `uncertain`: typing stopped part way through the scan,
+for a change of window (§7.1) or, on a backend without a focus watch, a locked screen
+(§7.2). `missing_field` means a field of the profile has no value that fits it (§8);
 `too_long` also covers a field value over its limit. A peer that does not know a reason reads it as `other`.
 
 ### 6.3 Protocol versioning
@@ -568,7 +569,8 @@ waits up to 2 s for physical modifier keys to be released. Whenever something wa
 for before the first key (the modifiers, the focused window, a delay at the start of the
 profile), the screen lock, secure input and BeepBridge's own focus are checked again; with
 nothing to wait for they are checked once. Where the backend watches focus, the PC also
-checks the focused window while it types (§7.1).
+checks the focused window while it types (§7.1); where it does not, the screen lock
+(§7.2).
 
 | OS | Backend | Notes |
 |---|---|---|
@@ -658,8 +660,32 @@ sent in events of up to 20 UTF-16 units and the focus is read before each event,
 50 µs a read, so about 4 ms for an 80-character code. Windows (`GetForegroundWindow`) and
 macOS (Accessibility queries) have not been measured.
 
-The Wayland portal and uinput backends report no focus, so none of this applies to them:
-a scan is sent to the OS in one piece.
+The Wayland portal and uinput backends report no focus, so none of this applies to them.
+
+### 7.2 Screen lock while typing
+
+On the backends without a focus watch (Wayland portal, `uinput`) a scan is typed in pieces
+of one character or key, and the screen lock is looked at again between them.
+
+- **When.** Before a character or key that comes 100 ms or more after the last look, and
+  before the first one after a pause of the profile. A short code typed without a delay
+  asks nothing more than before.
+- **If it is locked.** Typing stops: nothing of the rest of the code and none of the
+  `after` keys is sent. If nothing had been typed, the scan is `deferred` /
+  `screen_locked`; otherwise it is `uncertain` / `focus_changed` (the protocol's one reason
+  for a scan cut off) and is never typed again by itself. Both apps say that the window
+  changed or the screen locked. Every scan still waiting, of any phone, goes back as
+  `deferred` / `screen_locked`.
+- **Before the first piece** the backend is asked whether it can type the whole scan, so
+  that a character without a key in the `uinput` layout still fails with nothing typed.
+
+**What it guarantees.** Up to 100 ms of typing can follow the lock, as far as logind knows
+of it: with no delay between characters that can be many of them, or the whole of a short
+code.
+
+**Cost.** One logind query per 100 ms of typing. Measured on GNOME Wayland (a development
+laptop, release build): median 1.2 ms, 95th percentile 1.3 ms, so about 1 % of the time
+typing takes.
 
 ## 8. Profiles
 
