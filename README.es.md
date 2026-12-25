@@ -178,7 +178,7 @@ Haz clic en el ordenador donde quieras el código y apunta con el móvil.
 | Pendiente | No se ha tecleado. Espera, con el motivo a la vista. |
 | Rechazado, Falló | No se ha tecleado, o el tecleo salió mal. Se muestra el motivo. |
 | Incierto | El ordenador no puede saber si se tecleó. |
-| Tecleado solo en parte | Cambió la ventana enfocada mientras tecleaba. |
+| Tecleado solo en parte | Cambió la ventana enfocada, o se bloqueó la pantalla, mientras tecleaba. |
 
 **Tecleado** significa que las teclas se entregaron al sistema operativo, no que se haya
 comprobado el texto en pantalla. Una aplicación que ignore las teclas, o un cursor que no esté en
@@ -248,8 +248,6 @@ lote o por fechas y elegir cuánto tiempo se conserva.
 - **Una aplicación pierde caracteres.** Sube la **Pausa entre caracteres** en **Ajustes** o en el
   perfil.
 - **Salen caracteres equivocados con `uinput`.** Indica la distribución de teclado en **Ajustes**.
-- **El móvil no vibra en Android.** Comprueba que la vibración al tocar está activada en los
-  ajustes de Android: puede silenciar la de la app.
 - **El aviso del registro no se va.** Usa **Reintentar ahora** o **Elegir otra carpeta**.
 
 Los registros de diagnóstico, que no contienen valores escaneados, están en la carpeta `logs` de
@@ -266,12 +264,13 @@ Los registros de diagnóstico, que no contienen valores escaneados, están en la
   foco en ese momento, así que la cuenta atrás es la única protección.
 - **En Windows, macOS y X11 solo se detecta el cambio de ventana**, no el paso a otro campo o a
   otra pestaña dentro de ella.
-- **El bloqueo de pantalla se comprueba antes de empezar cada escaneo.** En Wayland y `uinput`,
-  bloquear mientras se teclea un escaneo largo no lo detiene.
+- **Un bloqueo a mitad de un escaneo no se detecta al instante.** En Wayland y `uinput` el
+  bloqueo se mira cada décima de segundo, así que lo que se teclee en ese tiempo, que puede ser un
+  código corto entero, aún puede llegar después. En Windows, macOS y X11 el tecleo solo se para si
+  el bloqueo cambia la ventana enfocada, lo que no se ha probado con los bloqueadores de X11.
 - **En un Mac, una aplicación que no contesta a Accesibilidad** deja los escaneos en Pendientes.
 - **macOS puede volver a pedir el permiso de Documentos** después de actualizar.
-- **La app de iPhone no se ha probado en un dispositivo.** Solo se compila. Además, su historial
-  de escaneos entra en las copias de seguridad del iPhone.
+- **La app de iPhone no se ha probado en un dispositivo.** Solo se compila.
 - **X11 no se ha probado en una sesión real.**
 - **El móvil solo envía con la app abierta** en pantalla.
 - **Los códigos que no contienen texto** no se pueden teclear.
@@ -300,8 +299,8 @@ Qué se guarda y dónde:
   `~/.config/beepbridge/` y `~/.local/share/beepbridge/` (Linux).
 - **Registro CSV:** los códigos y los valores de los campos, en texto plano, en la carpeta que
   elijas. Con el registro desactivado, el ordenador no conserva ninguno.
-- **Móvil:** escaneos, historial y ordenadores emparejados, dentro de la app. Android los deja
-  fuera de las copias de seguridad del sistema.
+- **Móvil:** escaneos, historial y ordenadores emparejados, dentro de la app, fuera de las copias
+  de seguridad del sistema en Android y en iOS.
 
 ## Compilar desde el código
 

@@ -175,7 +175,7 @@ Click where you want the code on the computer, then point the phone at it.
 | Pending | Not typed. It waits, with the reason shown. |
 | Rejected, Failed | Not typed, or typing went wrong. The reason is shown. |
 | Uncertain | The computer cannot know whether it was typed. |
-| Typed only in part | The focused window changed while typing. |
+| Typed only in part | The focused window changed, or the screen locked, while typing. |
 
 **Typed** means the keys were delivered to the operating system, not that the text was checked on
 screen. An application that ignores keys, or a cursor that is not in a text box, still counts as
@@ -241,8 +241,6 @@ batch or by dates, and choose how long to keep it.
 - **An application loses characters.** Raise **Delay between characters** in **Settings** or in
   the profile.
 - **Wrong characters with `uinput`.** Set the keyboard layout in **Settings**.
-- **No vibration on Android.** Check that touch vibration is on in Android's settings: it may
-  silence the app's.
 - **The scan log warning stays.** Use **Retry now** or **Choose another folder**.
 
 Diagnostic logs, which hold no scanned values, are in the `logs` folder of `%APPDATA%\BeepBridge\`
@@ -259,12 +257,13 @@ Diagnostic logs, which hold no scanned values, are in the `logs` folder of `%APP
   at that moment, so the countdown is the only guard.
 - **On Windows, macOS and X11 only a change of window is noticed**, not a move to another field or
   browser tab inside it.
-- **The screen lock is checked before each scan starts.** On Wayland and `uinput`, locking while a
-  long scan is being typed does not stop it.
+- **A screen locked mid-scan is not noticed at once.** On Wayland and `uinput` the lock is looked
+  at every tenth of a second, so what is typed in that time, which can be a whole short code, can
+  still follow it. On Windows, macOS and X11 typing stops only if the lock changes the focused
+  window, which has not been tried with X11 screen lockers.
 - **On a Mac, an application that does not answer Accessibility** leaves scans in Pending.
 - **macOS may ask for the Documents folder again** after an update.
-- **The iPhone app has not been tried on a device.** It is only built. Its scan history is also
-  included in the iPhone's backups.
+- **The iPhone app has not been tried on a device.** It is only built.
 - **X11 has not been tried on a real session.**
 - **The phone app sends only while it is open** on screen.
 - **Codes that hold no text** cannot be typed.
@@ -292,8 +291,8 @@ What is stored, and where:
   `~/.config/beepbridge/` and `~/.local/share/beepbridge/` (Linux).
 - **CSV log:** the scanned codes and field values, as plain text, in the folder you choose. With
   the log off, the computer keeps none of them.
-- **Phone:** scans, history and paired computers inside the app. Android leaves them out of system
-  backups.
+- **Phone:** scans, history and paired computers inside the app, left out of the system's backups
+  on Android and iOS.
 
 ## Building from source
 
