@@ -41,6 +41,13 @@ typedef ScanWriter = bool Function(ScanRecord scan, {String? release});
 /// when nothing could be written.
 typedef ReleaseCanceller = bool Function(String release);
 
+/// When a code was read, on both clocks of the phone.
+typedef ReadStamp = ({DateTime at, Duration mark});
+
+/// Time since the app first asked, which no change of the phone's clock moves. On Android it
+/// stands still while the phone is asleep, so it cannot tell an age by itself.
+final Stopwatch _uptime = Stopwatch()..start();
+
 /// Most scans one release carries (SPEC §6.6 rule 5).
 const maxRelease = 200;
 
@@ -50,14 +57,18 @@ const heldReasons = {'release_cancelled', 'focus_changed'};
 
 /// A backlog release this phone sent, from the first scan to the last status.
 class ReleaseRun {
-  ReleaseRun(this.id, this.startedAt);
+  ReleaseRun(this.id, this._monotonic) : startedAt = _monotonic();
 
   final String id;
-  final DateTime startedAt;
+  final Duration Function() _monotonic;
+
+  /// On the monotonic clock, like [endsAt]: a release lasts no longer than its connection,
+  /// which is closed when the app leaves the screen, so the phone cannot sleep in one.
+  final Duration startedAt;
   final Set<int> seqs = {};
 
   /// When the PC will start typing, from its latest `countdown`. `null` until it answers.
-  DateTime? endsAt;
+  Duration? endsAt;
 
   /// Where the PC says the scans will go (a window title), if it knows.
   String? target;
@@ -70,12 +81,14 @@ class ReleaseRun {
 
   int get count => seqs.length;
 
-  Duration left(DateTime now) {
+  Duration get left {
     final e = endsAt;
-    return e == null || !e.isAfter(now) ? Duration.zero : e.difference(now);
+    if (e == null) return Duration.zero;
+    final left = e - _monotonic();
+    return left.isNegative ? Duration.zero : left;
   }
 
-  bool counting(DateTime now) => endsAt != null && endsAt!.isAfter(now);
+  bool get counting => left > Duration.zero;
 }
 
 /// A scan was about to be stored without a value for every field of its profile.
@@ -110,17 +123,20 @@ class ScanBook extends ChangeNotifier {
     this.store,
     this.pc, {
     DateTime Function()? clock,
+    Duration Function()? monotonic,
     this.receivedTimeout = const Duration(seconds: 3),
     Duration Function()? graceWindow,
     String Function()? releaseId,
     this.onNewBatch,
   })  : _clock = clock ?? DateTime.now,
+        _monotonic = monotonic ?? (() => _uptime.elapsed),
         _grace = graceWindow ?? (() => const Duration(seconds: 10)),
         _newReleaseId = releaseId ?? newReleaseId;
 
   final Store store;
   final PcRecord pc;
   final DateTime Function() _clock;
+  final Duration Function() _monotonic;
   final Duration receivedTimeout;
   final Duration Function() _grace;
   final String Function() _newReleaseId;
@@ -134,6 +150,10 @@ class ScanBook extends ChangeNotifier {
   final Map<int, Timer> _waitingReceived = {};
   final Map<String, ReleaseRun> _releases = {};
   final Map<int, String> _releaseOf = {};
+
+  /// The monotonic mark of every scan read since this book was made. A scan without one is
+  /// from before, and is never sent by itself.
+  final Map<int, Duration> _readMark = {};
   Timer? _heldNotice;
   String? _heldReason;
   Future<void> _serial = Future.value();
@@ -192,7 +212,7 @@ class ScanBook extends ChangeNotifier {
   /// Releases whose countdown is running, soonest first.
   List<ReleaseRun> get countingDown => [
         for (final r in _releases.values)
-          if (r.counting(_clock())) r,
+          if (r.counting) r,
       ]..sort((a, b) => a.endsAt!.compareTo(b.endsAt!));
 
   /// Whether the PC understands "cancel this release" (protocol 1.1).
@@ -379,7 +399,7 @@ class ScanBook extends ChangeNotifier {
     final run = _releases[release];
     if (run == null) return;
     run
-      ..endsAt = _clock().add(Duration(seconds: seconds))
+      ..endsAt = _monotonic() + Duration(seconds: seconds)
       ..target = target;
     notifyListeners();
   }
@@ -492,79 +512,84 @@ class ScanBook extends ChangeNotifier {
 
   // User actions -------------------------------------------------------------------------
 
+  /// The stamp of a code read now.
+  ReadStamp stamp() => (at: _clock(), mark: _monotonic());
+
   /// A code was read (or typed by hand). Stored with its `seq` first, then sent or kept.
   ///
   /// [each] holds the answers to the fields asked for this scan and [of] the profile they
   /// were asked for; the batch fields are taken from the current batch. Throws
   /// [FieldsIncomplete], storing nothing, unless every field has a value that fits it (an
-  /// empty one for an optional field left blank). [at] is when the code was read, if that
-  /// was before the fields were filled in; [announce] is `false` if [announceRead] was called.
+  /// empty one for an optional field left blank). [read] is the stamp of when the code was
+  /// read, if that was before the fields were filled in; [announce] is `false` if [announceRead] was called.
   Future<ScanRecord> capture(
     String code,
     String format, {
     Map<String, String> each = const {},
     PhoneProfile? of,
-    DateTime? at,
+    ReadStamp? read,
     bool announce = true,
-  }) =>
-      _locked(() async {
-        final p = of ?? profile;
-        final batched = batchValues(p);
-        final values = <String, String>{};
-        for (final f in p.fields) {
-          final v = f.mode == FieldMode.batch ? batched[f.id] : each[f.id];
-          if (v == null || fieldError(f, v) != null) throw FieldsIncomplete(f.id);
-          values[f.id] = v;
-        }
-        final s = await store.capture(
-          pc.id,
-          code,
-          format,
-          at ?? _clock(),
-          profile: p.id,
-          batch: batch,
-          fields: values,
-          profileName: p.name,
-          labels: {for (final f in p.fields) f.id: f.label},
-        );
-        if (announce) _emit(Outcome.captured, scan: s);
-        if (each.isNotEmpty) await _remember(p.id, each);
-        final reason = pendingReason(view, typingReason: typingReason);
-        if (reason == null && _writer != null) {
-          // While a countdown runs the PC types in order only if this scan joins it: a live
-          // scan would be typed before the ones it counts down.
-          final join = _joinable();
-          join?.seqs.add(s.seq);
-          await _dispatch(s, run: join);
-          // The release it was about to join has just been cancelled.
-          if ((join?.cancelled ?? false) && s.state == ScanState.unsent) {
-            await _reload();
-            _emit(Outcome.pending, scan: s, reason: s.reason);
-            return s;
-          }
-        } else {
-          s
-            ..reason = reason
-            ..updatedAt = _clock();
-          await store.updateScan(s);
+  }) {
+    // Before waiting for its turn: the age counts from now.
+    final taken = read ?? stamp();
+    return _locked(() async {
+      final p = of ?? profile;
+      final batched = batchValues(p);
+      final values = <String, String>{};
+      for (final f in p.fields) {
+        final v = f.mode == FieldMode.batch ? batched[f.id] : each[f.id];
+        if (v == null || fieldError(f, v) != null) throw FieldsIncomplete(f.id);
+        values[f.id] = v;
+      }
+      final s = await store.capture(
+        pc.id,
+        code,
+        format,
+        taken.at,
+        profile: p.id,
+        batch: batch,
+        fields: values,
+        profileName: p.name,
+        labels: {for (final f in p.fields) f.id: f.label},
+      );
+      _readMark[s.seq] = taken.mark;
+      if (announce) _emit(Outcome.captured, scan: s);
+      if (each.isNotEmpty) await _remember(p.id, each);
+      final reason = pendingReason(view, typingReason: typingReason);
+      if (reason == null && _writer != null) {
+        // While a countdown runs the PC types in order only if this scan joins it: a live
+        // scan would be typed before the ones it counts down.
+        final join = _joinable();
+        join?.seqs.add(s.seq);
+        await _dispatch(s, run: join);
+        // The release it was about to join has just been cancelled.
+        if ((join?.cancelled ?? false) && s.state == ScanState.unsent) {
           await _reload();
-          _emit(Outcome.pending, scan: s, reason: reason);
+          _emit(Outcome.pending, scan: s, reason: s.reason);
           return s;
         }
+      } else {
+        s
+          ..reason = reason
+          ..updatedAt = _clock();
+        await store.updateScan(s);
         await _reload();
+        _emit(Outcome.pending, scan: s, reason: reason);
         return s;
-      });
+      }
+      await _reload();
+      return s;
+    });
+  }
 
   /// The release a new scan should join: one whose countdown is still running, or that
   /// was sent a moment ago and has not been answered yet.
   ReleaseRun? _joinable() {
-    final now = _clock();
+    final now = _monotonic();
     ReleaseRun? best;
     for (final r in _releases.values) {
-      final open = r.endsAt == null
-          ? now.difference(r.startedAt) < const Duration(seconds: 2)
-          : r.counting(now);
-      if (open && (best == null || r.startedAt.isAfter(best.startedAt))) best = r;
+      final open = r.endsAt == null ? now - r.startedAt < const Duration(seconds: 2) : r.counting;
+      if (open && (best == null || r.startedAt > best.startedAt)) best = r;
     }
     return best;
   }
@@ -615,9 +640,7 @@ class ScanBook extends ChangeNotifier {
         final held = backlog;
         if (held.isEmpty) return;
         final grace = _grace();
-        final now = _clock();
-        final brief = grace > Duration.zero &&
-            held.every((s) => now.difference(s.capturedAt) < grace && !heldReasons.contains(s.reason));
+        final brief = held.every((s) => _recent(s, grace) && !heldReasons.contains(s.reason));
         if (!brief) {
           notifyListeners();
           return;
@@ -627,6 +650,16 @@ class ScanBook extends ChangeNotifier {
         }
         await _reload();
       });
+
+  /// Whether [s] was read less than [grace] ago. Both clocks have to say so: the phone's can
+  /// be set back, which makes an old scan look new or not yet read, and the monotonic one
+  /// stands still while the phone sleeps.
+  bool _recent(ScanRecord s, Duration grace) {
+    final mark = _readMark[s.seq];
+    if (mark == null) return false;
+    final age = _clock().difference(s.capturedAt);
+    return !age.isNegative && age < grace && _monotonic() - mark < grace;
+  }
 
   /// Why a release cannot start now, or `null` when it can.
   String? get sendBlockedReason {
@@ -645,7 +678,7 @@ class ScanBook extends ChangeNotifier {
         var list = [for (final s in backlog) if (wanted == null || wanted.contains(s.seq)) s];
         if (list.length > maxRelease) list = list.sublist(0, maxRelease);
         if (list.isEmpty) return null;
-        final run = ReleaseRun(_newReleaseId(), _clock())..seqs.addAll(list.map((s) => s.seq));
+        final run = ReleaseRun(_newReleaseId(), _monotonic)..seqs.addAll(list.map((s) => s.seq));
         _releases[run.id] = run;
         final left = await _sendRelease(run, list);
         await _reload();
@@ -717,11 +750,12 @@ class ScanBook extends ChangeNotifier {
   Future<ScanRecord?> resend(int seq) => _locked(() async {
         final old = await _unresolved(seq);
         if (old == null) return null;
+        final taken = stamp();
         final s = await store.capture(
           pc.id,
           old.code,
           old.format,
-          _clock(),
+          taken.at,
           profile: old.profile,
           batch: batch,
           resentOf: seq,
@@ -729,6 +763,7 @@ class ScanBook extends ChangeNotifier {
           profileName: old.profileName,
           labels: old.labels,
         );
+        _readMark[s.seq] = taken.mark;
         s
           ..reason = 'backlog'
           ..updatedAt = _clock();
