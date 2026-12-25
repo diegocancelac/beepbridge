@@ -79,7 +79,7 @@ sudo apt install ./beepbridge-<version>-linux-amd64.deb
 - **Wayland**: the system asks once for permission to control the keyboard: choose Allow and
   keep "Remember" on.
 - A firewall, if enabled, must allow TCP 47120–47129 and UDP 5353 from the local network.
-- Remove with `sudo apt remove beep-bridge`; settings stay in your home folder.
+- Remove with `sudo apt remove beepbridge`; settings stay in your home folder.
 
 ## Try a test build
 

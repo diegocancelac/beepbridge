@@ -271,6 +271,7 @@ jobs:
           .github/scripts/repack-deb.sh target/release/bundle/deb/*.deb "$deb"
           dpkg-deb -I "$deb"
           dpkg-deb -c "$deb"
+          test "$(dpkg-deb -f "$deb" Package)" = beepbridge
           dpkg-deb -R "$deb" /tmp/unpacked
           depends="$(dpkg-deb -f "$deb" Depends)"
           for package in 'libc6 (>= 2.35)' libayatana-appindicator3-1 libgtk-3-0 libwebkit2gtk-4.1-0 libxkbcommon0; do

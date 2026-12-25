@@ -56,7 +56,7 @@ On Debian 12 or Ubuntu 22.04 and on a current release; GNOME Wayland and an X11 
   asked for.
 - A firewall (ufw, firewalld), if on, must allow TCP 47120–47129 and UDP 5353 from the LAN.
 - **Update**: `sudo apt install ./<newer>.deb` with the app closed (tray → Quit), then start it.
-- **Uninstall**: `sudo apt remove beep-bridge` (`apt list --installed 'beep*'` shows the
+- **Uninstall**: `sudo apt remove beepbridge` (`apt list --installed 'beep*'` shows the
   name). Settings stay in `~/.config/beepbridge` and `~/.local/share/beepbridge`; delete them
   by hand if wanted. The CSV log stays in Documents.
 
