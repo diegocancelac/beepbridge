@@ -2,13 +2,16 @@
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "BeepBridge",
   "mainBinaryName": "beepbridge",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "identifier": "cc.diegocancela.beepbridge",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:5173",
     "beforeBuildCommand": "npm run build",
-    "frontendDist": "../ui/dist"
+    "frontendDist": "../ui/dist",
+    "windows": {
+      "staticVCRuntime": true
+    }
   },
   "app": {
     "windows": [
@@ -29,6 +32,8 @@
     "active": true,
     "targets": ["deb"],
     "category": "Utility",
+    "publisher": "Diego Cancela",
+    "homepage": "https://github.com/diegocancelac/beepbridge",
     "shortDescription": "Use your phone as a wireless barcode scanner",
     "longDescription": "BeepBridge turns a phone into a wireless barcode and QR scanner that types into the focused application, over the local network only.",
     "copyright": "Copyright (C) 2026 Diego Cancela",
@@ -42,7 +47,17 @@
     ],
     "linux": {
       "deb": {
-        "depends": ["libayatana-appindicator3-1"]
+        "depends": ["libc6 (>= 2.35)", "libxkbcommon0"],
+        "recommends": ["xdg-desktop-portal"],
+        "section": "utils",
+        "desktopTemplate": "linux/beepbridge.desktop"
+      }
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["English", "SpanishInternational"],
+        "installerHooks": "windows/installer-hooks.nsh"
       }
     },
     "macOS": {

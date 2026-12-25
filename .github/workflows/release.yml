@@ -1,0 +1,507 @@
+name: Release
+
+# A tag vX.Y.Z pushed by the owner builds every artifact and attaches them to a DRAFT release;
+# nothing is ever published from here. Run by hand, it builds the same and only uploads workflow
+# artifacts, to go through the checklists (docs/testing/phase-4.md).
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+# Third-party actions are pinned by commit, and no job restores a cache: what CI (which runs
+# for pull requests) leaves in a cache never reaches a release.
+env:
+  CARGO_TERM_COLOR: always
+  RUST_VERSION: "1.100.1"
+  NODE_VERSION: "24"
+  FLUTTER_VERSION: "3.50.3"
+  NDK_VERSION: "28.2.13676358"
+
+defaults:
+  run:
+    # bash with -e and pipefail.
+    shell: bash
+
+jobs:
+  version:
+    name: Check versions
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      mode: ${{ steps.check.outputs.mode }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Every manifest (and the tag) carries the same version
+        id: check
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          # Only a pushed tag releases; a manual run on a tag is still a test run.
+          if [ "$EVENT" = push ] && [ "$REF_TYPE" = tag ]; then
+            mode="release"
+            version="$(node .github/scripts/check-versions.mjs "$REF_NAME")"
+          else
+            mode="test"
+            version="$(node .github/scripts/check-versions.mjs)"
+          fi
+          echo "version $version, $mode mode"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+
+  android-build:
+    name: Android (unsigned APKs)
+    needs: version
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Install the Android NDK
+        # Without pipefail: `yes` is meant to die when sdkmanager is done.
+        shell: sh
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;${NDK_VERSION}" > /dev/null
+      - name: Install Rust
+        # cargokit builds bb_ffi with the "stable" toolchain.
+        run: |
+          rustup toolchain install stable --profile minimal --target aarch64-linux-android,armv7-linux-androideabi
+          rustup run stable rustc --version
+          rustup run stable cargo metadata --locked --format-version 1 > /dev/null
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+      - name: Build the APKs, per ABI and universal
+        working-directory: mobile
+        env:
+          BB_ANDROID_UNSIGNED: "1"
+        run: |
+          flutter pub get --enforce-lockfile
+          flutter build apk --release --split-per-abi --target-platform android-arm,android-arm64
+          flutter build apk --release --target-platform android-arm,android-arm64
+      - name: Check version codes, ABIs and build paths
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          code="$(sed -n 's/^version: [^+]*+\([0-9]*\).*/\1/p' mobile/pubspec.yaml)"
+          aapt2="$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -name aapt2 | sort -V | tail -n 1)"
+          mkdir -p "$RUNNER_TEMP/unsigned" "$RUNNER_TEMP/unpacked"
+          for name in app-arm64-v8a-release app-armeabi-v7a-release app-release; do
+            apk="mobile/build/app/outputs/flutter-apk/$name.apk"
+            badging="$("$aapt2" dump badging "$apk")"
+            grep -E "^(package|native-code)" <<<"$badging"
+            grep -q "^package: name='cc.diegocancela.beepbridge' versionCode='$code' versionName='$VERSION'" <<<"$badging"
+            # Every folder of native libraries is complete.
+            entries="$(unzip -Z1 "$apk")"
+            while read -r abi; do
+              case $abi in arm64-v8a | armeabi-v7a) ;; *) echo "unexpected ABI $abi"; exit 1 ;; esac
+              for lib in libapp libflutter libbb_ffi; do
+                grep -qx "lib/$abi/$lib.so" <<<"$entries"
+              done
+            done < <(grep '^lib/' <<<"$entries" | cut -d/ -f2 | sort -u)
+            unzip -q "$apk" -d "$RUNNER_TEMP/unpacked/$name"
+            cp "$apk" "$RUNNER_TEMP/unsigned/"
+          done
+          node .github/scripts/check-paths.mjs "$RUNNER_TEMP/unpacked"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: intermediate-android-unsigned
+          path: ${{ runner.temp }}/unsigned/*.apk
+          retention-days: 1
+          if-no-files-found: error
+
+  # The only job that sees the signing secrets: it runs no build and no third-party action.
+  android-sign:
+    name: Android (sign APKs)
+    needs: [version, android-build]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: intermediate-android-unsigned
+          path: unsigned
+      - name: Sign and check the certificate of every APK
+        env:
+          MODE: ${{ needs.version.outputs.mode }}
+          VERSION: ${{ needs.version.outputs.version }}
+          RELEASE_KEYSTORE_B64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_B64 }}
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
+          TEST_KEYSTORE_B64: ${{ secrets.ANDROID_TEST_KEYSTORE_B64 }}
+          TEST_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_TEST_KEYSTORE_PASSWORD }}
+          TEST_KEY_ALIAS: ${{ secrets.ANDROID_TEST_KEY_ALIAS }}
+        run: .github/scripts/sign-apks.sh "$MODE" unsigned dist "$VERSION" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: beepbridge-${{ needs.version.outputs.version }}-android
+          path: dist/*.apk
+          retention-days: 30
+          if-no-files-found: error
+
+  ios:
+    name: iOS (unsigned IPA)
+    needs: version
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: The Xcode project names no developer
+        run: |
+          if grep -nE 'DEVELOPMENT_TEAM|PROVISIONING_PROFILE' mobile/ios/Runner.xcodeproj/project.pbxproj; then
+            echo "remove the Apple developer settings from the Xcode project"
+            exit 1
+          fi
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --target aarch64-apple-ios
+          rustup run stable rustc --version
+          rustup run stable cargo metadata --locked --format-version 1 > /dev/null
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+      - name: Build without code signing
+        working-directory: mobile
+        run: |
+          flutter pub get --enforce-lockfile
+          flutter build ios --release --no-codesign
+      - name: Check the app
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          app=mobile/build/ios/iphoneos/Runner.app
+          plist="$app/Info.plist"
+          value() { plutil -extract "$1" raw "$plist"; }
+          test "$(value CFBundleIdentifier)" = cc.diegocancela.beepbridge
+          test "$(value CFBundleShortVersionString)" = "$VERSION"
+          test "$(value CFBundleVersion)" = "$(sed -n 's/^version: [^+]*+\([0-9]*\).*/\1/p' mobile/pubspec.yaml)"
+          test "$(value MinimumOSVersion)" = 15.0
+          value NSCameraUsageDescription
+          value NSLocalNetworkUsageDescription
+          test "$(value NSBonjourServices.0)" = "_beepbridge._tcp"
+          test -f "$app/es.lproj/InfoPlist.strings"
+          # The Rust core made it into the app, with its symbols.
+          symbols="$(nm -gU "$app/Frameworks/bb_ffi.framework/bb_ffi")"
+          grep -q ' _frb_' <<<"$symbols"
+          test "$(lipo -archs "$app/Runner")" = arm64
+          # Nothing of a developer account.
+          test ! -e "$app/embedded.mobileprovision"
+          sign="$(codesign -dv --verbose=4 "$app" 2>&1 || true)"
+          echo "$sign"
+          if grep -q '^Authority=' <<<"$sign" || grep '^TeamIdentifier=' <<<"$sign" | grep -v 'not set'; then
+            echo "the app carries a developer signature"
+            exit 1
+          fi
+          node .github/scripts/check-paths.mjs "$app"
+      - name: Package the IPA
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          mkdir -p dist ipa/Payload
+          cp -R mobile/build/ios/iphoneos/Runner.app ipa/Payload/
+          # -X: no owner or other file attributes of the builder.
+          (cd ipa && zip -qryX "../dist/beepbridge-$VERSION-ios-unsigned.ipa" Payload)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: beepbridge-${{ needs.version.outputs.version }}-ios
+          path: dist/*.ipa
+          retention-days: 30
+          if-no-files-found: error
+
+  linux:
+    name: Linux (.deb, built on Debian 12)
+    needs: version
+    runs-on: ubuntu-24.04
+    # The oldest supported glibc and libraries (SPEC §3.2).
+    container: debian:12
+    env:
+      # Outside the container's /github/home, so no path under a "home" ends up in the binary.
+      CARGO_HOME: /opt/cargo
+      RUSTUP_HOME: /opt/rustup
+    steps:
+      - name: Install the build dependencies
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            build-essential ca-certificates curl file git pkg-config xz-utils \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libxkbcommon-dev
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+      - name: Install Rust
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs |
+            sh -s -- -y --no-modify-path --profile minimal --default-toolchain "$RUST_VERSION"
+          echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
+      - name: Build the package
+        working-directory: desktop
+        run: |
+          npm ci
+          npx tauri build --bundles deb -- --locked
+      - name: Check the package
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          mkdir -p dist
+          deb="dist/beepbridge-$VERSION-linux-amd64.deb"
+          .github/scripts/repack-deb.sh target/release/bundle/deb/*.deb "$deb"
+          dpkg-deb -I "$deb"
+          dpkg-deb -c "$deb"
+          dpkg-deb -R "$deb" /tmp/unpacked
+          depends="$(dpkg-deb -f "$deb" Depends)"
+          for package in 'libc6 (>= 2.35)' libayatana-appindicator3-1 libgtk-3-0 libwebkit2gtk-4.1-0 libxkbcommon0; do
+            grep -qF "$package" <<<"$depends"
+          done
+          # Ubuntu 22.04 has glibc 2.35, one older than Debian 12's.
+          newest="$(grep -aoh 'GLIBC_[0-9.]*' /tmp/unpacked/usr/bin/beepbridge | sed 's/GLIBC_//' | sort -Vu | tail -n 1)"
+          echo "newest glibc symbol version: $newest"
+          test "$(printf '%s\n2.35\n' "$newest" | sort -V | tail -n 1)" = 2.35
+          node .github/scripts/check-paths.mjs /tmp/unpacked
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: beepbridge-${{ needs.version.outputs.version }}-linux
+          path: dist/*.deb
+          retention-days: 30
+          if-no-files-found: error
+
+  linux-test:
+    name: .deb on ${{ matrix.image }}
+    needs: [version, linux]
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:12", "ubuntu:22.04", "ubuntu:24.04"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: beepbridge-${{ needs.version.outputs.version }}-linux
+          path: dist
+      - name: Install, start and remove
+        env:
+          IMAGE: ${{ matrix.image }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          docker run --rm -v "$PWD:/src:ro" "$IMAGE" \
+            bash /src/.github/scripts/test-deb.sh "/src/dist/beepbridge-$VERSION-linux-amd64.deb" "$VERSION"
+
+  macos:
+    name: macOS (universal .dmg)
+    needs: version
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target aarch64-apple-darwin,x86_64-apple-darwin
+          rustup default "$RUST_VERSION"
+      - name: Build the universal app and disk image (ad-hoc signed)
+        working-directory: desktop
+        run: |
+          npm ci
+          npx tauri build --target universal-apple-darwin --bundles app,dmg -- --locked
+      - name: Check the app, built and inside the disk image
+        run: |
+          bundle=target/universal-apple-darwin/release/bundle
+          .github/scripts/check-macos-app.sh "$bundle/macos/BeepBridge.app"
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg" "$bundle"/dmg/*.dmg
+          trap 'hdiutil detach "$RUNNER_TEMP/dmg"' EXIT
+          .github/scripts/check-macos-app.sh "$RUNNER_TEMP/dmg/BeepBridge.app"
+          node .github/scripts/check-paths.mjs "$RUNNER_TEMP/dmg/BeepBridge.app"
+      - name: Name the disk image
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          mkdir -p dist
+          cp target/universal-apple-darwin/release/bundle/dmg/*.dmg "dist/beepbridge-$VERSION-macos-universal.dmg"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: beepbridge-${{ needs.version.outputs.version }}-macos
+          path: dist/*.dmg
+          retention-days: 30
+          if-no-files-found: error
+
+  windows:
+    name: Windows (installer and portable)
+    needs: version
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup default "$RUST_VERSION"
+      - name: Build the app and the installer
+        working-directory: desktop
+        run: |
+          npm ci
+          npx tauri build --bundles nsis -- --locked
+      - name: Name the files
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          mkdir -p dist
+          cp target/release/beepbridge.exe "dist/beepbridge-$VERSION-windows-x64-portable.exe"
+          cp target/release/bundle/nsis/*-setup.exe "dist/beepbridge-$VERSION-windows-x64-setup.exe"
+      - name: The portable .exe needs no Visual C++ runtime, and names no one
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -Last 1
+          $exe = Get-Item dist\*-portable.exe
+          $imports = & $dumpbin /nologo /dependents $exe.FullName
+          $imports
+          if (-not ($imports -match 'KERNEL32\.dll')) { throw 'dumpbin listed no imports' }
+          if ($imports -match 'vcruntime|msvcp|concrt') { throw 'the .exe needs the Visual C++ runtime' }
+          $info = $exe.VersionInfo
+          $info | Format-List ProductName, ProductVersion, FileDescription, CompanyName, LegalCopyright
+          if ($info.ProductVersion -ne '${{ needs.version.outputs.version }}') { throw 'wrong version' }
+          node .github/scripts/check-paths.mjs $exe.FullName
+          if ($LASTEXITCODE -ne 0) { throw 'personal paths' }
+      - name: Install, add the firewall rule, update and uninstall
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = (Get-Item dist\*-setup.exe).FullName
+          $dir = "$env:LOCALAPPDATA\BeepBridge"
+          $exe = "$dir\beepbridge.exe"
+          $name = "BeepBridge - $dir"
+          function Run($file, $arguments) {
+            $p = Start-Process $file -ArgumentList $arguments -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw "$file $arguments failed: $($p.ExitCode)" }
+          }
+          function Rules { @(Get-NetFirewallRule -DisplayName $name -ErrorAction SilentlyContinue) }
+          New-Item -ItemType Directory -Force "$env:APPDATA\BeepBridge" | Out-Null
+          Set-Content "$env:APPDATA\BeepBridge\keep-me.txt" 'settings'
+
+          # A silent installation adds no rule unless asked to.
+          Run $setup '/S'
+          if (-not (Test-Path $exe)) { throw 'not installed' }
+          if ((Rules).Count -ne 0) { throw 'a rule was added without asking' }
+          node .github/scripts/check-paths.mjs $dir
+          if ($LASTEXITCODE -ne 0) { throw 'personal paths' }
+
+          Run $setup '/S', '/FIREWALL'
+          $rules = Rules
+          if ($rules.Count -ne 1) { throw "expected one rule, found $($rules.Count)" }
+          $rules | Format-List DisplayName, Direction, Action, Profile, Enabled
+          if ("$($rules[0].Profile)" -ne 'Private' -or "$($rules[0].Direction)" -ne 'Inbound' -or
+              "$($rules[0].Action)" -ne 'Allow') { throw 'the rule is wider or narrower than intended' }
+          $program = ($rules[0] | Get-NetFirewallApplicationFilter).Program
+          if ($program -ne $exe) { throw "the rule is for $program" }
+
+          # Installing over it keeps the one rule.
+          Run $setup '/S', '/FIREWALL'
+          if ((Rules).Count -ne 1) { throw 'the rule was duplicated' }
+
+          # _?= runs the uninstaller in place, so that we can wait for it.
+          Run "$dir\uninstall.exe" '/S', "_?=$dir"
+          if (Test-Path $exe) { throw 'still installed' }
+          if ((Rules).Count -ne 0) { throw 'the rule is still there' }
+          if (-not (Test-Path "$env:APPDATA\BeepBridge\keep-me.txt")) { throw 'settings were deleted' }
+      - name: The portable .exe starts and listens
+        shell: pwsh
+        run: |
+          $p = Start-Process (Get-Item dist\*-portable.exe).FullName -PassThru
+          try {
+            $listening = $false
+            foreach ($i in 1..30) {
+              Start-Sleep 1
+              if (Get-NetTCPConnection -State Listen -LocalPort 47120 -ErrorAction SilentlyContinue) {
+                $listening = $true
+                break
+              }
+            }
+            if ($p.HasExited) { throw "it exited with $($p.ExitCode)" }
+            if (-not $listening) { throw 'nothing listens on 47120' }
+          } finally {
+            Stop-Process -Id $p.Id -ErrorAction SilentlyContinue
+          }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: beepbridge-${{ needs.version.outputs.version }}-windows
+          path: dist/*.exe
+          retention-days: 30
+          if-no-files-found: error
+
+  # The only job that may write to the repository. It builds nothing.
+  draft-release:
+    name: Draft release
+    needs: [version, android-sign, ios, linux, linux-test, macos, windows]
+    if: github.event_name == 'push' && github.ref_type == 'tag' && needs.version.outputs.mode == 'release'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: beepbridge-*
+          merge-multiple: true
+          path: dist
+      - name: Checksums
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          cd dist
+          # Exactly these files, all of them: nothing signed with the test key gets this far.
+          expected="$(printf "beepbridge-$VERSION-%s\n" \
+            android-arm64-v8a.apk android-armeabi-v7a.apk android-universal.apk ios-unsigned.ipa \
+            linux-amd64.deb macos-universal.dmg windows-x64-portable.exe windows-x64-setup.exe | sort)"
+          diff <(echo "$expected") <(printf '%s\n' * | sort)
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
+      - name: Create the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "there is already a release for $TAG: delete it to build it again"
+            exit 1
+          fi
+          gh release create "$TAG" --draft --verify-tag --title "BeepBridge $VERSION" \
+            --notes-file .github/release-notes.md dist/*

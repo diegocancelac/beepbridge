@@ -1,6 +1,6 @@
 # BeepBridge — Specification
 
-Status: v0.5. Phases 1, 2 and 3 are implemented (§16); none is released yet. This document is the
+Status: v0.6. Phases 1 to 4 are implemented (§16); nothing is released yet. This document is the
 source of truth for scope, architecture, protocol and security. Changes to decided items go through a PR that
 updates this file first.
 
@@ -135,14 +135,15 @@ writing: Flutter 3.50 (stable) / Dart 3.14, Rust 1.100, JDK 17, Android NDK
 28.2.13676358 (Flutter's default for this release), `cargo-ndk`, and the Rust targets
 `aarch64-linux-android`, `armv7-linux-androideabi`, `x86_64-linux-android` and
 `i686-linux-android`. iOS targets (`aarch64-apple-ios`, `aarch64-apple-ios-sim`) are
-only usable on macOS and are built in CI. CI pins the same versions.
+only usable on macOS and are built in CI. CI pins the same versions, except that cargokit
+builds `bb_ffi` for the phone with the `stable` Rust toolchain.
 
 ### 3.2 Platform support
 
 | Platform | Minimum | Notes |
 |---|---|---|
 | Android | 7.0 (API 24) | ML Kit bundled model (works without Google Play services). |
-| iOS | 15 | Apple Vision via `mobile_scanner`. |
+| iOS | 15 | Apple Vision via `mobile_scanner`. Built in CI; not yet tried on a device. |
 | Windows | 10 (1809+), x64 | Needs WebView2 (present on current Windows 10/11). |
 | macOS | 12, universal (arm64 + x64) | From phase 2. Needs Accessibility permission. Ad-hoc signed (§15.2). |
 | Linux | Debian 12 / Ubuntu 22.04, x64 | X11 or Wayland (GNOME, KDE). Tray needs AppIndicator support. |
@@ -165,6 +166,7 @@ display name `BeepBridge` instead (§12). The mDNS service type is `_beepbridge.
 │   ├── SPEC.md                 This file
 │   ├── protocol.md             Wire format reference, generated from core tests (phase 1)
 │   ├── testing/                Manual test checklists per phase and platform
+│   ├── releasing.md            Signing key, secrets and release steps
 │   └── adr/                    Short decision records for changes to this spec (created when one is needed)
 ├── core/
 │   ├── bb-core/                Protocol, pairing, Noise, messages (sans-IO)
@@ -180,9 +182,12 @@ display name `BeepBridge` instead (§12). The mDNS service type is `_beepbridge.
 ├── assets/
 │   └── icon/icon.png           The logo: single source of every icon (desktop, tray,
 │                               Android, iOS); sizes are generated from it, never drawn
-└── .github/workflows/
-    ├── ci.yml                  Lint, test, build on PRs
-    └── release.yml             Build and attach artifacts to a draft release
+└── .github/
+    ├── workflows/
+    │   ├── ci.yml              Lint, test, build on PRs
+    │   └── release.yml         Build and attach artifacts to a draft release
+    ├── scripts/                Checks and APK signing used by the workflows
+    └── release-notes.md        Text of the draft release
 ```
 
 ## 5. Security model
@@ -256,7 +261,8 @@ a scan" as a high privilege.
 - mDNS advertises `_beepbridge._tcp` with TXT `v=1` and `id=<short PC device ID>`. It
   reveals that BeepBridge runs on this host; acceptable on a LAN. A setting disables it.
 - First listen triggers the OS firewall prompt on Windows and macOS. The NSIS installer
-  adds a private-profile firewall rule; the portable `.exe` relies on the prompt.
+  offers to add a firewall rule (private profile, its own executable only; §15.1); the
+  portable `.exe` relies on the prompt.
 
 ### 5.6 What a phone can make the PC type
 
@@ -1103,16 +1109,42 @@ delay between characters (15 ms by default on Windows).
 ## 15. Releases (phase 4)
 
 Owner pushes a tag `vX.Y.Z`; `release.yml` builds everything and attaches it to a
-**draft** GitHub release with `SHA256SUMS`. The owner reviews and publishes.
+**draft** GitHub release with `SHA256SUMS`. The owner reviews and publishes; the workflow
+never does. Run by hand (`workflow_dispatch`), it builds the same files and only uploads them
+as workflow artifacts, kept 30 days, for the checklist in `docs/testing/phase-4.md`. Steps,
+signing key and secrets: `docs/releasing.md`.
 
 | Artifact | Build | Signing |
 |---|---|---|
-| Android APK (arm64-v8a, armeabi-v7a, universal) | `flutter build apk --split-per-abi` + universal | Release keystore from GitHub secrets |
+| Android APK (arm64-v8a, armeabi-v7a, universal = both) | `flutter build apk --split-per-abi` + universal | Release keystore from GitHub secrets |
 | iOS IPA | `flutter build ios --release --no-codesign`, packaged as `Payload/Runner.app` zip | Unsigned (AltStore re-signs) |
-| Linux `.deb` | Tauri bundler | — |
+| Linux `.deb` | Tauri bundler, in a Debian 12 container, repacked without Tauri's unused GStreamer plugin | — |
 | macOS `.dmg` (universal) | Tauri bundler, `signingIdentity: "-"` | Ad-hoc, not notarized (§15.2) |
-| Windows NSIS installer | Tauri bundler, current-user install, adds firewall rule | Unsigned |
+| Windows NSIS installer | Tauri bundler, current-user install, optional firewall rule | Unsigned |
 | Windows portable `.exe` | Tauri binary, same `%APPDATA%` settings | Unsigned |
+
+**One version** (SemVer) for all apps; the protocol version is independent. The workflow
+fails when the manifests disagree, or when the tag is not `v` + that version. The number
+after `+` in `mobile/pubspec.yaml` is Android's `versionCode` and iOS's build number: it is
+raised in every release. All APKs of a version carry the same `versionCode`
+(`force-version-code-ignoring-abi`; otherwise `--split-per-abi` offsets it per ABI, and the
+universal APK would be a lower version than the installed one). Release APKs contain ARM
+libraries only.
+
+**Android signing.** One job builds unsigned APKs; a second one, the only job with the
+secrets `ANDROID_RELEASE_KEYSTORE_B64`, `ANDROID_RELEASE_KEYSTORE_PASSWORD` and
+`ANDROID_RELEASE_KEY_ALIAS`, signs them with `apksigner` and checks the certificate of each.
+A tag without them fails: a release is never signed with the test or a debug key. A run by
+hand without them uses the test key, and the file names end in `-testkey`.
+
+**Workflow hardening.** Read-only token except in the job that creates the draft; actions
+pinned by commit; no caches, so nothing built for a pull request reaches a release.
+
+**Checks in the workflow.** No personal paths in any binary and no Apple developer team in
+the Xcode project; the macOS checks of CI on the app, also inside the `.dmg`; the `.deb`
+needs no newer glibc than 2.35 and installs, starts and is removed cleanly on Debian 12,
+Ubuntu 22.04 and Ubuntu 24.04; the portable `.exe` imports no Visual C++ runtime; the
+installer's firewall rule is added only when asked, survives an update and is removed.
 
 From phase 2 the CI `macos` job already builds the universal (`universal-apple-darwin`) `.app`
 with the ad-hoc signature, checks it (both architectures, `Signature=adhoc`, no team
@@ -1120,14 +1152,24 @@ identity, `NSLocalNetworkUsageDescription`, `NSDocumentsFolderUsageDescription`,
 `NSBonjourServices`, minimum macOS 12, no home paths but the runner's in the binary) and uploads `beepbridge-macos-universal-<hash7>.zip`
 as a workflow artifact for 3 days on every pull request and push to `main`.
 
-One version number for all apps (SemVer). The protocol version is independent.
 Linux ships only as `.deb`; Flatpak comes later (it fits the portal model well).
 
-### 15.1 Unsigned Windows builds
+### 15.1 Windows builds
 
-SmartScreen shows "Windows protected your PC" on first run of both the installer and
-the portable `.exe`; the user chooses "More info" → "Run anyway". The README and the
+Unsigned: SmartScreen shows "Windows protected your PC" on first run of both the installer
+and the portable `.exe`; the user chooses "More info" → "Run anyway". The README and the
 release notes say so, together with the `SHA256SUMS` to verify the download.
+
+The Visual C++ runtime is linked into the `.exe`. WebView2 is required (part of current
+Windows 10 and 11); where it is missing, the NSIS installer downloads Microsoft's bootstrapper,
+and users of the portable `.exe` install it themselves.
+
+The installer is per user and needs no elevation. Its last step **offers** a firewall rule,
+which does need it (UAC): inbound, private profile only, for the installed `beepbridge.exe`
+only, named after the install folder. Declining it, in the question or in UAC, leaves the
+installation complete, and Windows asks when the app first listens. A silent installation
+adds no rule unless run with `/FIREWALL`. The uninstaller removes the rule (UAC) and keeps
+`%APPDATA%\BeepBridge\` unless the user ticks "Delete the application data".
 
 ### 15.2 Ad-hoc signed macOS builds
 
@@ -1207,6 +1249,9 @@ Status: implemented; manual checks in `docs/testing/phase-3.md`.
 - History screen on the phone, CSV export, retention.
 
 ### Phase 4 — Releases
+
+Status: implemented; manual checks in `docs/testing/phase-4.md`. The iOS app builds in CI
+and has not been tried on a device.
 
 - `release.yml`, signing secrets, packaging, NSIS firewall rule, README install guides
   (AltStore, SmartScreen, Gatekeeper and Accessibility after updates, Wayland

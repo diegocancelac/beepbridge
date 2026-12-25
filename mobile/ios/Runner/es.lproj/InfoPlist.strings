@@ -1,0 +1,2 @@
+"NSCameraUsageDescription" = "BeepBridge lee códigos de barras y QR con la cámara. Las imágenes no salen del móvil.";
+"NSLocalNetworkUsageDescription" = "BeepBridge se conecta a tu PC emparejado en la red local para escribir los códigos que escaneas.";

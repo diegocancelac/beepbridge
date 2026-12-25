@@ -319,7 +319,7 @@ checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
 name = "bb-core"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "blake2",
  "hkdf 0.12.4",
@@ -335,7 +335,7 @@ dependencies = [
 
 [[package]]
 name = "bb-desktop"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "bb-core",
  "bb-inject",
@@ -358,7 +358,7 @@ dependencies = [
 
 [[package]]
 name = "bb-inject"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "ashpd",
  "core-foundation",
@@ -375,7 +375,7 @@ dependencies = [
 
 [[package]]
 name = "bb_ffi"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "bb-core",
  "flutter_rust_bridge",
@@ -384,7 +384,7 @@ dependencies = [
 
 [[package]]
 name = "beepbridge"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "bb-core",
  "bb-desktop",

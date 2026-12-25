@@ -1,0 +1,2 @@
+"NSCameraUsageDescription" = "BeepBridge reads barcodes and QR codes with the camera. Images never leave the phone.";
+"NSLocalNetworkUsageDescription" = "BeepBridge connects to your paired PC on the local network to type the codes you scan.";
