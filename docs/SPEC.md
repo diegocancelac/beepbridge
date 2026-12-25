@@ -461,8 +461,9 @@ typed" only changes the phone's record. An `uncertain` scan is dealt with once: 
 of the two, neither applies to it again.
 
 The phone excludes its database and keys from OS backups, so a restore cannot bring back
-old `seq` counters under a key the PC still knows. **Known gap:** on iOS only the key is kept
-out; the database is in the app's Documents directory and nothing excludes it from backups.
+old `seq` counters under a key the PC still knows. On iOS the database, with SQLite's
+auxiliary files, lives in a folder of its own inside Application Support that is marked
+`isExcludedFromBackup` before it is opened.
 
 Result: a scan is typed at most once. A crash in the window between injecting and
 recording, or a retransmission older than the ledger's memory, is surfaced as
@@ -860,8 +861,8 @@ values of the batch fields and the last value of each field (per PC), `seq` coun
 paired PCs (name, addresses, port, public key, active profile), cached profiles, and
 settings in a key-value table (one store, one fewer dependency than shared
 preferences). Secure storage: the phone's private key (device-only keychain item on
-iOS). All of it is meant to be excluded from OS backups (see §6.5 for the gap on iOS); on
-Android with `allowBackup=false` and data extraction rules that exclude every domain.
+iOS). All of it is excluded from OS backups: on iOS as in §6.5, on Android with
+`allowBackup=false` and data extraction rules that exclude every domain.
 
 Each scan also keeps the **profile name and field labels** it was taken with, so that
 history and exports still name them after the profile is changed or deleted on the PC; a
