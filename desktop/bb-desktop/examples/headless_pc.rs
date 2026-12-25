@@ -36,6 +36,7 @@ async fn main() {
         system_language: "en".into(),
         offset: None,
         log: Default::default(),
+        ledger_hook: None,
     })
     .await
     .expect("desktop core starts");

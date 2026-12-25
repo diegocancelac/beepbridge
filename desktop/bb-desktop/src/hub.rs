@@ -41,6 +41,9 @@ pub const QUEUE_LIMIT: usize = 200;
 pub const PAIRING_WINDOW_MS: i64 = 5 * 60 * 1000;
 pub const PAIRING_MAX_FAILURES: u32 = 3;
 const RECENT_LIMIT: usize = 50;
+/// Handed back releases remembered per phone (SPEC §6.6 rule 5). Bounded by number and not by
+/// time: what still arrives of one can take as long as the disk takes.
+const RETURNED_LIMIT: usize = 32;
 /// A scan log that stays broken is notified again after this long.
 const LOG_NOTICE_AGAIN_MS: i64 = 15 * 60 * 1000;
 const PURGE_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -261,6 +264,9 @@ pub struct Config {
     /// Local time zone of the scan log; `None` is the system's.
     pub offset: Option<Offset>,
     pub log: LogOptions,
+    /// Runs before each new scan is recorded in the ledger. Tests use it to stand for a slow
+    /// disk.
+    pub ledger_hook: Option<IoHook>,
 }
 
 /// Timings of the scan log writer, which tests shorten.
@@ -383,6 +389,36 @@ struct Release {
     shown: Option<Option<String>>,
 }
 
+/// The releases handed back, per phone, with why. One is never opened again: what still
+/// arrives with its ID goes back for the same reason. The oldest is forgotten first.
+#[derive(Default)]
+struct Returned(HashMap<DeviceId, VecDeque<(String, Reason)>>);
+
+impl Returned {
+    /// The first reason stays.
+    fn add(&mut self, device: DeviceId, id: &str, reason: Reason) {
+        let list = self.0.entry(device).or_default();
+        if list.iter().any(|(r, _)| r == id) {
+            return;
+        }
+        if list.len() == RETURNED_LIMIT {
+            list.pop_front();
+        }
+        list.push_back((id.to_owned(), reason));
+    }
+
+    fn reason(&self, device: &DeviceId, id: &str) -> Option<Reason> {
+        let list = self.0.get(device)?;
+        list.iter()
+            .find(|(r, _)| r == id)
+            .map(|(_, reason)| *reason)
+    }
+
+    fn forget(&mut self, device: &DeviceId) {
+        self.0.remove(device);
+    }
+}
+
 struct Pairing {
     code: String,
     expires_at: i64,
@@ -403,10 +439,12 @@ struct Hub {
     key: StaticKey,
     rng: SharedRng,
     ledger: Arc<Mutex<Ledger>>,
+    ledger_hook: Option<IoHook>,
     sessions: HashMap<DeviceId, Session>,
     queue: VecDeque<Queued>,
     inflight: Option<Inflight>,
     releases: Vec<Release>,
+    returned: Returned,
     /// Last focus read, refreshed while a countdown runs.
     focus: FocusRead,
     focus_pending: bool,
@@ -542,10 +580,12 @@ pub async fn start(cfg: Config) -> std::io::Result<Handle> {
         key: key.clone(),
         rng: cfg.rng.clone(),
         ledger,
+        ledger_hook: cfg.ledger_hook,
         sessions: HashMap::new(),
         queue: VecDeque::new(),
         inflight: None,
         releases: Vec::new(),
+        returned: Returned::default(),
         focus: FocusRead::default(),
         focus_pending: false,
         ticks: 0,
@@ -871,6 +911,7 @@ impl Hub {
                 }
                 self.queue.retain(|q| q.device != id);
                 self.releases.retain(|r| r.device != id);
+                self.returned.forget(&id);
                 if let Err(e) = self.delete_scans_of(&id, true) {
                     tracing::error!("cannot delete ledger rows of a revoked device: {e}");
                 }
@@ -1201,6 +1242,7 @@ impl Hub {
                         }
                         self.queue.retain(|q| q.device != id);
                         self.releases.retain(|r| r.device != id);
+                        self.returned.forget(&id);
                         self.devices.upsert(&public, &info, (self.clock)());
                         self.save_devices();
                         self.pairing = None;
@@ -1355,6 +1397,11 @@ impl Hub {
             Err(e) => {
                 // Without the ledger nothing may be typed.
                 tracing::error!("ledger lookup failed: {e}");
+                self.hand_back_release(
+                    device,
+                    scan.release.as_deref(),
+                    Reason::InjectionUnavailable,
+                );
                 self.ack(
                     &device,
                     seq,
@@ -1376,6 +1423,9 @@ impl Hub {
             }
             Lookup::Requeue | Lookup::New => {}
         }
+        if let Some(hook) = &self.ledger_hook {
+            hook();
+        }
         // Record it as received (or move it back from deferred).
         let recorded = {
             let mut l = self.ledger.lock().unwrap_or_else(|e| e.into_inner());
@@ -1387,12 +1437,27 @@ impl Hub {
         };
         if let Err(e) = recorded {
             tracing::error!("cannot record scan {seq}: {e}");
+            self.hand_back_release(
+                device,
+                scan.release.as_deref(),
+                Reason::InjectionUnavailable,
+            );
             self.ack(
                 &device,
                 seq,
                 Status::Deferred,
                 Some(Reason::InjectionUnavailable),
             );
+            return;
+        }
+        // More of a release already handed back: it goes the same way.
+        let returned = scan
+            .release
+            .as_deref()
+            .and_then(|id| self.returned.reason(&device, id));
+        if let Some(reason) = returned {
+            self.finish_without_typing(&device, seq, Status::Deferred, Some(reason));
+            self.changed();
             return;
         }
         let rendered = match render::render(self.profiles.set(), &scan) {
@@ -1413,6 +1478,8 @@ impl Hub {
             _ => None,
         };
         if let Some(reason) = blocked {
+            // Also the ones that follow: they must not be typed without this one.
+            self.hand_back_release(device, scan.release.as_deref(), reason);
             self.finish_without_typing(&device, seq, Status::Deferred, Some(reason));
             self.changed();
             return;
@@ -1489,6 +1556,13 @@ impl Hub {
         self.request_focus();
     }
 
+    /// Remembers that the release `id`, if that is one, was handed back.
+    fn hand_back_release(&mut self, device: DeviceId, id: Option<&str>, reason: Reason) {
+        if let Some(id) = id {
+            self.returned.add(device, id, reason);
+        }
+    }
+
     fn request_focus(&mut self) {
         if !self.focus_pending {
             self.focus_pending = true;
@@ -1504,6 +1578,7 @@ impl Hub {
         let mut keep = Vec::new();
         for r in self.releases.drain(..) {
             if device.is_none_or(|d| *d == r.device) {
+                self.returned.add(r.device, &r.id, reason);
                 back.extend(r.scans.iter().map(|q| (q.device, q.seq)));
             } else {
                 keep.push(r);
@@ -1513,16 +1588,18 @@ impl Hub {
         // Only scans that were released by the phone: live scans keep their place.
         if device.is_none() {
             if let Some(inflight) = &self.inflight
-                && inflight.scan.release.is_some()
+                && let Some(id) = &inflight.scan.release
             {
+                self.returned.add(inflight.scan.device, id, reason);
                 inflight.control.stop(reason);
             }
             self.queue.retain(|q| {
-                let released = q.release.is_some();
-                if released {
-                    back.push((q.device, q.seq));
-                }
-                !released
+                let Some(id) = &q.release else {
+                    return true;
+                };
+                self.returned.add(q.device, id, reason);
+                back.push((q.device, q.seq));
+                false
             });
         }
         for (d, seq) in back {
@@ -1544,6 +1621,7 @@ impl Hub {
 
     /// Hands back what is left of one release, as `deferred` with [`reason`].
     fn cancel_release_rest(&mut self, device: &DeviceId, id: &str, reason: Reason) {
+        self.returned.add(*device, id, reason);
         let mut back: Vec<u64> = Vec::new();
         self.releases.retain(|r| {
             let hit = r.device == *device && r.id == id;
@@ -1617,6 +1695,7 @@ impl Hub {
                 reason = Some(Reason::FocusChanged);
             }
             if let Some(reason) = reason {
+                self.returned.add(r.device, &r.id, reason);
                 for q in r.scans {
                     self.finish_without_typing(&q.device, q.seq, Status::Deferred, Some(reason));
                 }
@@ -1710,11 +1789,16 @@ impl Hub {
 
     /// Hands every queued scan back as `deferred` (SPEC §6.6 rule 7).
     fn defer_queue(&mut self, reason: Reason) {
+        if let Some(inflight) = &self.inflight {
+            let (device, release) = (inflight.scan.device, inflight.scan.release.clone());
+            self.hand_back_release(device, release.as_deref(), reason);
+        }
         let mut queued: Vec<Queued> = self.queue.drain(..).collect();
         for r in self.releases.drain(..) {
             queued.extend(r.scans);
         }
         for q in queued {
+            self.hand_back_release(q.device, q.release.as_deref(), reason);
             self.finish_without_typing(&q.device, q.seq, Status::Deferred, Some(reason));
         }
     }
@@ -1869,7 +1953,10 @@ impl Hub {
                             (Reason::FocusChanged, None) => self.defer_live_queue(),
                             // The hub already handed back the matching queued scans.
                             (Reason::Paused | Reason::ReleaseCancelled, _) => {}
-                            _ => self.defer_queue(reason),
+                            (_, release) => {
+                                self.hand_back_release(device, release.as_deref(), reason);
+                                self.defer_queue(reason);
+                            }
                         }
                     }
                     _ => {
@@ -1887,7 +1974,11 @@ impl Hub {
                             }
                             // Nothing of what still waits was typed: it goes back saying why,
                             // as when the lock is seen before a scan.
-                            Outcome::LockedPartWay => self.defer_queue(Reason::ScreenLocked),
+                            Outcome::LockedPartWay => {
+                                let reason = Reason::ScreenLocked;
+                                self.hand_back_release(device, release.as_deref(), reason);
+                                self.defer_queue(reason);
+                            }
                             _ => {}
                         }
                     }
@@ -1896,5 +1987,31 @@ impl Hub {
             }
         }
         self.changed();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_so_many_returned_releases_are_remembered_per_phone_the_latest_ones() {
+        let (a, b) = (DeviceId::of(&[1; 32]), DeviceId::of(&[2; 32]));
+        let mut returned = Returned::default();
+        returned.add(b, "other", Reason::Paused);
+        for n in 0..=RETURNED_LIMIT {
+            returned.add(a, &format!("r-{n}"), Reason::ReleaseCancelled);
+        }
+        assert_eq!(returned.reason(&a, "r-0"), None, "the oldest is forgotten");
+        for n in 1..=RETURNED_LIMIT {
+            let id = format!("r-{n}");
+            assert_eq!(returned.reason(&a, &id), Some(Reason::ReleaseCancelled));
+        }
+        // Another phone's are its own, and the first reason of a release stays.
+        assert_eq!(returned.reason(&b, "r-1"), None);
+        returned.add(b, "other", Reason::ScreenLocked);
+        assert_eq!(returned.reason(&b, "other"), Some(Reason::Paused));
+        returned.forget(&b);
+        assert_eq!(returned.reason(&b, "other"), None);
     }
 }

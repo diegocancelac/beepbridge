@@ -68,6 +68,7 @@ impl Pc {
             system_language: "en".into(),
             offset: None,
             log: Default::default(),
+            ledger_hook: None,
         };
         change(&mut config);
         let handle = bb_desktop::start(config)
