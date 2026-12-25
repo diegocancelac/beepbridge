@@ -813,8 +813,13 @@ by eye whether a scan reached the PC:
   not twelve. The same goes for a `sync` that reports many scans typed at once. Scans
   handed back by a cancelled release or a focus change give one pending notice for the
   lot. So does a PC that stops answering in the middle of a release.
-- Sounds are bundled short WAV files with distinct pitch and rhythm (not only volume);
-  haptics use Flutter's built-in `HapticFeedback`.
+- Sounds are bundled short WAV files with distinct pitch and rhythm (not only volume).
+- Vibration on Android drives the system vibrator (a channel to `MainActivity`), not
+  `HapticFeedback`, which obeys the touch vibration setting: one 80 ms pulse, two of 80 ms
+  or one of 500 ms. A new vibration replaces the running one and *pending* comes right after
+  *captured*, so *pending* starts at once with a full pulse: two are felt even so. The usage
+  is hardware feedback from API 33 and communication request before, neither of which touch
+  vibration, silent mode or battery saver silences. iOS uses `HapticFeedback`.
 
 ### 9.3 Background
 
