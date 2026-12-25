@@ -103,7 +103,7 @@ jobs:
         run: |
           code="$(sed -n 's/^version: [^+]*+\([0-9]*\).*/\1/p' mobile/pubspec.yaml)"
           aapt2="$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -name aapt2 | sort -V | tail -n 1)"
-          mkdir -p "$RUNNER_TEMP/unsigned"
+          mkdir -p "$RUNNER_TEMP/unsigned" "$RUNNER_TEMP/unpacked"
           for name in app-arm64-v8a-release app-armeabi-v7a-release app-release; do
             apk="mobile/build/app/outputs/flutter-apk/$name.apk"
             badging="$("$aapt2" dump badging "$apk")"
