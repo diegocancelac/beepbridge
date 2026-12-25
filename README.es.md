@@ -192,8 +192,8 @@ pendientes.
 ### Cola y envío
 
 Sin conexión, o con el tecleo en pausa, los escaneos se quedan en el móvil. Tras una
-interrupción breve, por defecto de hasta 10 segundos, se reenvían solos. Los más antiguos esperan en **Escaneos pendientes**, y los nuevos se
-ponen detrás para que el orden no cambie.
+interrupción breve, por defecto de hasta 10 segundos, se reenvían solos. Los más antiguos esperan
+en **Escaneos pendientes**, y los nuevos se ponen detrás para que el orden no cambie.
 
 1. En **Escaneos pendientes**, elige **Enviar todo** o marca algunos y envíalos.
 2. El ordenador hace una cuenta atrás, de 5 segundos por defecto. Aprovéchala para hacer clic en

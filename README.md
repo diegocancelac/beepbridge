@@ -189,8 +189,8 @@ pending.
 ### Queue and sending
 
 Without a connection, or while typing is paused, scans stay on the phone. After a short
-interruption, by default up to 10 seconds, they are sent again by themselves. Older ones wait in **Pending scans**, and new scans queue
-behind them so the order never changes.
+interruption, by default up to 10 seconds, they are sent again by themselves. Older ones wait in
+**Pending scans**, and new scans queue behind them so the order never changes.
 
 1. On **Pending scans**, choose **Send all** or tick some and send those.
 2. The computer counts down, 5 seconds by default. Click the window you want during that time.
