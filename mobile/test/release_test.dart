@@ -100,6 +100,16 @@ void main() {
   var grace = const Duration(seconds: 10);
   var ids = 0;
 
+  /// How far the phone's clock was moved: the monotonic one does not follow.
+  var moved = Duration.zero;
+  late DateTime start;
+
+  /// The user, or the network, sets the phone's clock. No time passes.
+  void setClock(Duration by) {
+    now = now.add(by);
+    moved += by;
+  }
+
   /// A fixed pause, for checks that something does not happen.
   Future<void> settle() => Future<void>.delayed(const Duration(milliseconds: 20));
 
@@ -114,6 +124,8 @@ void main() {
 
   setUp(() async {
     now = DateTime(2026, 12, 17, 10);
+    start = now;
+    moved = Duration.zero;
     grace = const Duration(seconds: 10);
     ids = 0;
     store = await Store.open(factory: databaseFactoryFfi, path: inMemoryDatabasePath);
@@ -122,6 +134,7 @@ void main() {
       store,
       pc(),
       clock: () => now,
+      monotonic: () => now.difference(start) - moved,
       receivedTimeout: const Duration(seconds: 30),
       graceWindow: () => grace,
       releaseId: () => 'rel-${++ids}',
@@ -229,6 +242,106 @@ void main() {
       await online();
       expect(wire.sent, isEmpty, reason: 'young, but it was cancelled on purpose');
       expect(book.backlog.single.reason, 'release_cancelled');
+    });
+  });
+
+  group('the phone\'s clock', () {
+    /// Two scans taken with no connection, [ago] before it is back.
+    Future<void> heldFor(Duration ago) async {
+      await offlineScans(['A', 'B']);
+      now = now.add(ago);
+    }
+
+    Future<void> expectHeld() async {
+      await online();
+      expect(wire.sent, isEmpty);
+      expect(book.backlog.map((s) => s.seq), [1, 2]);
+    }
+
+    test('set back an hour: an old queue does not pass for a recent one', () async {
+      await heldFor(const Duration(minutes: 1));
+      setClock(const Duration(hours: -1));
+      await expectHeld();
+    });
+
+    test('set back just enough to look recent: still backlog', () async {
+      await heldFor(const Duration(seconds: 30));
+      setClock(const Duration(seconds: -28));
+      await expectHeld();
+    });
+
+    test('set back with no time passed: a negative age is not a recent one', () async {
+      await heldFor(Duration.zero);
+      setClock(const Duration(seconds: -1));
+      await expectHeld();
+    });
+
+    // The same as a phone that slept, where the monotonic clock stands still.
+    test('set forward: backlog', () async {
+      await heldFor(const Duration(seconds: 1));
+      setClock(const Duration(hours: 1));
+      await expectHeld();
+    });
+
+    test('a scan from before the app restarted waits to be sent by hand', () async {
+      await offlineScans(['A', 'B']);
+      final again = ScanBook(store, pc(),
+          clock: () => now,
+          monotonic: () => now.difference(start) - moved,
+          graceWindow: () => grace);
+      addTearDown(again.dispose);
+      await again.load();
+      again.linkState('armed', null, 0, const []);
+      again.linkReady(wire.write);
+      await settle();
+      expect(wire.sent, isEmpty);
+      expect(again.backlog.map((s) => s.seq), [1, 2]);
+
+      await again.release();
+      expect(wire.seqs, [1, 2]);
+    });
+
+    test('the age counts from when the code was read, not from when it was stored', () async {
+      final read = book.stamp();
+      // Its fields take a while, and meanwhile the clock is set back.
+      now = now.add(const Duration(seconds: 15));
+      setClock(const Duration(seconds: -14));
+      await book.capture('A', 'qr', read: read);
+      await online();
+      expect(wire.sent, isEmpty);
+      expect(book.backlog, hasLength(1));
+    });
+
+    /// One scan released, with its countdown announced if [answered].
+    Future<ReleaseRun> released({bool answered = true}) async {
+      await offlineScans(['A']);
+      now = now.add(const Duration(minutes: 1));
+      await online();
+      final run = (await book.release())!;
+      if (answered) book.countdown(run.id, 5, null);
+      return run;
+    }
+
+    for (final answered in [true, false]) {
+      final which = answered ? 'that is over' : 'the PC never answered';
+      test('set back: a new scan does not join a release $which', () async {
+        await released(answered: answered);
+        now = now.add(const Duration(seconds: 8));
+        setClock(const Duration(hours: -1));
+        expect(book.countingDown, isEmpty);
+        await book.capture('B', 'qr');
+        expect(wire.sent.last, (2, null));
+      });
+    }
+
+    test('setting it during a countdown neither ends the countdown nor stretches it', () async {
+      final run = await released();
+      now = now.add(const Duration(seconds: 1));
+      setClock(const Duration(hours: 1));
+      await book.capture('B', 'qr');
+      expect(wire.sent.last, (2, run.id));
+      setClock(const Duration(hours: -2));
+      expect(book.countingDown.single.left, const Duration(seconds: 4));
     });
   });
 
@@ -493,9 +606,9 @@ void main() {
       expect(book.countingDown, isEmpty, reason: 'no answer from the PC yet');
       book.countdown(run.id, 5, 'Notepad');
       expect(book.countingDown.single.target, 'Notepad');
-      expect(book.countingDown.single.left(now), const Duration(seconds: 5));
+      expect(book.countingDown.single.left, const Duration(seconds: 5));
       now = now.add(const Duration(seconds: 2));
-      expect(book.countingDown.single.left(now), const Duration(seconds: 3));
+      expect(book.countingDown.single.left, const Duration(seconds: 3));
       // The user changed window: the PC says so, the phone shows the new target.
       book.countdown(run.id, 3, 'Browser');
       expect(book.countingDown.single.target, 'Browser');

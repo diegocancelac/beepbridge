@@ -105,7 +105,7 @@ class _CountdownBannersState extends State<CountdownBanners> {
           AttentionBanner(
             key: ValueKey('countdown-${r.id}'),
             icon: Icons.timer,
-            text: _text(l, r, DateTime.now()),
+            text: _text(l, r),
             actions: [
               if (widget.book.canCancelRelease)
                 BannerButton(
@@ -121,8 +121,8 @@ class _CountdownBannersState extends State<CountdownBanners> {
     );
   }
 
-  String _text(L l, ReleaseRun r, DateTime now) {
-    final seconds = (r.left(now).inMilliseconds / 1000).ceil();
+  String _text(L l, ReleaseRun r) {
+    final seconds = (r.left.inMilliseconds / 1000).ceil();
     final target = r.target;
     return target == null || target.isEmpty
         ? l.countdownBannerNoTarget(r.count, seconds)

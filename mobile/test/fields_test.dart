@@ -195,7 +195,7 @@ void main() {
       expect(events, isEmpty);
     });
 
-    test('values are saved with the scan and sent after a restart without a connection', () async {
+    test('values are saved with the scan and go with it when sent after a restart', () async {
       await fillBatch(shelfValue: 'B');
       final s = await book.capture('A', 'qr', each: {'qty': '3'});
       expect(s.state, ScanState.unsent);
@@ -204,7 +204,8 @@ void main() {
       await restart();
       expect(book.backlog.single.fields, s.fields);
       goOnline();
-      await Future<void>.delayed(const Duration(milliseconds: 100));
+      // From before the restart: only by hand.
+      await book.release();
       expect(written.single.fields, s.fields);
     });
 

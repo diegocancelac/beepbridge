@@ -375,7 +375,8 @@ past the 2 s wait), `profile_missing`, `missing_field`,
 `charset`, `too_long`, `binary`, `queue_full`, `crashed` and `purged` (both only with
 `uncertain`). Protocol 1.1 adds `focus_changed` (the focused window changed or could not
 be verified where focus is watched) and `release_cancelled`, both with `deferred`.
-`focus_changed` also comes with `uncertain`: typing stopped part way through the scan,
+`focus_changed` with `deferred` also covers a PC that slept or whose clock jumped (§6.6
+rule 8). `focus_changed` also comes with `uncertain`: typing stopped part way through the scan,
 for a change of window (§7.1) or, on a backend without a focus watch, a locked screen
 (§7.2). `missing_field` means a field of the profile has no value that fits it (§8);
 `too_long` also covers a field value over its limit. A peer that does not know a reason reads it as `other`.
@@ -391,6 +392,10 @@ apps tell the user which one to update.
 ### 6.4 Keepalive and reconnection
 
 - `ping` every 5 s when idle; the connection is dead after 15 s without any frame.
+- The PC counts those 15 s on the wall clock too, because the timer may stand still while it
+  sleeps and, on waking, can hand over a frame that was waiting before it expires. A frame
+  that arrives more than 15 s after the one before it, or with the clock set back, is not
+  processed and the connection is closed (§6.6 rule 8).
 - The phone reconnects while in the foreground: last working address first, then the
   other addresses from pairing, then mDNS lookup by PC ID. Backoff 0.5, 1, 2, 4, 8 s,
   then every 10 s, with ±20 % jitter. Returning to the foreground retries immediately.
@@ -482,7 +487,15 @@ it can type now, which bounds how stale anything it types can be.
    counted from capture), they are resent automatically, in `seq` order, as live scans.
    This covers Wi-Fi roaming hiccups during a burst. 0 turns it off. A scan the PC handed
    back as `release_cancelled` or `focus_changed` is never resent by this rule: someone
-   stopped it on purpose, so it is backlog whatever its age.
+   stopped it on purpose, or the PC cannot vouch for the window, so it is backlog whatever
+   its age.
+   - **Two clocks have to agree** that a scan is that young: the phone's own, with an age
+     that is not negative, and a monotonic one counted from when the code was read. The
+     first can be set back, which would make an old queue look recent; the second stands
+     still while an Android phone sleeps.
+   - A scan from before the app was last started has no monotonic mark: it waits in the
+     backlog until it is sent by hand. So does one of a PC the user switched away from and
+     back to.
 3. **Backlog**: otherwise the pending scans become backlog. Nothing is typed. The phone
    shows a banner: "12 pending scans for Office-PC — Review / Send / Discard".
 4. While a backlog exists, **new scans join the end of the backlog** instead of being
@@ -492,7 +505,9 @@ it can type now, which bounds how stale anything it types can be.
    scan of a new ID opens a **countdown** (default 5 s, setting 3–15 s) and the PC answers
    `countdown`; scans that arrive with the same ID while it runs join it, and the phone
    uses that: a scan captured while its own countdown still has time left carries the same
-   release ID, so it is typed after the ones it follows, not before them. The PC shows a
+   release ID, so it is typed after the ones it follows, not before them. The phone times
+   that on its monotonic clock, so that setting its clock does not make a release that is
+   over take new scans. The PC shows a
    notice, a banner in its window and a tray menu entry "Cancel scheduled typing", and the
    phone shows its own with "Cancel": "Typing 12 scans in 5 s into: *window title*". When
    it ends, the scans enter the global FIFO as one contiguous block and are typed one
@@ -501,8 +516,8 @@ it can type now, which bounds how stale anything it types can be.
    countdowns end. Live scans are never held by a countdown.
    - **Saved once, then written.** The phone stores every scan of the release as `sent` in
      one transaction and then writes them all without waiting in between. Saving them one at
-     a time could outlast the countdown, and the PC, which forgets a release that is over or
-     cancelled, would open a new countdown for the rest and type it into whatever window is
+     a time could outlast the countdown, and the PC, which forgets a release that has been
+     typed, would open a new countdown for the rest and type it into whatever window is
      in front by then. If the connection is lost or replaced during the save, none is
      written and all go back to the backlog. If a write fails, that scan stays `sent` and the
      ones after it go back to the backlog. If the app dies between the save and the writes,
@@ -519,8 +534,14 @@ it can type now, which bounds how stale anything it types can be.
      finishes. A scan waiting for physical modifiers is still eligible to be handed
      back, including when it is cancelled by `seq`. A scan captured after the phone
      cancelled, which would have joined the release, stays in the backlog as
-     `release_cancelled`: the PC keeps no memory of a cancelled release, so a scan sent
-     after the `cancel` would start a new countdown.
+     `release_cancelled` without being sent.
+   - **A release handed back is not opened again.** Scans can still be on their way when
+     it happens (the PC records them one by one, and a disk can be slow), and the phone may
+     add one to a release it does not yet know is over. Whatever arrives with its ID is
+     `deferred` for the same reason, with no countdown and nothing typed: cancelled on the
+     PC or the phone, a change of window, a pause, the lock, the queue limit. The PC
+     remembers the last 32 such releases of each phone, by number and not by time, until it
+     stops. A release that was typed to the end is not among them.
    - **The phone drops** during the countdown: the release is cancelled the same way. A
      drop after the countdown ended changes nothing: the scans were released, and `sync`
      says what happened when the phone returns.
@@ -541,6 +562,24 @@ it can type now, which bounds how stale anything it types can be.
    back as `deferred` with the reason. When the PC is armed again, rule 2 or 3 applies by
    age. A restart of the PC hands back everything that was waiting (`received` becomes
    `deferred` on start, §6.5).
+
+8. **The PC slept, or its clock jumped.** What was waiting by then may have been meant for
+   a window of long ago. The PC watches its wall clock, which counts the time asleep on
+   every platform: before acting on anything, and at least four times a second, it checks
+   that the clock has not moved on by more than 15 s, or back at all, since it last looked.
+   If it has:
+   - every release, every queued scan and a profile test still counting down are handed
+     back, as `deferred` / `focus_changed`, which the phone never resends by itself;
+   - a scan that has not typed its first key is stopped the same way, also if its `typing`
+     is already written (§6.5): the typing thread looks at the clock again before that key.
+     A scan already being typed is not interrupted by this rule; the focus watch and the
+     lock checks of §7 still apply to it;
+   - the connections are closed, and what they still carried is not processed. The phones
+     connect again and `sync` says what became of each scan: the ones never processed come
+     back `unknown` and follow rules 2 and 3.
+
+   A clock stepped by NTP at worst does the same: it closes connections and hands the queue
+   back, and never makes the PC type.
 
 The Wayland portal and uinput backends give no focused-window information. They use the
 countdown without a focus watch.
@@ -1142,9 +1181,15 @@ The CSV scan log is not settings and lives in the user's documents folder (§10.
 |---|---|
 | Scan accepted → typed on PC (13-digit code, default settings, same LAN, idle queue) | < 300 ms p95 |
 | Phone cold start → camera ready (mid-range Android) | < 1.5 s |
-| Desktop idle with window closed | < 25 MB RSS, ~0 % CPU |
+| Desktop idle with window closed, Linux | ~0 % CPU. Memory has no target: 164 MB resident, 38 MB of its own, as measured |
 | Desktop installer / `.deb` | < 12 MB |
 | Android APK per ABI | < 30 MB |
+
+The memory figures are what a release build takes on Linux once the window has been closed
+and the webview renderer is gone: `VmRSS` (resident, shared libraries included) and `RssAnon`
+(the process's own) in `/proc/<pid>/status` of the `beepbridge` process. The WebKit network
+process that stays beside it is not counted. `docs/testing/window-memory.md` shows how to see
+what closing the window gives back.
 
 The typing target covers a 13-digit code only. With longer codes the time grows with the
 delay between characters (15 ms by default on Windows).
@@ -1318,9 +1363,12 @@ not been tried on a device.
   (no lost and no duplicated row), locked log file rollover, unwritable folder (typing
   continues, warnings raised, pending rows written in order on recovery), log switched
   off (no row data kept), a folder that does not answer (typing and `ack` go on), rows
-  kept when a phone is removed, upgrade from the previous ledger schema.
+  kept when a phone is removed, upgrade from the previous ledger schema, a release handed
+  back while its scans are still arriving (slow ledger), a PC that slept or whose clock was
+  set (fake clock: nothing is typed).
 - Phone: feedback mapping (each scan outcome plays the right sound and notice; pending
-  and failed never use the sent sound).
+  and failed never use the sent sound), and the grace window with the phone's clock set
+  back or forward, and across a restart of the app.
 - Injectors: manual test checklist per OS (no CI display server for all of them).
 - Phone: widget tests for state rendering and dedup logic; integration test against a
   desktop core running in CI; history deletion and retention (nothing open is removed,

@@ -27,6 +27,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use crate::ledger::Ledger;
 use crate::localtime::{self, Offset};
 use crate::render::Rendered;
+use crate::watch::Watch;
 
 /// How long to wait for physical modifier keys to be released (SPEC §7).
 pub const MODIFIER_WAIT: Duration = Duration::from_secs(2);
@@ -112,6 +113,8 @@ pub struct Job {
     /// The row for the scan log, stored with `typing` if the log is on.
     pub log_row: Option<String>,
     pub(crate) control: Arc<ScanControl>,
+    /// [`Watch::jumps`] when the hub handed the scan over.
+    pub(crate) jumps: u64,
 }
 
 /// The focused window as the injector sees it. Never logged: titles can hold anything.
@@ -171,7 +174,7 @@ pub enum TypistEvent {
 enum Cmd {
     Type(Box<Job>),
     /// "Test in 5 s" of the profile editor: same safety checks, no ledger.
-    Test(Box<Rendered>, u32, Arc<ScanControl>),
+    Test(Box<Rendered>, u32, Arc<ScanControl>, u64),
     Prepare,
     ResetPermission,
     ReadFocus,
@@ -198,10 +201,11 @@ impl Typist {
         ledger: Arc<Mutex<Ledger>>,
         self_focused: Arc<AtomicBool>,
         events: UnboundedSender<TypistEvent>,
-        clock: Clock,
+        watch: Arc<Watch>,
         offset: Offset,
     ) -> Self {
         let (tx, rx) = mpsc::channel::<Cmd>();
+        let clock = watch.clock.clone();
         let handle = thread::Builder::new()
             .name("bb-typist".into())
             .spawn(move || {
@@ -221,7 +225,7 @@ impl Typist {
                                 &ledger,
                                 &self_focused,
                                 &job,
-                                &clock,
+                                &watch,
                                 &offset,
                                 &events,
                             );
@@ -239,13 +243,14 @@ impl Typist {
                                 }
                             }
                         }
-                        Cmd::Test(rendered, char_delay, control) => {
+                        Cmd::Test(rendered, char_delay, control, jumps) => {
                             let outcome = run_test(
                                 &mut *injector,
                                 &self_focused,
                                 &rendered,
                                 char_delay,
                                 &control,
+                                &|| watch.jumped_since(jumps),
                                 &events,
                             );
                             let _ = events.send(TypistEvent::TestDone(outcome));
@@ -279,10 +284,11 @@ impl Typist {
         rendered: Rendered,
         char_delay_ms: u32,
         control: Arc<ScanControl>,
+        jumps: u64,
     ) {
         let _ = self
             .tx
-            .send(Cmd::Test(Box::new(rendered), char_delay_ms, control));
+            .send(Cmd::Test(Box::new(rendered), char_delay_ms, control, jumps));
     }
 
     /// Asks for the focused window; the answer comes as [`TypistEvent::Focus`], after any
@@ -367,6 +373,7 @@ fn run_test(
     rendered: &Rendered,
     char_delay_ms: u32,
     control: &ScanControl,
+    stale: &dyn Fn() -> bool,
     events: &UnboundedSender<TypistEvent>,
 ) -> Outcome {
     if let Err(reason) = preflight(inj, self_focused, events, || control.stop_reason()) {
@@ -382,6 +389,7 @@ fn run_test(
             inj,
             self_focused,
             control,
+            stale,
             &rendered.actions,
             char_delay,
             expected.as_deref(),
@@ -511,11 +519,12 @@ fn pieces(actions: &[Action], max_units: usize) -> Vec<Action> {
 ///
 /// The delays that lead the scan are waited for here and not by the backend, so that the
 /// checks of P6 can be made again between them and the first key. `control` can stop it
-/// until that key.
+/// until that key, and so can `stale`: the clock jumped since the hub handed it over.
 fn type_watched(
     inj: &mut dyn Injector,
     self_focused: &AtomicBool,
     control: &ScanControl,
+    stale: &dyn Fn() -> bool,
     actions: &[Action],
     char_delay_ms: u32,
     expected: Option<&str>,
@@ -553,6 +562,9 @@ fn type_watched(
                 if waited || paused {
                     look_again(inj, self_focused).map_err(Stop::Refused)?;
                 }
+                if stale() {
+                    return Err(Stop::Refused(Reason::FocusChanged));
+                }
                 control.begin().map_err(Stop::Refused)?;
                 (looked, paused) = (Instant::now(), false);
             }
@@ -575,10 +587,11 @@ fn run(
     ledger: &Mutex<Ledger>,
     self_focused: &AtomicBool,
     job: &Job,
-    clock: &Clock,
+    watch: &Watch,
     offset: &Offset,
     events: &UnboundedSender<TypistEvent>,
 ) -> (Outcome, Option<String>) {
+    let clock = &watch.clock;
     let target = match preflight(inj, self_focused, events, || job.control.stop_reason()) {
         Ok(t) => t,
         Err(reason) => return (Outcome::Refused(reason), None),
@@ -616,6 +629,7 @@ fn run(
             inj,
             self_focused,
             &job.control,
+            &|| watch.jumped_since(job.jumps),
             &job.rendered.actions,
             char_delay,
             expected.as_deref(),
@@ -692,12 +706,17 @@ mod tests {
         }
     }
 
+    /// A clock that never moves.
+    fn still() -> Watch {
+        Watch::new(Arc::new(|| 0))
+    }
+
     #[test]
     fn the_character_delay_is_the_larger_of_the_setting_and_the_profile() {
         let device = DeviceId::of(&[1; 32]);
         let ledger = Mutex::new(Ledger::in_memory().unwrap());
         let self_focused = AtomicBool::new(false);
-        let clock: Clock = Arc::new(|| 0);
+        let watch = still();
         let offset: Offset = Arc::new(|_| 0);
         let (events, _rx) = tokio::sync::mpsc::unbounded_channel();
 
@@ -723,6 +742,7 @@ mod tests {
                 &rendered,
                 setting,
                 &ScanControl::default(),
+                &|| false,
                 &events,
             );
             assert_eq!((outcome, probe.0), (Outcome::Typed, Some(expected)));
@@ -741,6 +761,7 @@ mod tests {
                 expect_focus: None,
                 log_row: None,
                 control: Arc::default(),
+                jumps: watch.jumps(),
             };
             let mut probe = DelayProbe::default();
             let (outcome, _) = run(
@@ -748,7 +769,7 @@ mod tests {
                 &ledger,
                 &self_focused,
                 &job,
-                &clock,
+                &watch,
                 &offset,
                 &events,
             );
@@ -830,8 +851,9 @@ mod tests {
             expect_focus: expect_focus.map(str::to_owned),
             log_row: None,
             control: Arc::default(),
+            jumps: 0,
         };
-        let clock: Clock = Arc::new(|| 0);
+        let watch = still();
         let offset: Offset = Arc::new(|_| 0);
         let (events, _rx) = tokio::sync::mpsc::unbounded_channel();
         let (outcome, _) = run(
@@ -839,12 +861,68 @@ mod tests {
             &ledger,
             &AtomicBool::new(false),
             &job,
-            &clock,
+            &watch,
             &offset,
             &events,
         );
         let entry = ledger.lock().unwrap().get(&device, 1).unwrap().unwrap();
         (outcome, entry.status)
+    }
+
+    #[test]
+    fn a_scan_handed_over_before_a_clock_jump_is_not_typed_seen_by_the_hub_or_not() {
+        let device = DeviceId::of(&[1; 32]);
+        let offset: Offset = Arc::new(|_| 0);
+        let (events, _rx) = tokio::sync::mpsc::unbounded_channel();
+        for seen_by_the_hub in [false, true] {
+            let now = Arc::new(std::sync::atomic::AtomicI64::new(0));
+            let c = now.clone();
+            let watch = Watch::new(Arc::new(move || c.load(Ordering::SeqCst)));
+            let ledger = Mutex::new(Ledger::in_memory().unwrap());
+            ledger
+                .lock()
+                .unwrap()
+                .insert_received(&device, 1, 0)
+                .unwrap();
+            let job = Job {
+                device,
+                seq: 1,
+                rendered: Rendered {
+                    actions: vec![text("123")],
+                    char_delay_ms: 0,
+                    scan_delay_ms: 0,
+                    fields: vec![],
+                },
+                char_delay_ms: 0,
+                scan_delay_ms: 0,
+                expect_focus: None,
+                log_row: None,
+                control: Arc::default(),
+                jumps: watch.jumps(),
+            };
+            now.store(25_000, Ordering::SeqCst);
+            if seen_by_the_hub {
+                assert!(watch.look());
+            }
+            let mut inj = RecordingInjector::new();
+            let (outcome, _) = run(
+                &mut inj,
+                &ledger,
+                &AtomicBool::new(false),
+                &job,
+                &watch,
+                &offset,
+                &events,
+            );
+            assert_eq!(
+                outcome,
+                Outcome::Refused(Reason::FocusChanged),
+                "seen: {seen_by_the_hub}"
+            );
+            assert_eq!(inj.with(|s| s.typed_text()), "");
+            let entry = ledger.lock().unwrap().get(&device, 1).unwrap().unwrap();
+            assert_eq!(entry.status, Status::Received);
+        }
     }
 
     fn locks_meanwhile(held: usize, blind_read: usize) -> LocksAfterTheFirstLook {
@@ -905,6 +983,7 @@ mod tests {
             &rendered,
             0,
             &ScanControl::default(),
+            &|| false,
             &events,
         );
         assert_eq!(outcome, Outcome::Refused(Reason::ScreenLocked));
@@ -995,6 +1074,7 @@ mod tests {
             inj,
             &AtomicBool::new(false),
             &ScanControl::default(),
+            &|| false,
             actions,
             char_delay_ms,
             Some("win-1"),
@@ -1029,6 +1109,7 @@ mod tests {
             &mut inj,
             &AtomicBool::new(false),
             &ScanControl::default(),
+            &|| false,
             &actions,
             0,
             Some("win-1"),
@@ -1047,6 +1128,7 @@ mod tests {
                 &mut inj,
                 &AtomicBool::new(false),
                 &ScanControl::default(),
+                &|| false,
                 &actions,
                 0,
                 Some("win-1")
@@ -1065,6 +1147,7 @@ mod tests {
             &mut inj,
             &AtomicBool::new(false),
             &ScanControl::default(),
+            &|| false,
             &[text("abc")],
             0,
             Some("win-1"),
@@ -1119,6 +1202,7 @@ mod tests {
                 &mut inj,
                 &AtomicBool::new(false),
                 &ScanControl::default(),
+                &|| false,
                 &actions,
                 0,
                 None
@@ -1200,6 +1284,7 @@ mod tests {
                 &mut Unable(backend),
                 &AtomicBool::new(false),
                 &ScanControl::default(),
+                &|| false,
                 &[text("a")],
                 0,
                 expected,

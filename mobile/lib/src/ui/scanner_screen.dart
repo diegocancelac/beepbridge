@@ -315,7 +315,7 @@ class ScannerScreenState extends State<ScannerScreen> {
   /// then in no queue and nothing of it is sent.
   Future<bool> _takeWithFields(
       ScanBook book, PhoneProfile profile, String value, String format) async {
-    final readAt = DateTime.now();
+    final read = book.stamp();
     final l = L.of(context);
     book.announceRead();
     var each = const <String, String>{};
@@ -346,7 +346,7 @@ class ScannerScreenState extends State<ScannerScreen> {
     changed = changed || (!cancelled && _changed(book, profile));
     if (!cancelled && !changed) {
       try {
-        await book.capture(value, format, each: each, of: profile, at: readAt, announce: false);
+        await book.capture(value, format, each: each, of: profile, read: read, announce: false);
         return true;
       } on FieldsIncomplete {
         changed = true;
