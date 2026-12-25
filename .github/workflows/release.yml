@@ -45,10 +45,10 @@ jobs:
       - name: Every manifest (and the tag) carries the same version
         id: check
         env:
-          # TEMPORARY: pretend this run is for a tag, to see the check fail on a mismatch.
+          # TEMPORARY: pretend this run is for a tag, to see signing fail without the secrets.
           EVENT: push
           REF_TYPE: tag
-          REF_NAME: v9.9.9
+          REF_NAME: v1.0.0
         run: |
           # Only a pushed tag releases; a manual run on a tag is still a test run.
           if [ "$EVENT" = push ] && [ "$REF_TYPE" = tag ]; then
