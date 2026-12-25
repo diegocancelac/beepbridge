@@ -173,7 +173,7 @@ display name `BeepBridge` instead (§12). The mDNS service type is `_beepbridge.
 ├── docs/
 │   ├── SPEC.md                 This file
 │   ├── protocol.md             Wire format reference, generated from core tests (phase 1)
-│   ├── testing/                Manual test checklists per phase and platform
+│   ├── testing/                Manual test checklists
 │   ├── releasing.md            Signing key, secrets and release steps
 │   └── adr/                    Short decision records for changes to this spec (created when one is needed)
 ├── core/
@@ -1121,7 +1121,7 @@ delay between characters (15 ms by default on Windows).
 Owner pushes a tag `vX.Y.Z`; `release.yml` builds everything and attaches it to a
 **draft** GitHub release with `SHA256SUMS`. The owner reviews and publishes; the workflow
 never does. Run by hand (`workflow_dispatch`), it builds the same files and only uploads them
-as workflow artifacts, kept 30 days, for the checklist in `docs/testing/phase-4.md`. Steps,
+as workflow artifacts, kept 30 days, for the checklist in `docs/testing/v1.md`. Steps,
 signing key and secrets: `docs/releasing.md`.
 
 | Artifact | Build | Signing |
@@ -1237,8 +1237,7 @@ Each phase ends with a usable build and updated docs.
 
 Status: implemented. Protocol 1.1 (additive over 1.0: `cancel{release}`, the reasons
 `focus_changed` and `release_cancelled`) is described in §6 and `docs/protocol.md`; manual
-checks per block and system are in `docs/testing/phase-2.md`. iOS was not tested in this
-phase (phase 4).
+checks are in `docs/testing/v1.md`. iOS was not tested in this phase (phase 4).
 
 - Burst mode, aim window, duplicate guard.
 - Offline queue, grace window, backlog with release and 5 s countdown, focus watch
@@ -1251,7 +1250,7 @@ phase (phase 4).
 
 ### Phase 3 — Fields and CSV
 
-Status: implemented; manual checks in `docs/testing/phase-3.md`.
+Status: implemented; manual checks in `docs/testing/v1.md`.
 
 - Field definitions, `each`/`batch` modes, batch lifecycle on the phone.
 - CSV scan log on the PC, on by default (§10.1), with the failure warnings and
@@ -1260,8 +1259,8 @@ Status: implemented; manual checks in `docs/testing/phase-3.md`.
 
 ### Phase 4 — Releases
 
-Status: implemented; manual checks in `docs/testing/phase-4.md`. The iOS app builds in CI
-and has not been tried on a device.
+Status: implemented; manual checks in `docs/testing/v1.md`. The iOS app builds in CI and has
+not been tried on a device.
 
 - `release.yml`, signing secrets, packaging, NSIS firewall rule, README install guides
   (AltStore, SmartScreen, Gatekeeper and Accessibility after updates, Wayland

@@ -2,7 +2,7 @@ name: Release
 
 # A tag vX.Y.Z pushed by the owner builds every artifact and attaches them to a DRAFT release;
 # nothing is ever published from here. Run by hand, it builds the same and only uploads workflow
-# artifacts, to go through the checklists (docs/testing/phase-4.md).
+# artifacts, to go through the checklist (docs/testing/v1.md).
 on:
   push:
     tags: ["v[0-9]+.[0-9]+.[0-9]+"]

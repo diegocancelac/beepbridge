@@ -18,7 +18,7 @@ For each step, add up the app process and the webview processes it started.
 3. Open the window from the tray menu. A new window loads; memory goes back up.
 
 Also check that nothing stops while the window is closed: pair or scan from a phone, or
-run `fake_phone` (see `manual-injectors.md`), and the scan is typed.
+run `fake_phone` (see [CONTRIBUTING](../../CONTRIBUTING.md#development)), and the scan is typed.
 
 ## Windows
 
