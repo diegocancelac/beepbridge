@@ -17,6 +17,48 @@ contradicts it, update the spec in the same pull request (or add a short record 
 
 Priorities, in order: reliability, lightness, features.
 
+## Development
+
+The [README](README.md#building-from-source) lists what to install. `mobile/README.md` covers
+the phone app.
+
+```sh
+(cd desktop && npm ci && npx tauri dev)   # the desktop app, reloading as you edit
+```
+
+Without a phone, two command-line tools stand in for either end:
+
+```sh
+cargo run -p bb-desktop --example fake_phone -- pair 'beepbridge://pair?…'   # link from the window
+cargo run -p bb-desktop --example fake_phone -- scan 8412345678905 'Ñandú €5'
+cargo run -p bb-desktop --example headless_pc
+```
+
+`fake_phone release A B C` sends a queue with its countdown, and `release --cancel-after 2 A B C`
+cancels it after 2 s.
+
+Icons are generated from `assets/icon/icon.png`, never drawn: `npx tauri icon
+../assets/icon/icon.png -o src-tauri/icons` in `desktop/`, and `dart run flutter_launcher_icons`
+in `mobile/`.
+
+Manual checks on real devices are in [`docs/testing/v1.md`](docs/testing/v1.md), and releases are
+described in [`docs/releasing.md`](docs/releasing.md).
+
+## Test builds
+
+Every pull request and every push to `main` builds artifacts in GitHub Actions (CI workflow →
+run → Artifacts, kept 3 days):
+
+- `beepbridge-android-<sha>.apk`, signed with a fixed **test** key: a newer test APK installs
+  over the previous one. It is not the release key, so uninstall a test build before installing
+  a release, which deletes pairings and pending scans.
+- `beepbridge-windows-x64-<sha>.exe`, portable and unsigned.
+- `beepbridge-macos-universal-<sha>.zip`, with `BeepBridge.app` signed ad hoc.
+
+The warnings and permissions of the [installation steps](README.md#installation) apply to them
+too. There is no Linux artifact: build it. A phone in a virtual machine needs bridged
+networking.
+
 ## Code
 
 - Protocol, pairing, crypto, framing and message validation live only in
