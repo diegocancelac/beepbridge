@@ -1105,7 +1105,7 @@ The CSV scan log is not settings and lives in the user's documents folder (§10.
 | Phone cold start → camera ready (mid-range Android) | < 1.5 s |
 | Desktop idle with window closed | < 25 MB RSS, ~0 % CPU |
 | Desktop installer / `.deb` | < 12 MB |
-| Android APK per ABI | < 25 MB |
+| Android APK per ABI | < 30 MB |
 
 The typing target covers a 13-digit code only. With longer codes the time grows with the
 delay between characters (15 ms by default on Windows).
