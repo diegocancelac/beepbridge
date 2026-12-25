@@ -20,6 +20,14 @@ env:
   NDK_VERSION: "28.2.13676358"
 
 jobs:
+  versions:
+    name: Versions match
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      # The same check a release tag runs, so a mismatch shows in the pull request.
+      - run: node .github/scripts/check-versions.mjs
+
   ui:
     name: Desktop UI (svelte-check, build)
     runs-on: ubuntu-24.04

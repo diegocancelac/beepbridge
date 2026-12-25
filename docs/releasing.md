@@ -65,7 +65,7 @@ otherwise with the test key, with `-testkey` in the file names.
 3. Check: `node .github/scripts/check-versions.mjs vX.Y.Z`.
 4. Merge the pull request.
 5. Run the Release workflow by hand on `main` and go through
-   [`testing/phase-4.md`](testing/phase-4.md) with its artifacts.
+   [`testing/v1.md`](testing/v1.md) with its artifacts.
 6. Tag and push: `git tag vX.Y.Z && git push origin vX.Y.Z`.
 7. When the workflow is green, open the draft release, compare the APK certificate
    fingerprint in the run summary with yours, complete the notes and publish.

@@ -14,6 +14,10 @@ Everything happens on the local network. There are no accounts, no cloud service
 telemetry and no ads. The apps never open a connection to anything other than a paired
 peer on the LAN.
 
+One known exception comes from a dependency: on Android, ML Kit (the barcode reader) sends
+Google usage metrics, never images or decoded codes, and the app has no switch for it
+([data disclosure](https://developers.google.com/ml-kit/android-data-disclosure)).
+
 Priorities, in order: **reliability** (never type twice, never type in the wrong place,
 never claim something was typed when it was not), then **lightness** (small binaries,
 low idle CPU and memory, few dependencies), then features.
@@ -130,13 +134,17 @@ Decided in the review of v0.1:
 
 ### 3.1 Toolchain
 
-Source `~/development/beepbridge-env.sh` for local work. Versions at the time of
-writing: Flutter 3.50 (stable) / Dart 3.14, Rust 1.100, JDK 17, Android NDK
-28.2.13676358 (Flutter's default for this release), `cargo-ndk`, and the Rust targets
-`aarch64-linux-android`, `armv7-linux-androideabi`, `x86_64-linux-android` and
-`i686-linux-android`. iOS targets (`aarch64-apple-ios`, `aarch64-apple-ios-sim`) are
-only usable on macOS and are built in CI. CI pins the same versions, except that cargokit
-builds `bb_ffi` for the phone with the `stable` Rust toolchain.
+Local work needs, with `flutter`, `java` and `cargo` on the `PATH`, the versions at the
+time of writing:
+
+- Rust 1.100 through rustup, and Node 24 for the desktop UI. On Debian and Ubuntu, the
+  packages listed in the README.
+- For the phone app: Flutter 3.50 (stable) / Dart 3.14, JDK 17, and the Android SDK with NDK
+  28.2.13676358 (Flutter's default for this release).
+
+cargokit builds `bb_ffi` for the phone with the `stable` Rust toolchain and adds the targets
+it needs to it. iOS builds need macOS with Xcode and are done in CI. CI pins the same
+versions, except for that `stable` toolchain.
 
 ### 3.2 Platform support
 
@@ -165,7 +173,7 @@ display name `BeepBridge` instead (§12). The mDNS service type is `_beepbridge.
 ├── docs/
 │   ├── SPEC.md                 This file
 │   ├── protocol.md             Wire format reference, generated from core tests (phase 1)
-│   ├── testing/                Manual test checklists per phase and platform
+│   ├── testing/                Manual test checklists
 │   ├── releasing.md            Signing key, secrets and release steps
 │   └── adr/                    Short decision records for changes to this spec (created when one is needed)
 ├── core/
@@ -452,7 +460,8 @@ typed" only changes the phone's record. An `uncertain` scan is dealt with once: 
 of the two, neither applies to it again.
 
 The phone excludes its database and keys from OS backups, so a restore cannot bring back
-old `seq` counters under a key the PC still knows.
+old `seq` counters under a key the PC still knows. **Known gap:** on iOS only the key is kept
+out; the database is in the app's Documents directory and nothing excludes it from backups.
 
 Result: a scan is typed at most once. A crash in the window between injecting and
 recording, or a retransmission older than the ledger's memory, is surfaced as
@@ -820,8 +829,8 @@ values of the batch fields and the last value of each field (per PC), `seq` coun
 paired PCs (name, addresses, port, public key, active profile), cached profiles, and
 settings in a key-value table (one store, one fewer dependency than shared
 preferences). Secure storage: the phone's private key (device-only keychain item on
-iOS). All of it is excluded from OS backups (§6.5); on Android with `allowBackup=false`
-and data extraction rules that exclude every domain.
+iOS). All of it is meant to be excluded from OS backups (see §6.5 for the gap on iOS); on
+Android with `allowBackup=false` and data extraction rules that exclude every domain.
 
 Each scan also keeps the **profile name and field labels** it was taken with, so that
 history and exports still name them after the profile is changed or deleted on the PC; a
@@ -1027,7 +1036,7 @@ default** and can be switched off in Settings.
 
 ### 11.2 Desktop
 
-Tray icon reflects state: idle (no phones), connected, typing, paused, attention needed
+Tray icon reflects state: idle (no phones), connected, paused, attention needed
 (missing permission, uncertain scans, scan log not writable). Tray menu: status line,
 Pause/Resume typing,
 Cancel scheduled typing (enabled while a countdown runs, when the icon also shows
@@ -1049,18 +1058,19 @@ Window sections:
    edit, reorder, delete), code rules; live preview of the rendered sequence; "Test in 5 s"
    types a sample code. Deleting a field that a token uses asks first and removes its
    tokens too.
-4. **Settings**: language, theme, port, mDNS, accept non-private networks, start at
-   login, typing delays, backlog countdown (default 5 s), scan log on/off (default on)
-   and folder, CSV
-   separator and formula guard, Linux backend (auto/X11/portal/uinput) and "reset
-   Wayland permission", diagnostic log folder. The About screen is a discreet entry at the
-   bottom of the navigation (§18).
+4. **Settings**: language, theme, PC name, port, mDNS, accept non-private networks,
+   typing delays, backlog countdown (default 5 s), scan log on/off (default on) and folder,
+   CSV separator and formula guard, Linux backend (auto/X11/portal/uinput) and "reset
+   Wayland permission". The About screen is a discreet entry at the bottom of the
+   navigation (§18).
 5. **First-run checks**: Wayland permission, tray availability (GNOME without
    AppIndicator: explain and keep the window as the fallback UI), scan log folder
    writable; from phase 2, macOS Accessibility (with the ad-hoc signing note, §15.2).
 
-Single instance (second launch focuses the window). Autostart via the Tauri autostart
-plugin, off by default.
+Single instance (second launch focuses the window).
+
+Not implemented: start at login, and a shortcut to the diagnostic log folder (§12 says
+where it is).
 
 ### 11.3 Visual design
 
@@ -1101,7 +1111,7 @@ The CSV scan log is not settings and lives in the user's documents folder (§10.
 | Phone cold start → camera ready (mid-range Android) | < 1.5 s |
 | Desktop idle with window closed | < 25 MB RSS, ~0 % CPU |
 | Desktop installer / `.deb` | < 12 MB |
-| Android APK per ABI | < 25 MB |
+| Android APK per ABI | < 30 MB |
 
 The typing target covers a 13-digit code only. With longer codes the time grows with the
 delay between characters (15 ms by default on Windows).
@@ -1111,7 +1121,7 @@ delay between characters (15 ms by default on Windows).
 Owner pushes a tag `vX.Y.Z`; `release.yml` builds everything and attaches it to a
 **draft** GitHub release with `SHA256SUMS`. The owner reviews and publishes; the workflow
 never does. Run by hand (`workflow_dispatch`), it builds the same files and only uploads them
-as workflow artifacts, kept 30 days, for the checklist in `docs/testing/phase-4.md`. Steps,
+as workflow artifacts, kept 30 days, for the checklist in `docs/testing/v1.md`. Steps,
 signing key and secrets: `docs/releasing.md`.
 
 | Artifact | Build | Signing |
@@ -1227,8 +1237,7 @@ Each phase ends with a usable build and updated docs.
 
 Status: implemented. Protocol 1.1 (additive over 1.0: `cancel{release}`, the reasons
 `focus_changed` and `release_cancelled`) is described in §6 and `docs/protocol.md`; manual
-checks per block and system are in `docs/testing/phase-2.md`. iOS was not tested in this
-phase (phase 4).
+checks are in `docs/testing/v1.md`. iOS was not tested in this phase (phase 4).
 
 - Burst mode, aim window, duplicate guard.
 - Offline queue, grace window, backlog with release and 5 s countdown, focus watch
@@ -1241,7 +1250,7 @@ phase (phase 4).
 
 ### Phase 3 — Fields and CSV
 
-Status: implemented; manual checks in `docs/testing/phase-3.md`.
+Status: implemented; manual checks in `docs/testing/v1.md`.
 
 - Field definitions, `each`/`batch` modes, batch lifecycle on the phone.
 - CSV scan log on the PC, on by default (§10.1), with the failure warnings and
@@ -1250,8 +1259,8 @@ Status: implemented; manual checks in `docs/testing/phase-3.md`.
 
 ### Phase 4 — Releases
 
-Status: implemented; manual checks in `docs/testing/phase-4.md`. The iOS app builds in CI
-and has not been tried on a device.
+Status: implemented; manual checks in `docs/testing/v1.md`. The iOS app builds in CI and has
+not been tried on a device.
 
 - `release.yml`, signing secrets, packaging, NSIS firewall rule, README install guides
   (AltStore, SmartScreen, Gatekeeper and Accessibility after updates, Wayland

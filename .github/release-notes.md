@@ -25,4 +25,4 @@ Check a download against `SHA256SUMS`: `sha256sum -c --ignore-missing SHA256SUMS
 - **iOS**: AltStore signs the app with your own Apple ID and has to refresh it every 7 days
   with a free account.
 
-Full guides: [README](https://github.com/diegocancelac/beepbridge#install).
+Full guides: [README](https://github.com/diegocancelac/beepbridge#installation).
