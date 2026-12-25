@@ -474,6 +474,10 @@ class LEs extends L {
   String get reasonFocusChanged => 'cambió la ventana enfocada';
 
   @override
+  String get reasonTypingCut =>
+      'cambió la ventana enfocada o se bloqueó la pantalla del PC';
+
+  @override
   String get reasonReleaseCancelled => 'se canceló el tecleo';
 
   @override
@@ -642,7 +646,7 @@ class LEs extends L {
 
   @override
   String get partlyTypedNotice =>
-      'Solo se ha tecleado una parte del escaneo: cambió la ventana enfocada. Borra lo que quedó escrito antes de Reenviar.';
+      'Solo se ha tecleado una parte del escaneo: cambió la ventana enfocada o se bloqueó la pantalla del PC. Borra lo que quedó escrito antes de Reenviar.';
 
   @override
   String get partlyTypedWarning =>

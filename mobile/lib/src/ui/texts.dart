@@ -45,6 +45,11 @@ String reasonText(L l, String? r) => switch (r) {
       _ => l.reasonOther,
     };
 
+/// [reasonText] of a scan. One typed in part was cut off by a change of window or, where the
+/// PC cannot watch for one, by its screen locking: the protocol gives both the same reason.
+String scanReasonText(L l, ScanRecord s) =>
+    s.partlyTyped ? l.reasonTypingCut : reasonText(l, s.reason);
+
 /// Label of a scan state. Sent and queued scans read "Sent, not confirmed" when the link
 /// is down, so they are never mistaken for unsent ones.
 String stateText(L l, ScanState s, {required bool online}) => switch (s) {

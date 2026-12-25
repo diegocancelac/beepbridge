@@ -1817,7 +1817,10 @@ impl Hub {
                 self.test_controls.pop_front();
                 let (state, reason) = match outcome {
                     Outcome::Typed => ("typed", None),
-                    Outcome::Failed | Outcome::Uncertain | Outcome::Interrupted => ("failed", None),
+                    Outcome::Failed
+                    | Outcome::Uncertain
+                    | Outcome::Interrupted
+                    | Outcome::LockedPartWay => ("failed", None),
                     Outcome::Refused(r) => ("refused", Some(r)),
                 };
                 self.profile_test = Some(ProfileTestView {
@@ -1875,11 +1878,17 @@ impl Hub {
                         let (code, release) = inflight
                             .map_or((None, None), |job| (Some(job.scan.code), job.scan.release));
                         self.push_recent(&device, seq, status, reason, code);
-                        if outcome == Outcome::Interrupted {
-                            if let Some(id) = release {
-                                self.cancel_release_rest(&device, &id, Reason::FocusChanged);
+                        match outcome {
+                            Outcome::Interrupted => {
+                                if let Some(id) = release {
+                                    self.cancel_release_rest(&device, &id, Reason::FocusChanged);
+                                }
+                                self.defer_live_queue();
                             }
-                            self.defer_live_queue();
+                            // Nothing of what still waits was typed: it goes back saying why,
+                            // as when the lock is seen before a scan.
+                            Outcome::LockedPartWay => self.defer_queue(Reason::ScreenLocked),
+                            _ => {}
                         }
                     }
                 }

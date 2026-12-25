@@ -1,8 +1,8 @@
 # BeepBridge phone app
 
-Flutter app for Android and iOS (the iOS build has not been tried on a device). Protocol, pairing and crypto come from `core/bb-core`
-through `core/bb-ffi` (flutter_rust_bridge); this app only moves bytes, stores scans and
-shows them.
+Flutter app for Android and iOS (the iOS build has not been tried on a device). Protocol,
+pairing and crypto come from `core/bb-core` through `core/bb-ffi` (flutter_rust_bridge); this app
+only moves bytes, stores scans and shows them.
 
 You need Flutter 3.50, JDK 17, the Android SDK with NDK 28.2.13676358 and Rust through
 rustup, with `flutter`, `java` and `cargo` on the `PATH`. cargokit builds the Rust code with the

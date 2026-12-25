@@ -2,6 +2,7 @@
 // the scanner screen and do not depend on these switches.
 
 import 'package:audioplayers/audioplayers.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import 'rules.dart';
@@ -12,6 +13,19 @@ class FeedbackPlayer {
 
   final Settings _settings;
   final Map<Sound, AudioPlayer> _players = {};
+
+  /// Android's vibrator (MainActivity.kt): `HapticFeedback` obeys the system's touch
+  /// vibration setting, and its impacts are too faint for a scanner.
+  static const _vibrator = MethodChannel('cc.diegocancela.beepbridge/vibration');
+
+  /// Pauses and pulses in milliseconds, starting with a pause. A new vibration replaces the
+  /// one running, and "pending" comes right after "read": it starts at once with a pulse as
+  /// long as the read one, so two pulses are felt however early it takes over.
+  static const _waveforms = {
+    Haptic.pulse: [0, 80],
+    Haptic.twoPulses: [0, 80, 120, 80],
+    Haptic.longPulse: [0, 500],
+  };
 
   static String asset(Sound s) => switch (s) {
         Sound.sent => 'sounds/sent.wav',
@@ -40,6 +54,14 @@ class FeedbackPlayer {
   }
 
   Future<void> _haptic(Haptic h) async {
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      try {
+        await _vibrator.invokeMethod<void>('vibrate', _waveforms[h]);
+      } catch (_) {
+        // No vibration: the sound and the visible notice still tell the outcome.
+      }
+      return;
+    }
     switch (h) {
       case Haptic.pulse:
         await HapticFeedback.mediumImpact();

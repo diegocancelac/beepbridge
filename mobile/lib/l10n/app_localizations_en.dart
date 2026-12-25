@@ -470,6 +470,10 @@ class LEn extends L {
   String get reasonFocusChanged => 'the window in focus changed';
 
   @override
+  String get reasonTypingCut =>
+      'the window in focus changed or the PC\'s screen locked';
+
+  @override
   String get reasonReleaseCancelled => 'typing was cancelled';
 
   @override
@@ -638,7 +642,7 @@ class LEn extends L {
 
   @override
   String get partlyTypedNotice =>
-      'Only part of the scan was typed: the window in focus changed. Delete what was written before you Resend it.';
+      'Only part of the scan was typed: the window in focus changed or the PC\'s screen locked. Delete what was written before you Resend it.';
 
   @override
   String get partlyTypedWarning =>

@@ -567,6 +567,14 @@ impl Injector for UinputInjector {
         }
         r
     }
+
+    fn check_actions(&mut self, actions: &[Action]) -> Result<(), InjectError> {
+        let map = self
+            .map
+            .as_ref()
+            .ok_or_else(|| InjectError("uinput device not ready".into()))?;
+        resolve(map, actions, 0).map(|_| ())
+    }
 }
 
 #[cfg(test)]
@@ -788,6 +796,41 @@ mod tests {
         assert!(
             !e.0.contains('漢') && !e.0.contains("price"),
             "scanned data is not in messages"
+        );
+    }
+
+    #[test]
+    fn an_untypable_character_is_found_before_the_first_piece_is_sent() {
+        let mut inj = UinputInjector::new(Layout::new("us", ""));
+        inj.map = Some(map("us", ""));
+        inj.check_actions(&[Action::Text("a".into())]).unwrap();
+        let e = inj
+            .check_actions(&[Action::Text("a".into()), Action::Text("漢".into())])
+            .unwrap_err();
+        assert!(e.0.contains("'us'"));
+    }
+
+    #[test]
+    fn typing_in_pieces_sends_the_same_keys_and_pauses() {
+        let es = map("es", "");
+        let whole = [Action::Text("Ña@".into())];
+        let pieces = ["Ñ", "a", "@"].map(|c| Action::Text(c.into()));
+        let send = |calls: &[&[Action]]| {
+            let mut rec = Rec::default();
+            let mut pauses = vec![];
+            for actions in calls {
+                type_on(&mut rec, &es, actions, 7, &mut |ms| pauses.push(ms)).unwrap();
+            }
+            (rec.events, rec.syncs, pauses)
+        };
+        let [a, b, c] = &pieces;
+        assert_eq!(
+            send(&[&whole]),
+            send(&[
+                std::slice::from_ref(a),
+                std::slice::from_ref(b),
+                std::slice::from_ref(c)
+            ])
         );
     }
 

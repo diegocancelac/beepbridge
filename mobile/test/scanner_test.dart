@@ -350,6 +350,8 @@ void main() {
         await store.savePc(pc());
         final settings = Settings(store);
         await settings.set('scan_mode', mode);
+        // No audio plugin under test.
+        await settings.set('sound', false);
         app = AppState(
           store,
           settings,

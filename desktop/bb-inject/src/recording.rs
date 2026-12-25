@@ -22,6 +22,11 @@ pub struct Recorded {
     /// One entry per scan: a `type_actions` call and the `type_more` calls that follow it.
     pub calls: Vec<Vec<Action>>,
     pub locked: bool,
+    /// Once this many characters and keys have been typed in total, the screen locks.
+    pub lock_after_keys: Option<usize>,
+    pub lock_checks: usize,
+    /// How long each character or key takes to be typed.
+    pub key_time: std::time::Duration,
     pub secure_input: bool,
     pub self_focused: bool,
     pub modifiers_held: bool,
@@ -90,6 +95,10 @@ impl Recorded {
                     self.focus = to;
                     self.switch_focus_after_keys = None;
                 }
+                if self.lock_after_keys.is_some_and(|n| self.keys >= n) {
+                    self.locked = true;
+                    self.lock_after_keys = None;
+                }
             }
         }
     }
@@ -110,6 +119,19 @@ impl RecordingInjector {
     pub fn with<R>(&self, f: impl FnOnce(&mut Recorded) -> R) -> R {
         f(&mut self.state.lock().unwrap())
     }
+
+    /// Records `actions` and takes as long as typing them takes.
+    fn send(&self, actions: &[Action], begins: bool) {
+        let (keys, each) = self.with(|s| {
+            if begins {
+                s.calls.push(Vec::new());
+            }
+            let before = s.keys;
+            s.record(actions);
+            (s.keys - before, s.key_time)
+        });
+        std::thread::sleep(each * u32::try_from(keys).unwrap_or(u32::MAX));
+    }
 }
 
 impl Injector for RecordingInjector {
@@ -126,7 +148,10 @@ impl Injector for RecordingInjector {
     }
 
     fn screen_locked(&mut self) -> bool {
-        self.with(|s| s.locked)
+        self.with(|s| {
+            s.lock_checks += 1;
+            s.locked
+        })
     }
 
     fn secure_input(&mut self) -> bool {
@@ -195,15 +220,12 @@ impl Injector for RecordingInjector {
         if fail {
             return Err(InjectError("simulated failure".into()));
         }
-        self.with(|s| {
-            s.calls.push(Vec::new());
-            s.record(actions);
-        });
+        self.send(actions, true);
         Ok(())
     }
 
     fn type_more(&mut self, actions: &[Action], _char_delay_ms: u32) -> Result<(), InjectError> {
-        self.with(|s| s.record(actions));
+        self.send(actions, false);
         Ok(())
     }
 }

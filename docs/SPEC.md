@@ -15,8 +15,9 @@ telemetry and no ads. The apps never open a connection to anything other than a 
 peer on the LAN.
 
 One known exception comes from a dependency: on Android, ML Kit (the barcode reader) sends
-Google usage metrics, never images or decoded codes, and the app has no switch for it
-([data disclosure](https://developers.google.com/ml-kit/android-data-disclosure)).
+Google usage metrics ([data disclosure](https://developers.google.com/ml-kit/android-data-disclosure)),
+never images or decoded codes ([terms](https://developers.google.com/ml-kit/terms#privacy)), and
+the app has no switch for it.
 
 Priorities, in order: **reliability** (never type twice, never type in the wrong place,
 never claim something was typed when it was not), then **lightness** (small binaries,
@@ -374,8 +375,9 @@ past the 2 s wait), `profile_missing`, `missing_field`,
 `charset`, `too_long`, `binary`, `queue_full`, `crashed` and `purged` (both only with
 `uncertain`). Protocol 1.1 adds `focus_changed` (the focused window changed or could not
 be verified where focus is watched) and `release_cancelled`, both with `deferred`.
-`focus_changed` also comes with `uncertain`: typing stopped part way through the scan
-(§7.1). `missing_field` means a field of the profile has no value that fits it (§8);
+`focus_changed` also comes with `uncertain`: typing stopped part way through the scan,
+for a change of window (§7.1) or, on a backend without a focus watch, a locked screen
+(§7.2). `missing_field` means a field of the profile has no value that fits it (§8);
 `too_long` also covers a field value over its limit. A peer that does not know a reason reads it as `other`.
 
 ### 6.3 Protocol versioning
@@ -460,8 +462,9 @@ typed" only changes the phone's record. An `uncertain` scan is dealt with once: 
 of the two, neither applies to it again.
 
 The phone excludes its database and keys from OS backups, so a restore cannot bring back
-old `seq` counters under a key the PC still knows. **Known gap:** on iOS only the key is kept
-out; the database is in the app's Documents directory and nothing excludes it from backups.
+old `seq` counters under a key the PC still knows. On iOS the database, with SQLite's
+auxiliary files, lives in a folder of its own inside Application Support that is marked
+`isExcludedFromBackup` before it is opened.
 
 Result: a scan is typed at most once. A crash in the window between injecting and
 recording, or a retransmission older than the ledger's memory, is surfaced as
@@ -568,7 +571,8 @@ waits up to 2 s for physical modifier keys to be released. Whenever something wa
 for before the first key (the modifiers, the focused window, a delay at the start of the
 profile), the screen lock, secure input and BeepBridge's own focus are checked again; with
 nothing to wait for they are checked once. Where the backend watches focus, the PC also
-checks the focused window while it types (§7.1).
+checks the focused window while it types (§7.1); where it does not, the screen lock
+(§7.2).
 
 | OS | Backend | Notes |
 |---|---|---|
@@ -658,8 +662,32 @@ sent in events of up to 20 UTF-16 units and the focus is read before each event,
 50 µs a read, so about 4 ms for an 80-character code. Windows (`GetForegroundWindow`) and
 macOS (Accessibility queries) have not been measured.
 
-The Wayland portal and uinput backends report no focus, so none of this applies to them:
-a scan is sent to the OS in one piece.
+The Wayland portal and uinput backends report no focus, so none of this applies to them.
+
+### 7.2 Screen lock while typing
+
+On the backends without a focus watch (Wayland portal, `uinput`) a scan is typed in pieces
+of one character or key, and the screen lock is looked at again between them.
+
+- **When.** Before a character or key that comes 100 ms or more after the last look, and
+  before the first one after a pause of the profile. A short code typed without a delay
+  asks nothing more than before.
+- **If it is locked.** Typing stops: nothing of the rest of the code and none of the
+  `after` keys is sent. If nothing had been typed, the scan is `deferred` /
+  `screen_locked`; otherwise it is `uncertain` / `focus_changed` (the protocol's one reason
+  for a scan cut off) and is never typed again by itself. Both apps say that the window
+  changed or the screen locked. Every scan still waiting, of any phone, goes back as
+  `deferred` / `screen_locked`.
+- **Before the first piece** the backend is asked whether it can type the whole scan, so
+  that a character without a key in the `uinput` layout still fails with nothing typed.
+
+**What it guarantees.** Up to 100 ms of typing can follow the lock, as far as logind knows
+of it: with no delay between characters that can be many of them, or the whole of a short
+code.
+
+**Cost.** One logind query per 100 ms of typing. Measured on GNOME Wayland (a development
+laptop, release build): median 1.2 ms, 95th percentile 1.3 ms, so about 1 % of the time
+typing takes.
 
 ## 8. Profiles
 
@@ -813,8 +841,13 @@ by eye whether a scan reached the PC:
   not twelve. The same goes for a `sync` that reports many scans typed at once. Scans
   handed back by a cancelled release or a focus change give one pending notice for the
   lot. So does a PC that stops answering in the middle of a release.
-- Sounds are bundled short WAV files with distinct pitch and rhythm (not only volume);
-  haptics use Flutter's built-in `HapticFeedback`.
+- Sounds are bundled short WAV files with distinct pitch and rhythm (not only volume).
+- Vibration on Android drives the system vibrator (a channel to `MainActivity`), not
+  `HapticFeedback`, which obeys the touch vibration setting: one 80 ms pulse, two of 80 ms
+  or one of 500 ms. A new vibration replaces the running one and *pending* comes right after
+  *captured*, so *pending* starts at once with a full pulse: two are felt even so. The usage
+  is hardware feedback from API 33 and communication request before, neither of which touch
+  vibration, silent mode or battery saver silences. iOS uses `HapticFeedback`.
 
 ### 9.3 Background
 
@@ -829,8 +862,8 @@ values of the batch fields and the last value of each field (per PC), `seq` coun
 paired PCs (name, addresses, port, public key, active profile), cached profiles, and
 settings in a key-value table (one store, one fewer dependency than shared
 preferences). Secure storage: the phone's private key (device-only keychain item on
-iOS). All of it is meant to be excluded from OS backups (see §6.5 for the gap on iOS); on
-Android with `allowBackup=false` and data extraction rules that exclude every domain.
+iOS). All of it is excluded from OS backups: on iOS as in §6.5, on Android with
+`allowBackup=false` and data extraction rules that exclude every domain.
 
 Each scan also keeps the **profile name and field labels** it was taken with, so that
 history and exports still name them after the profile is changed or deleted on the PC; a

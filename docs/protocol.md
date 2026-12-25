@@ -121,4 +121,8 @@ with nothing typed is `deferred` with `focus_changed`; a scan typed in part is `
 with `focus_changed`. The rest of its release, and the direct scans waiting behind it, are
 `deferred` with `focus_changed` (SPEC §7.1).
 
+A backend with no focus watch reads the screen lock while it types instead: a scan it cuts
+off is `uncertain` with `focus_changed` too, and the scans waiting behind it are `deferred`
+with `screen_locked` (SPEC §7.2).
+
 Unknown reasons from a newer peer are accepted and shown as generic.

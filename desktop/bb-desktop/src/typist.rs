@@ -8,6 +8,9 @@
 //! Where the backend watches focus, the focused window is read again before every character
 //! and key. Nothing is sent while it is not the expected one, and typing stops if it does not
 //! become it again within [`FOCUS_GRACE`].
+//!
+//! Where it does not watch focus, a locked screen takes its place: the lock is looked at again
+//! every [`LOCK_LOOK_EVERY`] and after every pause of the profile, and typing stops if it is on.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -32,6 +35,11 @@ pub const MODIFIER_WAIT: Duration = Duration::from_secs(2);
 /// being activated, or an application slow to answer, is not a change of window.
 pub const FOCUS_GRACE: Duration = Duration::from_millis(150);
 const FOCUS_REREAD: Duration = Duration::from_millis(5);
+
+/// How often a scan being typed without a focus watch looks at the screen lock again. By time
+/// and not by character, so that a short code asks nothing: a logind query takes about 1 ms,
+/// and at this rate it adds about 1 % to a long one.
+const LOCK_LOOK_EVERY: Duration = Duration::from_millis(100);
 
 #[derive(Debug, Default)]
 enum ScanStart {
@@ -122,6 +130,10 @@ pub enum Outcome {
     /// The focused window changed or could not be read after part of the scan was typed:
     /// the rest was not.
     Interrupted,
+    /// The screen locked after part of the scan was typed, on a backend without focus watch:
+    /// the rest was not. Reported like [`Outcome::Interrupted`], whose reason is the only one
+    /// the protocol has for a scan cut off.
+    LockedPartWay,
     /// Not typed; nothing was injected.
     Refused(Reason),
 }
@@ -132,7 +144,9 @@ impl Outcome {
             Outcome::Typed => (Status::Typed, None),
             Outcome::Failed => (Status::Failed, None),
             Outcome::Uncertain => (Status::Uncertain, Some(Reason::Crashed)),
-            Outcome::Interrupted => (Status::Uncertain, Some(Reason::FocusChanged)),
+            Outcome::Interrupted | Outcome::LockedPartWay => {
+                (Status::Uncertain, Some(Reason::FocusChanged))
+            }
             Outcome::Refused(r) => (Status::Deferred, Some(r)),
         }
     }
@@ -433,6 +447,8 @@ enum Stop {
     Focus {
         typed: bool,
     },
+    /// The screen locked after part of the scan had gone out.
+    Locked,
     /// Typing became unsafe, or was stopped, while the first key was being waited for.
     Refused(Reason),
     Failed(InjectError),
@@ -443,6 +459,7 @@ impl Stop {
         match self {
             Stop::Focus { typed: false } => Outcome::Refused(Reason::FocusChanged),
             Stop::Focus { typed: true } => Outcome::Interrupted,
+            Stop::Locked => Outcome::LockedPartWay,
             Stop::Refused(reason) => Outcome::Refused(*reason),
             Stop::Failed(_) => Outcome::Failed,
         }
@@ -486,8 +503,11 @@ fn pieces(actions: &[Action], max_units: usize) -> Vec<Action> {
     out
 }
 
-/// Types `actions`. With an `expected` window, reads the focus before every piece of text
-/// and every key, and stops if that window does not have it (see [`focus_stays`]).
+/// Types `actions` in pieces (see [`piece_units`]). With an `expected` window, reads the focus
+/// before every piece of text and every key, and stops if that window does not have it (see
+/// [`focus_stays`]). Without one, looks at the screen lock again before a piece or key that
+/// comes after a pause of the profile or [`LOCK_LOOK_EVERY`] after the last look, and stops if
+/// the screen is locked.
 ///
 /// The delays that lead the scan are waited for here and not by the backend, so that the
 /// checks of P6 can be made again between them and the first key. `control` can stop it
@@ -511,28 +531,30 @@ fn type_watched(
         }
     }
     let mut waited = !delays.is_empty();
-    let Some(expected) = expected else {
-        if waited {
-            look_again(inj, self_focused).map_err(Stop::Refused)?;
-        }
-        control.begin().map_err(Stop::Refused)?;
-        return inj
-            .type_actions(actions, char_delay_ms)
-            .map_err(Stop::Failed);
-    };
     inj.check_actions(actions).map_err(Stop::Failed)?;
     let max_units = piece_units(inj.kind(), char_delay_ms);
     let mut typed = false;
+    // When the screen lock was last looked at, and whether the profile has paused since.
+    let mut looked = Instant::now();
+    let mut paused = false;
     for (i, piece) in pieces(actions, max_units).iter().enumerate() {
         let keystroke = !matches!(piece, Action::Delay(_));
         if keystroke {
-            let for_focus = focus_stays(inj, expected).ok_or(Stop::Focus { typed })?;
-            waited |= for_focus;
+            if let Some(expected) = expected {
+                let for_focus = focus_stays(inj, expected).ok_or(Stop::Focus { typed })?;
+                waited |= for_focus;
+            } else if typed && (paused || looked.elapsed() >= LOCK_LOOK_EVERY) {
+                if inj.screen_locked() {
+                    return Err(Stop::Locked);
+                }
+                (looked, paused) = (Instant::now(), false);
+            }
             if !typed {
-                if waited {
+                if waited || paused {
                     look_again(inj, self_focused).map_err(Stop::Refused)?;
                 }
                 control.begin().map_err(Stop::Refused)?;
+                (looked, paused) = (Instant::now(), false);
             }
         }
         let piece = std::slice::from_ref(piece);
@@ -543,6 +565,7 @@ fn type_watched(
         }
         .map_err(Stop::Failed)?;
         typed |= keystroke;
+        paused |= !keystroke;
     }
     Ok(())
 }
@@ -889,13 +912,67 @@ mod tests {
 
     #[test]
     fn a_scan_that_waits_for_nothing_is_checked_once() {
-        for backend in [BackendKind::Recording, BackendKind::Portal] {
+        let paused = vec![text("123"), Action::Delay(1), key(Key::Enter)];
+        // Without a focus watch a pause in mid-scan is a wait too: see the tests below.
+        let ean13 = vec![text("8412345678905"), key(Key::Enter)];
+        for (backend, actions) in [
+            (BackendKind::Recording, paused),
+            (BackendKind::Portal, ean13),
+        ] {
             let mut inj = locks_meanwhile(0, 0);
             inj.inner.with(|s| s.backend = Some(backend));
-            let actions = vec![text("123"), Action::Delay(1), key(Key::Enter)];
             let (outcome, _) = type_as_scan(&mut inj, actions, None);
             assert_eq!((outcome, inj.looks), (Outcome::Typed, 1), "{backend:?}");
         }
+    }
+
+    /// A backend without focus watch that takes `key_ms` for each character and key, and
+    /// whose screen locks once `lock_after` of them are out.
+    fn blind(backend: BackendKind, key_ms: u64, lock_after: Option<usize>) -> RecordingInjector {
+        let inj = RecordingInjector::new();
+        inj.with(|s| {
+            s.backend = Some(backend);
+            s.key_time = Duration::from_millis(key_ms);
+            s.lock_after_keys = lock_after;
+        });
+        inj
+    }
+
+    const CUT: (Status, Option<Reason>) = (Status::Uncertain, Some(Reason::FocusChanged));
+
+    #[test]
+    fn a_screen_locked_while_a_scan_is_typed_without_a_focus_watch_stops_it() {
+        let code = "0123456789".repeat(4);
+        for backend in [BackendKind::Portal, BackendKind::Uinput] {
+            let mut inj = blind(backend, 10, Some(5));
+            let actions = vec![text(&code), key(Key::Enter)];
+            let (outcome, status) = type_as_scan(&mut inj, actions, None);
+            assert_eq!(outcome.status(), CUT, "{backend:?}");
+            assert_eq!(status, Status::Uncertain, "{backend:?}");
+            // No rest of the code and no Enter. It went on for one interval at most.
+            let typed = inj.with(|s| s.typed_text());
+            let most = 5 + LOCK_LOOK_EVERY.as_millis() as usize / 10 + 1;
+            assert!(typed.len() >= 5 && typed.len() <= most, "{typed}");
+            assert_eq!(typed, code[..typed.len()]);
+        }
+    }
+
+    #[test]
+    fn a_screen_locked_during_a_pause_of_the_profile_is_noticed_when_it_ends() {
+        let mut inj = blind(BackendKind::Portal, 0, Some(2));
+        let actions = vec![text("ab"), Action::Delay(1), key(Key::Enter)];
+        let (outcome, _) = type_as_scan(&mut inj, actions, None);
+        assert_eq!(outcome.status(), CUT);
+        assert_eq!(inj.with(|s| s.typed_text()), "ab");
+    }
+
+    #[test]
+    fn the_lock_is_looked_at_by_time_and_not_before_every_character() {
+        let mut inj = blind(BackendKind::Portal, 10, None);
+        let (outcome, _) = type_as_scan(&mut inj, vec![text(&"x".repeat(40))], None);
+        assert_eq!(outcome, Outcome::Typed);
+        let looks = inj.with(|s| s.lock_checks);
+        assert!((2..20).contains(&looks), "{looks} looks in 40 characters");
     }
 
     fn key(key: Key) -> Action {
@@ -1033,7 +1110,7 @@ mod tests {
     }
 
     #[test]
-    fn a_backend_without_focus_watch_gets_the_whole_scan_in_one_call() {
+    fn a_backend_without_focus_watch_is_never_asked_for_the_focus() {
         let mut inj = RecordingInjector::new();
         inj.with(|s| s.backend = Some(BackendKind::Portal));
         let actions = [text("abc"), key(Key::Enter)];
@@ -1090,11 +1167,11 @@ mod tests {
     }
 
     /// A backend that knows before typing that it cannot type the whole scan.
-    struct Unable;
+    struct Unable(BackendKind);
 
     impl Injector for Unable {
         fn kind(&self) -> BackendKind {
-            BackendKind::Macos
+            self.0
         }
         fn prepare(&mut self) -> Result<(), Unavailable> {
             Ok(())
@@ -1115,15 +1192,20 @@ mod tests {
 
     #[test]
     fn a_scan_the_backend_cannot_type_whole_fails_before_the_first_piece() {
-        let stop = type_watched(
-            &mut Unable,
-            &AtomicBool::new(false),
-            &ScanControl::default(),
-            &[text("a")],
-            0,
-            Some("win"),
-        )
-        .unwrap_err();
-        assert_eq!(stop.outcome(), Outcome::Failed);
+        for (backend, expected) in [
+            (BackendKind::Macos, Some("win")),
+            (BackendKind::Uinput, None),
+        ] {
+            let stop = type_watched(
+                &mut Unable(backend),
+                &AtomicBool::new(false),
+                &ScanControl::default(),
+                &[text("a")],
+                0,
+                expected,
+            )
+            .unwrap_err();
+            assert_eq!(stop.outcome(), Outcome::Failed, "{backend:?}");
+        }
     }
 }

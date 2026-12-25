@@ -1,8 +1,9 @@
 // SQLite storage: settings, paired PCs and scans (SPEC §9.4). Excluded from OS backups.
 
 import 'dart:convert';
-import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
@@ -16,9 +17,12 @@ class Store {
 
   static const _version = 6;
 
+  /// AppDelegate.swift.
+  static const _storage = MethodChannel('cc.diegocancela.beepbridge/storage');
+
   static Future<Store> open({DatabaseFactory? factory, String? path}) async {
     final f = factory ?? databaseFactory;
-    final dbPath = path ?? p.join(await f.getDatabasesPath(), 'beepbridge.db');
+    final dbPath = path ?? p.join(await _directory(f), 'beepbridge.db');
     final db = await f.openDatabase(
       dbPath,
       options: OpenDatabaseOptions(
@@ -90,6 +94,17 @@ class Store {
       ),
     );
     return Store._(db);
+  }
+
+  /// Where the database goes. On Android the app's manifest keeps it out of backups. iOS
+  /// backs up Documents, where sqflite puts databases, so there the app asks for a folder
+  /// that is marked as excluded before anything is opened in it. No fallback: a second,
+  /// backed up database would be worse than not starting.
+  static Future<String> _directory(DatabaseFactory f) async {
+    if (defaultTargetPlatform == TargetPlatform.iOS) {
+      return (await _storage.invokeMethod<String>('databaseDirectory'))!;
+    }
+    return f.getDatabasesPath();
   }
 
   /// Gives the scans from before schema 6 the profile name and field labels their PC has
