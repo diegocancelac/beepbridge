@@ -285,10 +285,11 @@ emparejamiento usa el crate `spake2` de RustCrypto, que no tiene una auditoría 
 
 **Android usa ML Kit, de Google, para leer los códigos, y ML Kit envía a Google métricas de
 uso.** Google indica que recoge datos como el modelo del dispositivo, las versiones del sistema y
-de la app y cifras de rendimiento, y que las imágenes y los resultados se procesan en el móvil y
-no se envían. BeepBridge no tiene un ajuste para desactivarlo. Ver la
-[declaración de datos de ML Kit](https://developers.google.com/ml-kit/android-data-disclosure).
-La app de iPhone usa en su lugar el lector de Apple.
+de la app y cifras de rendimiento (ver la
+[declaración de datos de ML Kit](https://developers.google.com/ml-kit/android-data-disclosure)).
+Las imágenes y los resultados se procesan en el móvil y ML Kit no los envía a Google, según los
+[términos de ML Kit](https://developers.google.com/ml-kit/terms#privacy). BeepBridge no tiene un
+ajuste para desactivar las métricas. La app de iPhone usa en su lugar el lector de Apple.
 
 En Windows la ventana la dibuja WebView2, de Microsoft, que se rige por los ajustes de Microsoft.
 

@@ -277,10 +277,11 @@ encrypted and authenticated with keys exchanged when pairing. Pairing uses the R
 `spake2` crate, which has not been independently audited.
 
 **Android uses Google's ML Kit to read codes, and ML Kit sends Google usage metrics.** Google says
-it collects data such as the device model, the OS and app versions and performance figures, and
-that images and results are processed on the phone and not sent. BeepBridge has no switch for
-this. See Google's [ML Kit data disclosure](https://developers.google.com/ml-kit/android-data-disclosure).
-The iPhone app uses Apple's own scanner instead.
+it collects data such as the device model, the OS and app versions and performance figures (see
+its [ML Kit data disclosure](https://developers.google.com/ml-kit/android-data-disclosure)).
+Images and results are processed on the phone and ML Kit does not send them to Google, say the
+[ML Kit terms](https://developers.google.com/ml-kit/terms#privacy). BeepBridge has no switch for
+the metrics. The iPhone app uses Apple's own scanner instead.
 
 On Windows the window is drawn by Microsoft's WebView2, which follows Microsoft's own settings.
 

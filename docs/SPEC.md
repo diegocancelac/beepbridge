@@ -15,8 +15,9 @@ telemetry and no ads. The apps never open a connection to anything other than a 
 peer on the LAN.
 
 One known exception comes from a dependency: on Android, ML Kit (the barcode reader) sends
-Google usage metrics, never images or decoded codes, and the app has no switch for it
-([data disclosure](https://developers.google.com/ml-kit/android-data-disclosure)).
+Google usage metrics ([data disclosure](https://developers.google.com/ml-kit/android-data-disclosure)),
+never images or decoded codes ([terms](https://developers.google.com/ml-kit/terms#privacy)), and
+the app has no switch for it.
 
 Priorities, in order: **reliability** (never type twice, never type in the wrong place,
 never claim something was typed when it was not), then **lightness** (small binaries,
