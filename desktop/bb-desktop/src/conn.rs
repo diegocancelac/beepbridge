@@ -3,6 +3,7 @@
 //! socket and the Noise transport.
 
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
 
@@ -18,6 +19,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::hub::{FromConn, ToConn};
 use crate::net::FramedStream;
+use crate::watch::{self, Watch};
 
 /// Time allowed for the intro and the whole handshake.
 pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -36,6 +38,7 @@ pub struct ConnCtx {
     pub key: StaticKey,
     pub rng: SharedRng,
     pub hub: mpsc::UnboundedSender<FromConn>,
+    pub watch: Arc<Watch>,
 }
 
 async fn ask<T>(
@@ -219,6 +222,7 @@ async fn session(
             device,
             public,
             tx,
+            jumps: ctx.watch.jumps(),
         })
         .is_err()
     {
@@ -230,6 +234,9 @@ async fn session(
         msg: msg.into(),
     };
     let mut final_msg: Option<PcMsg> = None;
+    // On the wall clock: the timeout below is on one that may stand still while the PC
+    // sleeps, and gives a frame that is there before it gives up.
+    let mut last_frame = (ctx.watch.clock)();
     loop {
         let timeout = if peer_v.is_some() {
             IDLE_TIMEOUT
@@ -246,6 +253,13 @@ async fn session(
                         break;
                     }
                 };
+                let now = (ctx.watch.clock)();
+                if watch::jumped(last_frame, now) {
+                    // Not processed: the phone connects again and `sync` says what the PC has.
+                    tracing::info!("conn {}: dropping what was held across a clock jump", ctx.id);
+                    break;
+                }
+                last_frame = now;
                 let Ok(plain) = t.decrypt(&frame) else {
                     tracing::info!("conn {}: decryption failed", ctx.id);
                     break;

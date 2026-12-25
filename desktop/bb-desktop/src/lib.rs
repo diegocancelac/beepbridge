@@ -14,5 +14,6 @@ pub mod render;
 pub mod scanlog;
 pub mod store;
 pub mod typist;
+pub mod watch;
 
 pub use hub::{Command, Config, Event, Handle, Snapshot, start};

@@ -34,6 +34,7 @@ use crate::render;
 use crate::scanlog::{self, IoHook, LogError, LogReport, LogWriter};
 use crate::store::{self, Devices, Dirs, Settings};
 use crate::typist::{self, Clock, FocusRead, Job, Outcome, ScanControl, Typist, TypistEvent};
+use crate::watch::Watch;
 
 /// Global FIFO limit (SPEC §6.7).
 pub const QUEUE_LIMIT: usize = 200;
@@ -81,6 +82,8 @@ pub enum FromConn {
         device: DeviceId,
         public: [u8; KEY_LEN],
         tx: mpsc::UnboundedSender<ToConn>,
+        /// [`Watch::jumps`] when the connection was attached.
+        jumps: u64,
     },
     Msg {
         conn: u64,
@@ -461,6 +464,7 @@ struct Hub {
     app_version: String,
     last_state: Option<PcState>,
     clock: Clock,
+    watch: Arc<Watch>,
     mdns: Option<crate::mdns::Advertiser>,
     mdns_wanted: bool,
     system_language: String,
@@ -558,12 +562,13 @@ pub async fn start(cfg: Config) -> std::io::Result<Handle> {
         },
         log_target(&cfg.dirs, &settings, &cfg.system_language),
     );
+    let watch = Arc::new(Watch::new(clock.clone()));
     let typist = Typist::spawn(
         cfg.injector,
         ledger.clone(),
         self_focused.clone(),
         typ_tx,
-        clock.clone(),
+        watch.clone(),
         offset.clone(),
     );
     typist.prepare();
@@ -601,6 +606,7 @@ pub async fn start(cfg: Config) -> std::io::Result<Handle> {
         app_version: cfg.app_version,
         last_state: None,
         clock,
+        watch: watch.clone(),
         mdns: None,
         mdns_wanted,
         system_language: cfg.system_language,
@@ -640,6 +646,7 @@ pub async fn start(cfg: Config) -> std::io::Result<Handle> {
                 key: key.clone(),
                 rng: rng.clone(),
                 hub: conn_hub.clone(),
+                watch: watch.clone(),
             };
             tokio::spawn(conn::handle(stream, ctx));
         }
@@ -670,8 +677,11 @@ impl Hub {
         let mut purge = tokio::time::interval(PURGE_EVERY);
         purge.tick().await;
         loop {
+            // Each branch looks at the clock before anything else: what woke the loop may be
+            // older than a sleep of the PC.
             tokio::select! {
                 Some(c) = cmd.recv() => {
+                    self.look_at_the_clock();
                     if let Command::Shutdown(done) = c {
                         self.shutdown();
                         let _ = done.send(());
@@ -680,11 +690,24 @@ impl Hub {
                     self.on_command(c);
                     allow_public.store(self.settings.allow_public, Ordering::Relaxed);
                 }
-                Some(m) = conns.recv() => self.on_conn(m),
-                Some(e) = typist.recv() => self.on_typist(e),
-                Some(r) = log.recv() => self.on_log(r),
-                _ = tick.tick() => self.on_tick(),
+                Some(m) = conns.recv() => {
+                    self.look_at_the_clock();
+                    self.on_conn(m);
+                }
+                Some(e) = typist.recv() => {
+                    self.look_at_the_clock();
+                    self.on_typist(e);
+                }
+                Some(r) = log.recv() => {
+                    self.look_at_the_clock();
+                    self.on_log(r);
+                }
+                _ = tick.tick() => {
+                    self.look_at_the_clock();
+                    self.on_tick();
+                }
                 _ = purge.tick() => {
+                    self.look_at_the_clock();
                     if let Err(e) = self.ledger.lock().unwrap_or_else(|e| e.into_inner()).purge((self.clock)()) {
                         tracing::error!("ledger purge failed: {e}");
                     }
@@ -692,6 +715,36 @@ impl Hub {
                 else => return,
             }
         }
+    }
+
+    /// The wall clock jumped: the PC slept, or its clock was set (SPEC §6.6 rule 8). What was
+    /// waiting to be typed all goes back, as a window that changed, which the phone never
+    /// sends again by itself. The connections are dropped with what they still carry: each
+    /// phone connects again and asks what became of its scans.
+    fn look_at_the_clock(&mut self) {
+        if !self.watch.look() {
+            return;
+        }
+        tracing::warn!("the clock jumped: handing back what was waiting to be typed");
+        let reason = Reason::FocusChanged;
+        if let Some(inflight) = &self.inflight {
+            inflight.control.stop(reason);
+        }
+        for test in &self.test_controls {
+            test.stop(reason);
+        }
+        if self.pending_test.take().is_some() {
+            self.profile_test = Some(ProfileTestView {
+                state: "refused",
+                reason: Some(reason),
+                due: (self.clock)(),
+            });
+        }
+        self.defer_queue(reason);
+        for (_, s) in self.sessions.drain() {
+            let _ = s.tx.send(ToConn::Close(None));
+        }
+        self.changed();
     }
 
     fn changed(&mut self) {
@@ -1152,8 +1205,12 @@ impl Hub {
             } else {
                 let control = Arc::new(ScanControl::default());
                 self.test_controls.push_back(control.clone());
-                self.typist
-                    .type_test(t.rendered, self.settings.char_delay_ms, control);
+                self.typist.type_test(
+                    t.rendered,
+                    self.settings.char_delay_ms,
+                    control,
+                    self.watch.jumps(),
+                );
                 self.profile_test = Some(ProfileTestView {
                     state: "typing",
                     reason: None,
@@ -1271,7 +1328,13 @@ impl Hub {
                 device,
                 public,
                 tx,
+                jumps,
             } => {
+                // Attached before a jump and only now heard of: what follows it is as old.
+                if jumps != self.watch.jumps() {
+                    let _ = tx.send(ToConn::Close(None));
+                    return;
+                }
                 if self.devices.by_key(&public).is_none() {
                     let _ = tx.send(ToConn::Close(Some(PcMsg::Error {
                         code: error_code::NOT_PAIRED.into(),
@@ -1859,6 +1922,7 @@ impl Hub {
             expect_focus: q.expect_focus.clone(),
             log_row: q.row.clone(),
             control: control.clone(),
+            jumps: self.watch.jumps(),
         });
         self.inflight = Some(Inflight { scan: q, control });
     }
